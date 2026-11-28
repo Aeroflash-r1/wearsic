@@ -105,6 +105,31 @@ class MetadataSearchOrchestrator(
         private const val SEARCH_FIRST_PAGE_BUDGET_MS = 5_500L
 
         /**
+         * InnerTube VIDEO-shelf rescue budget. One POST typically answers in
+         * ~0.5s and returns the same unreleased/rip uploads the NewPipe scrape
+         * used to hunt for in 2-4s. Two seconds is generous; a failure falls
+         * through to the (bounded) scrape.
+         */
+        private const val SEARCH_VIDEOS_TIMEOUT_MS = 2_000L
+
+        /**
+         * Minimum rows for a page to be answerable without a rescue. Short
+         * pages are normal (YTM shelves often hold 10-14 usable rows); the
+         * old "must fill the whole requested window" rule sent every short
+         * page into seconds of rescue for no benefit.
+         */
+        private const val MIN_USABLE_ROWS = 5
+
+        /**
+         * A row this close to the query is the answer, even when the rest of
+         * the page is same-artist filler or karaoke covers. Without this, a
+         * query like "arijit singh kesariya" (exact song at #1, then other
+         * Arijit songs) failed the half-strong rule and paid for a general
+         * scrape it never needed.
+         */
+        private const val STRONG_TOP_SCORE = 0.75f
+
+        /**
          * How long a built search pool is reused before re-fetching. Paging
          * slides within it; Show more extends it only when needed.
          */
@@ -268,36 +293,69 @@ class MetadataSearchOrchestrator(
             }
         }
 
-        // 2. Fast path: the exact query alone produced a FULL page that is
-        //    mostly on-query — answer NOW.
+        // 2. Fast path: the exact query alone produced a usable page — answer
+        //    NOW.
         //
-        // This used to demand that EVERY row be strong. In practice a normal
-        // YTM page is 12-of-15 good with a couple of tangential rows, so the
-        // condition never held and every first search fell through into the
-        // general-YouTube consult (seconds of NewPipe scraping) plus the
-        // relaxed-variant loop — paying for a rescue the user did not need
-        // while they waited on a page that was already usable.
+        // The bar used to be "full requested window AND half the rows strong".
+        // In practice YTM often returns 10-14 usable rows (short shelf), and a
+        // query like "arijit singh kesariya" puts the exact song at #1 with
+        // other Arijit tracks behind it. Both were perfectly usable pages, yet
+        // both failed that rule and paid for a general-YouTube scrape
+        // (live-measured 2.3-4.4s) plus the relaxed loop.
         //
-        // Half-strong is the line: a genuinely weak or short page still gets
-        // the full rescue (that is what it exists for, and the tests below
-        // pin it), but a decent page no longer waits seconds to become
-        // perfect. Ranking still puts the strong rows first.
+        // New bar: at least a handful of rows AND either one row that is
+        // clearly the answer (>= STRONG_TOP_SCORE) or the old full-page
+        // half-strong shape. Ranking puts the answer first either way.
         //
         // Checked after EVERY rescue step, not just once: a weak first page
         // used to run the general consult AND all five relaxed variants even
         // after a rescue had already produced a good page — seconds of extra
         // upstream per search, paid while the watch sits behind the shimmer.
-        fun goodEnough(): Boolean =
-            byId.size >= maxTake && strongMatchCount(byId.values, normalized).let { it > 0 && it * 2 >= maxTake }
-
-        if (goodEnough()) {
-            return rankByQueryOverlap(byId.values.toList(), normalized)
+        val scoreQuery = scoringQuery(normalized)
+        fun bestScore(): Float =
+            byId.values.maxOfOrNull { overlapScore(it, scoreQuery) } ?: 0f
+        fun goodEnough(): Boolean {
+            if (byId.size < minOf(maxTake, MIN_USABLE_ROWS)) return false
+            if (bestScore() >= STRONG_TOP_SCORE) return true
+            return byId.size >= maxTake &&
+                strongMatchCount(byId.values, scoreQuery).let { it > 0 && it * 2 >= maxTake }
         }
 
-        // 3. Weak/missing exact page: ask GENERAL YouTube (bounded), even if
-        //    the window is already full of weak rows — rank decides what the
-        //    final slice keeps.
+        if (goodEnough()) {
+            return rankByQueryOverlap(byId.values.toList(), scoreQuery)
+        }
+
+        // 3. Fast rescue: YouTube Music's VIDEO shelf (one InnerTube POST,
+        //    ~0.5s). It searches the same index as the NewPipe scrape and DOES
+        //    return unreleased uploads/leaks that the Songs shelf omits —
+        //    live-verified with "lil tjay mary jane", where the Songs shelf had
+        //    no exact row but the video shelf returned it at #1. This is the
+        //    rescue for the common "exact song missing from the catalog" case.
+        var videosAnswered = false
         if (byId.size < safetyCap && remainingMs() > 0) {
+            val videosStarted = System.currentTimeMillis()
+            val videos = withTimeoutOrNull(stepTimeout(SEARCH_VIDEOS_TIMEOUT_MS, 300L)) {
+                try {
+                    metadata.searchVideos(normalized, collectLimit)
+                } catch (cancelled: CancellationException) {
+                    throw cancelled
+                } catch (_: Exception) {
+                    emptyList()
+                }
+            } ?: emptyList()
+            LatencyMetrics.record("search.videos", System.currentTimeMillis() - videosStarted)
+            if (videos.isNotEmpty()) {
+                videosAnswered = true
+                addAll(videos.filter { it.videoId.isNotBlank() }.distinctBy { it.videoId }.map { metadata.toTrackDto(it) })
+            }
+            if (goodEnough()) return rankByQueryOverlap(byId.values.toList(), scoreQuery)
+        }
+
+        // 4. Slow rescue: NewPipe general YouTube (2-4s). Only when the fast
+        //    video shelf could not answer at all (blocked/timed out). Once it
+        //    returned rows, scraping the SAME index cannot improve the page —
+        //    it only adds seconds to the wait.
+        if (!videosAnswered && byId.size < safetyCap && remainingMs() > 0) {
             val generalStarted = System.currentTimeMillis()
             val ytExact = withTimeoutOrNull(stepTimeout(SEARCH_GENERAL_TIMEOUT_MS, 300L)) {
                 youtube.searchGeneral(normalized, collectLimit)
@@ -306,13 +364,10 @@ class MetadataSearchOrchestrator(
             val beforeYouTube = byId.size
             addAll(ytExact)
             if (byId.size > beforeYouTube) fallbackCount.incrementAndGet()
-            // The consult is the single most expensive rescue (NewPipe scrape);
-            // if it already fixed the page, stop here instead of paying for
-            // relaxed variants that can no longer improve the answer.
-            if (goodEnough()) return rankByQueryOverlap(byId.values.toList(), normalized)
+            if (goodEnough()) return rankByQueryOverlap(byId.values.toList(), scoreQuery)
         }
 
-        // 4. Relaxed variants top up remaining slots, while budget allows.
+        // 5. Relaxed variants top up remaining slots, while budget allows.
         //
         // Each variant is capped by what is LEFT of the page budget, with no
         // floor bump: `stepTimeout`'s 600ms floor used to let every one of
@@ -327,7 +382,7 @@ class MetadataSearchOrchestrator(
             if (goodEnough()) break
         }
 
-        return rankByQueryOverlap(byId.values.toList(), normalized)
+        return rankByQueryOverlap(byId.values.toList(), scoreQuery)
     }
 
     /**
@@ -366,6 +421,31 @@ class MetadataSearchOrchestrator(
     }
 
     /**
+     * Query text used for overlap scoring/ranking: strip bracketed asides and
+     * trailing "official video/audio/lyrics" noise so a noisy query still
+     * recognises its own song ("the weeknd blinding lights official video" →
+     * "the weeknd blinding lights"). Falls back to the original when stripping
+     * leaves nothing.
+     */
+    private fun scoringQuery(query: String): String {
+        val noParen = stripParentheticals(query)
+        val noSuffix = stripMediaSuffix(noParen)
+        return noSuffix.ifEmpty { query }
+    }
+
+    private fun stripParentheticals(query: String): String =
+        query
+            .replace(Regex("\\([^)]*\\)|\\[[^]]*\\]"), " ")
+            .replace(Regex("\\s+"), " ")
+            .trim()
+
+    private fun stripMediaSuffix(query: String): String =
+        query
+            .replace(Regex("(?i)\\b(official\\s*)?(video|audio|lyrics?|music\\s*video)\\b\\s*$"), "")
+            .replace(Regex("\\s+"), " ")
+            .trim()
+
+    /**
      * Progressive relaxations of a query. Used both when the exact query
      * finds nothing and to top up a short/weak result page: strip
      * parentheticals, strip "official video/audio/lyrics" suffixes, drop a
@@ -374,15 +454,9 @@ class MetadataSearchOrchestrator(
      */
     private fun relaxedQueries(query: String): List<String> {
         val out = mutableListOf<String>()
-        val noParen = query
-            .replace(Regex("\\([^)]*\\)|\\[[^]]*\\]"), " ")
-            .replace(Regex("\\s+"), " ")
-            .trim()
+        val noParen = stripParentheticals(query)
         if (noParen != query && noParen.isNotEmpty()) out += noParen
-        val noSuffix = noParen
-            .replace(Regex("(?i)\\b(official\\s*)?(video|audio|lyrics?|music\\s*video)\\b\\s*$"), "")
-            .replace(Regex("\\s+"), " ")
-            .trim()
+        val noSuffix = stripMediaSuffix(noParen)
         if (noSuffix.isNotEmpty() && noSuffix != noParen) out += noSuffix
         // "Lil Tjay x Pop Smoke - Mary Jane (Unreleased Audio)" -> try the
         // part after the last separator: "Mary Jane (Unreleased Audio)".
@@ -480,7 +554,14 @@ class MetadataSearchOrchestrator(
                     val target = youtube.streamTarget(track.videoId, allowExtraction = false)
                     if (target != null) {
                         warmUpstream?.invoke(track.videoId, target.url)
-                        warmTranscode?.invoke(track.videoId, target.url, target.mimeType)
+                        // Whole-song AAC conversion is the heaviest warm there
+                        // is (a full download + an ffmpeg run). Row #1 is the
+                        // likely tap and gets it; row #2 keeps only its cheap
+                        // CDN warm. A tap on row #2 transcodes from byte 0
+                        // without waiting behind row #1's background job.
+                        if (track === tracks.first()) {
+                            warmTranscode?.invoke(track.videoId, target.url, target.mimeType)
+                        }
                     }
                 } catch (cancelled: CancellationException) {
                     throw cancelled

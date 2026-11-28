@@ -12,11 +12,18 @@ class OrchestratorFallbackTest {
 
     private class FakeMetadataSource : MetadataSource {
         var tracks: List<YtmTrack> = emptyList()
+        var videoTracks: List<YtmTrack> = emptyList()
         val searchCalls: MutableList<String> = mutableListOf()
+        val videoCalls: MutableList<String> = mutableListOf()
 
         override suspend fun searchSongs(query: String, limit: Int): List<YtmTrack> {
             searchCalls.add(query)
             return tracks
+        }
+
+        override suspend fun searchVideos(query: String, limit: Int): List<YtmTrack> {
+            videoCalls.add(query)
+            return videoTracks.take(limit)
         }
 
         override fun toTrackDto(track: YtmTrack): TrackDto = TrackDto(
@@ -52,6 +59,91 @@ class OrchestratorFallbackTest {
         assertEquals(0, orchestrator.youtubeFallbackCount, "strong YTM results must not trigger the YouTube fallback")
         assertTrue(youtube.searchCalls.isEmpty())
         assertEquals(listOf("crowded house"), metadata.searchCalls)
+    }
+
+    @Test
+    fun `exact top hit answers immediately without a rescue`() = runTest {
+        // Live shape of "arijit singh kesariya": the exact song is #1, then
+        // other songs by the same artist. The old half-strong rule rejected
+        // this page and paid 2.3-4.4s for a NewPipe scrape that added nothing.
+        val metadata = FakeMetadataSource().apply {
+            tracks = listOf(
+                YtmTrack("exact1", "Kesariya (From \"Brahmastra\")", "Arijit Singh", 268_000L),
+            ) + (1..14).map { YtmTrack("other$it", "Raataan Lambiyan $it", "Jubin Nautiyal", 200_000L) }
+        }
+        val youtube = FakeYoutubeMetadataClient()
+        val orchestrator = MetadataSearchOrchestrator(metadata, youtube)
+        try {
+            val results = orchestrator.search("arijit singh kesariya", limit = 15)
+
+            assertEquals("exact1", results.first().videoId, "the exact song must rank first")
+            assertTrue(metadata.videoCalls.isEmpty(), "video shelf must not be consulted: ${metadata.videoCalls}")
+            assertTrue(youtube.searchCalls.isEmpty(), "NewPipe must not be consulted")
+            assertEquals(0, orchestrator.youtubeFallbackCount)
+        } finally { orchestrator.shutdown() }
+    }
+
+    @Test
+    fun `short exact page answers without a rescue`() = runTest {
+        // YTM shelves are sometimes short (10-14 rows). A short page of exact
+        // matches is still a complete answer for the user's query.
+        val metadata = FakeMetadataSource().apply {
+            tracks = (1..6).map { YtmTrack("v$it", "Weather With You", "Crowded House", 225_000L) }
+        }
+        val youtube = FakeYoutubeMetadataClient()
+        val orchestrator = MetadataSearchOrchestrator(metadata, youtube)
+        try {
+            val results = orchestrator.search("crowded house weather with you", limit = 15)
+
+            assertEquals(6, results.size)
+            assertTrue(metadata.videoCalls.isEmpty(), "video shelf must not be consulted")
+            assertTrue(youtube.searchCalls.isEmpty(), "NewPipe must not be consulted")
+        } finally { orchestrator.shutdown() }
+    }
+
+    @Test
+    fun `video shelf rescues an exact-name miss without the NewPipe scrape`() = runTest {
+        // Live shape of "lil tjay mary jane": the Songs shelf has no exact row
+        // (unreleased upload), so the fast VIDEO shelf is consulted. It finds
+        // the upload in ~0.5s; the 2-4s NewPipe scrape must never run.
+        val metadata = FakeMetadataSource().apply {
+            tracks = listOf(
+                YtmTrack("artist1", "F.N", "Lil Tjay", 200_000L),
+                YtmTrack("artist2", "Sex Sounds", "Lil Tjay", 200_000L),
+            ) + (1..13).map { YtmTrack("weak$it", "Unrelated $it", "Various", 200_000L) }
+            videoTracks = listOf(
+                YtmTrack("target1", "Mary Jane (Unreleased)", "Lil Tjay", 157_000L),
+            )
+        }
+        val youtube = FakeYoutubeMetadataClient()
+        val orchestrator = MetadataSearchOrchestrator(metadata, youtube)
+        try {
+            val results = orchestrator.search("lil tjay mary jane", limit = 15)
+
+            assertEquals("target1", results.first().videoId, "the video-shelf upload must surface first")
+            assertEquals(listOf("lil tjay mary jane"), metadata.videoCalls)
+            assertTrue(youtube.searchCalls.isEmpty(), "NewPipe must not run once the video shelf answered")
+            assertEquals(0, orchestrator.youtubeFallbackCount)
+        } finally { orchestrator.shutdown() }
+    }
+
+    @Test
+    fun `video shelf miss still falls back to general YouTube`() = runTest {
+        // If the fast shelf is unavailable/empty, the slow scrape remains the
+        // last-resort rescue.
+        val metadata = FakeMetadataSource().apply {
+            tracks = (1..15).map { YtmTrack("weak$it", "Unrelated $it", "Various", 200_000L) }
+        }
+        val youtube = FakeYoutubeMetadataClient().apply {
+            results = listOf(TrackDto(videoId = "ytTarget", title = "Mary Jane", uploader = "Lil Tjay"))
+        }
+        val orchestrator = MetadataSearchOrchestrator(metadata, youtube)
+        try {
+            val results = orchestrator.search("lil tjay mary jane", limit = 15)
+
+            assertTrue(results.any { it.videoId == "ytTarget" }, "the scrape result must surface")
+            assertEquals(1, orchestrator.youtubeFallbackCount)
+        } finally { orchestrator.shutdown() }
     }
 
     @Test

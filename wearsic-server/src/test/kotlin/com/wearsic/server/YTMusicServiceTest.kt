@@ -146,6 +146,44 @@ class YTMusicServiceTest {
         svc.close()
     }
 
+    @Test
+    fun `searchVideos sends Videos params and does not reuse the Songs cache`() = runBlocking {
+        val bodies = mutableListOf<String>()
+        val svc = YTMusicService(postJson = { _, sent ->
+            bodies += sent
+            "{}"
+        })
+        svc.searchSongs("lil tjay mary jane", 10)
+        svc.searchVideos("lil tjay mary jane", 10)
+        assertEquals(2, bodies.size, "the video shelf is a different page and must hit the network")
+        assertTrue(bodies[0].contains(YTMusicService.SONGS_PARAMS), "songs request lost its params")
+        assertTrue(bodies[1].contains(YTMusicService.VIDEOS_PARAMS), "videos request lost its params")
+        svc.close()
+    }
+
+    @Test
+    fun `video row artist prefers the linked channel over a date`() {
+        // General video rows can lead with an upload date. Taking the first
+        // run made the watch show "Jul 16, 2022" as the artist.
+        val row = """
+        {"musicResponsiveListItemRenderer": {"flexColumns": [
+          {"musicResponsiveListItemFlexColumnRenderer": {"text": {"runs": [
+            {"text": "Kesariya (From \"Brahmastra\")", "navigationEndpoint": {"watchEndpoint": {"videoId": "VID1"}}}]}}},
+          {"musicResponsiveListItemFlexColumnRenderer": {"text": {"runs": [
+            {"text": "Jul 16, 2022"},
+            {"text": " • "},
+            {"text": "Arijit Singh", "navigationEndpoint": {"browseEndpoint": {"browseId": "UC1", "browseEndpointContextSupportedConfigs": {"browseEndpointContextMusicConfig": {"pageType": "MUSIC_PAGE_TYPE_ARTIST"}}}}},
+            {"text": " • "},
+            {"text": "268K views"},
+            {"text": " • "},
+            {"text": "4:28"}]}}}]}}
+        """
+        val tracks = service.parseSearchResponse("""{"contents": {"contents": [$row]}}""", 10)
+        assertEquals(1, tracks.size)
+        assertEquals("Arijit Singh", tracks[0].artist)
+        assertEquals(268_000L, tracks[0].durationMs)
+    }
+
     companion object {
         private fun songRow(id: String, title: String): String =
             """{"musicResponsiveListItemRenderer": {"flexColumns": [{"musicResponsiveListItemFlexColumnRenderer": {"text": {"runs": [{"text": "$title", "navigationEndpoint": {"watchEndpoint": {"videoId": "$id"}}}]}}}, {"musicResponsiveListItemFlexColumnRenderer": {"text": {"runs": [{"text": "Artist"}, {"text": " • "}, {"text": "3:33"}]}}}]}}"""

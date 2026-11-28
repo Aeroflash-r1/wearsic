@@ -1,7 +1,10 @@
 package com.wearsic.server
 
+import kotlinx.coroutines.CancellationException
+import kotlinx.coroutines.runBlocking
 import org.junit.jupiter.api.Assertions.assertEquals
 import org.junit.jupiter.api.Assertions.assertNull
+import org.junit.jupiter.api.Assertions.assertThrows
 import org.junit.jupiter.api.Test
 
 /**
@@ -45,5 +48,39 @@ class VisitorDataTest {
         assertNull(visitorDataFrom("not json at all"))
         assertNull(visitorDataFrom(""))
         assertNull(visitorDataFrom(")]}'\nno array here"))
+    }
+
+    /**
+     * REGRESSION (the "song lags halfway" bug). A cancelled prefetch must NOT
+     * be reported as a failed fetch: `runCatching` used to swallow the
+     * CancellationException, arm the 5-minute failure backoff, and for those
+     * 5 minutes every lean resolve skipped VISIONOS and used IOS URLs, which
+     * die at exactly 1 MB — the listener heard a stall mid-song.
+     */
+    @Test
+    fun `a cancelled visitor fetch cancels the caller instead of failing soft`() {
+        val gateway = YoutubeGateway()
+        assertThrows(CancellationException::class.java) {
+            runBlocking {
+                gateway.fetchVisitorData { throw CancellationException("job cancelled") }
+            }
+        }
+    }
+
+    @Test
+    fun `a successful fetch parses its body`() = runBlocking {
+        val id = "CgtuamFRUXpPRVpmYyjEvszWBjIKCgJJThIEGgAgXGK1Agqy%2Ftest1234567890"
+        assertEquals(
+            id,
+            YoutubeGateway().fetchVisitorData { 200 to ")]}'\n[[\"yt.sw.adr\",null,[[[\"en-GB\",\"$id\"]]]]]" },
+        )
+    }
+
+    @Test
+    fun `a fetch that throws fails soft without cancelling the caller`() = runBlocking {
+        assertEquals(
+            null,
+            YoutubeGateway().fetchVisitorData { throw java.io.IOException("network down") },
+        )
     }
 }

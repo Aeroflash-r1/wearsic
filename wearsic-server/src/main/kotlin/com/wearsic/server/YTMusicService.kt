@@ -84,6 +84,15 @@ class YTMusicService(
             System.getenv("WEARSIC_YTM_API_KEY") ?: "AIzaSyC9XL3ZjWddXya6X74dJoCTL-WEYFDNX30"
         const val SONGS_PARAMS = "EgWKAQIIAWoMEA4QChADEAQQCRAF"
 
+        /**
+         * InnerTube content filter for the VIDEO shelf. It searches the same
+         * index as Songs but keeps user uploads (unreleased audio, leaks,
+         * lyric videos) that the catalog-only Songs shelf omits. The
+         * orchestrator uses it as a ~0.5s rescue before the slow NewPipe
+         * scrape.
+         */
+        const val VIDEOS_PARAMS = "EgWKAQIQAWoMEA4QChADEAQQCRAF"
+
         /** Repeat searches within this window skip the InnerTube round trip. */
         const val SEARCH_CACHE_TTL_MS: Long = 5 * 60 * 1000L // 5 minutes
         private const val SEARCH_CACHE_MAX_SIZE = 64
@@ -127,14 +136,29 @@ class YTMusicService(
     // InnerTube with identical searches (each round trip is ~300-800ms).
     private val searchCache = BoundedCache<String, Pair<Long, List<YtmTrack>>>(SEARCH_CACHE_MAX_SIZE)
 
-    override suspend fun searchSongs(query: String, limit: Int): List<YtmTrack> {
+    override suspend fun searchSongs(query: String, limit: Int): List<YtmTrack> =
+        search(query, limit, SONGS_PARAMS, "songs")
+
+    override suspend fun searchVideos(query: String, limit: Int): List<YtmTrack> =
+        search(query, limit, VIDEOS_PARAMS, "videos")
+
+    private suspend fun search(
+        query: String,
+        limit: Int,
+        params: String,
+        bucket: String,
+    ): List<YtmTrack> {
         if (query.isBlank()) return emptyList()
         val key = query.trim()
         val now = System.currentTimeMillis()
+        // Cache keys are namespaced per shelf: the same query returns a
+        // different page for Songs vs Videos, and sharing one entry made the
+        // rescue serve the very rows it was supposed to replace.
+        val cacheKey = "$bucket:$key"
         // The cache holds the BIGGEST page fetched for this query: serve from
         // it whenever it covers the request, refetch only when the caller
         // wants more rows than we have (Show more after a 10-row page).
-        searchCache.get(key)?.let { (cachedAt, cached) ->
+        searchCache.get(cacheKey)?.let { (cachedAt, cached) ->
             if (now - cachedAt < SEARCH_CACHE_TTL_MS && cached.size >= limit) {
                 return cached.take(limit)
             }
@@ -146,6 +170,7 @@ class YTMusicService(
                 YtmSearchRequest(
                     context = YtmContext(YtmClientInfo(clientVersion = clientVersion())),
                     query = key,
+                    params = params,
                 )
             )
             var url = "$BASE_URL?alt=json&key=$API_KEY"
@@ -186,11 +211,11 @@ class YTMusicService(
         }.getOrDefault(emptyList())
         // One line per search: page counts make "Show more returned nothing"
         // debuggable without guessing (cache hit vs short shelf vs no token).
-        log.info("search '{}' limit={} -> {} tracks ({} pages)", key, limit, tracks.size, fetchedPages)
+        log.info("search[{}] '{}' limit={} -> {} tracks ({} pages)", bucket, key, limit, tracks.size, fetchedPages)
         // Only cache usable results: a transient YTM failure must not serve
         // an empty page for the next 5 minutes (the NewPipe fallback would
         // never get its chance).
-        if (tracks.isNotEmpty()) searchCache.put(key, now to tracks)
+        if (tracks.isNotEmpty()) searchCache.put(cacheKey, now to tracks)
         return tracks
     }
 
@@ -409,7 +434,25 @@ class YTMusicService(
             ?.mapNotNull { it.asObject() } ?: emptyList()
         val texts = subRuns.mapNotNull { it.getString("text") }
             .filter { it.trim() != "•" && it.isNotBlank() }
-        val artist = texts.firstOrNull() ?: return null
+        // VIDEO-shelf rows put the channel first, but some layouts lead with
+        // an upload date or view count. Prefer a run that actually links to an
+        // artist/channel page, then fall back to the first non-metadata run —
+        // otherwise the watch shows "Jul 16, 2022" as the artist.
+        fun isRowMetadata(text: String): Boolean =
+            DURATION_REGEX.matches(text) ||
+                Regex("""^[\d.,]+\s*[KMB]?\s+views?$""", RegexOption.IGNORE_CASE).matches(text) ||
+                Regex("""^\d{1,2}\s+[A-Za-z]{3}\s+\d{4}$""").matches(text) ||
+                Regex("""^[A-Za-z]{3}\s+\d{1,2},\s+\d{4}$""").matches(text)
+        val linkedArtist = subRuns.firstOrNull { run ->
+            val pageType = run.getObject("navigationEndpoint")?.getObject("browseEndpoint")
+                ?.getObject("browseEndpointContextSupportedConfigs")
+                ?.getObject("browseEndpointContextMusicConfig")
+                ?.getString("pageType")
+            pageType == "MUSIC_PAGE_TYPE_ARTIST" || pageType == "MUSIC_PAGE_TYPE_USER_CHANNEL"
+        }?.getString("text")?.takeIf { it.isNotBlank() && !isRowMetadata(it) }
+        val artist = linkedArtist
+            ?: texts.firstOrNull { !isRowMetadata(it) }
+            ?: return null
         val durationMs = texts.lastOrNull { DURATION_REGEX.matches(it) }
             ?.let { parseDurationToMs(it) }
         val album = subRuns.firstOrNull { run ->

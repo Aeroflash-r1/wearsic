@@ -12,6 +12,17 @@ interface MetadataSource {
     suspend fun searchSongs(query: String, limit: Int = 10): List<YtmTrack>
 
     /**
+     * Search YouTube Music's VIDEO shelf (same InnerTube endpoint, no Songs
+     * filter). This is the cheap rescue for exact-name misses: unreleased
+     * uploads, leaks and rips that are absent from the music catalog but sit
+     * in the same index. One ~0.5s round trip instead of the multi-second
+     * NewPipe scrape the orchestrator used to pay for this.
+     *
+     * Default empty = "not supported" so test fakes stay trivial.
+     */
+    suspend fun searchVideos(query: String, limit: Int = 10): List<YtmTrack> = emptyList()
+
+    /**
      * Recover one track's metadata by videoId. YTM ids are already playable
      * so the production source has nothing to recover (default null); kept
      * for interface symmetry and fakes.

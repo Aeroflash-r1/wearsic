@@ -287,6 +287,10 @@ fun main() {
         // must not cold-start every song in the library.
         persistence = database,
     )
+    // Fetch the session visitor id in the background NOW. VISIONOS (the
+    // wall-safe lean client) needs it, and paying for it on the first tap
+    // forced that tap onto IOS URLs that die at 1 MB — the mid-song stall.
+    gateway.warmSession()
 
     // Detect ffmpeg so songs without native AAC can be converted server-side.
     // Without it those rare songs answer 503 with install guidance instead.

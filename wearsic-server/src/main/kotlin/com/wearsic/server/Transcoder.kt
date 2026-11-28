@@ -29,6 +29,8 @@ import java.util.concurrent.atomic.AtomicLong
 import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.CompletableDeferred
 import kotlinx.coroutines.CoroutineScope
+import kotlinx.coroutines.CoroutineStart
+import kotlinx.coroutines.Job
 import kotlinx.coroutines.SupervisorJob
 import kotlinx.coroutines.withTimeoutOrNull
 
@@ -144,8 +146,19 @@ class Transcoder(
 
     // ---------------- Transcode file cache ----------------
 
-    /** In-flight transcodes by cache key (dedupes ExoPlayer's parallel ranges). */
-    private val ongoingTranscodes = ConcurrentHashMap<String, CompletableDeferred<Boolean>>()
+    /**
+     * One transcoder slot per cache key: dedupes ExoPlayer's parallel range
+     * requests, and distinguishes BACKGROUND warms (cancellable by a tap)
+     * from FOREGROUND work (a tap waits for it).
+     */
+    private class InFlightTranscode(
+        val done: CompletableDeferred<Boolean>,
+        val background: Boolean,
+        @Volatile var job: Job? = null,
+    )
+
+    /** In-flight transcodes by cache key. */
+    private val ongoingTranscodes = ConcurrentHashMap<String, InFlightTranscode>()
 
     /** Hosts background cache warms; never joined by a request. */
     private val prefetchScope = CoroutineScope(SupervisorJob() + Dispatchers.IO)
@@ -161,16 +174,19 @@ class Transcoder(
      * byte reached the watch. Warming at prewarm time means the tap, and every
      * seek after it, is served from a file by Ktor's range handling.
      *
-     * Deduped through [ongoingTranscodes], so a tap that lands mid-warm simply
-     * waits for the file (see [handle]) instead of starting a second ffmpeg.
+     * Deduped through [ongoingTranscodes]. A foreground request never waits on
+     * this warm: it CANCELS it and streams from byte 0 (see [handle]) — a tap
+     * must not sit behind a whole-song background transcode it interrupted.
      */
     fun prefetch(cacheKey: String, sourceUrl: String) {
         if (cacheDir == null || !availabilityState) return
         val file = cacheFileFor(cacheKey) ?: return
         if (file.isFile && file.length() > 0) return
-        val mine = CompletableDeferred<Boolean>()
-        if (ongoingTranscodes.putIfAbsent(cacheKey, mine) != null) return
-        prefetchScope.launch {
+        val mine = InFlightTranscode(CompletableDeferred<Boolean>(), background = true)
+        // LAZY: the holder is fully published before the body can run, so a
+        // concurrent tap either cancels a job that has not started yet or sees
+        // a running one. No window in which two jobs write the same key.
+        val job = prefetchScope.launch(start = CoroutineStart.LAZY) {
             var ok = false
             try {
                 ok = sharedSlots.withPermit { transcodeToFile(sourceUrl, file) }
@@ -179,10 +195,18 @@ class Transcoder(
             } catch (e: Exception) {
                 logger.info("Transcode warm failed for {}: {}", cacheKey, e.message)
             } finally {
-                mine.complete(ok)
+                mine.done.complete(ok)
                 ongoingTranscodes.remove(cacheKey, mine)
             }
         }
+        mine.job = job
+        // Lost the race: a foreground request (or an earlier warm) owns this
+        // key already. Drop this warm and let the winner do the work.
+        if (ongoingTranscodes.putIfAbsent(cacheKey, mine) != null) {
+            job.cancel()
+            return
+        }
+        job.start()
     }
 
     /**
@@ -199,7 +223,12 @@ class Transcoder(
             if (probeStatus != HttpStatusCode.PartialContent.value || probeTotal == null) {
                 return@withContext false
             }
-            val part = File(cacheFile.parentFile, "${cacheFile.name}.part")
+            // UNIQUE per transcode: two transcodes for the same key can overlap
+            // (a cancelled warm's cleanup racing a foreground worker), and
+            // sharing one `.part` path meant one could delete the other's file.
+            // The final rename is atomic, so the cache only ever holds whole
+            // songs.
+            val part = File(cacheFile.parentFile, "${cacheFile.name}.${System.nanoTime()}.part")
             cacheFile.parentFile?.mkdirs()
             val process = try {
                 ProcessBuilder(
@@ -210,6 +239,7 @@ class Transcoder(
                 logger.info("ffmpeg could not start for a cache warm: {}", e.message)
                 return@withContext false
             }
+            var published = false
             try {
                 val stdin: OutputStream = process.outputStream
                 val stdout: InputStream = process.inputStream
@@ -243,10 +273,10 @@ class Transcoder(
                 pump.join()
                 drain.join()
                 if (!complete.get() || written <= 0L) {
-                    runCatching { part.delete() }
                     return@withContext false
                 }
                 Files.move(part.toPath(), cacheFile.toPath(), StandardCopyOption.REPLACE_EXISTING)
+                published = true
                 evictCache()
                 logger.info("Transcode cache warm complete: {} ({} bytes)", cacheFile.name, written)
                 true
@@ -256,6 +286,10 @@ class Transcoder(
                     runCatching { process.destroyForcibly() }
                     runCatching { process.waitFor(5, TimeUnit.SECONDS) }
                 }
+                // Cancelled warm (a tap interrupted it) or a failed one: the
+                // partial file must never linger as a half-song, and must
+                // never be mistaken for a completed song.
+                if (!published) runCatching { part.delete() }
             }
         }
 
@@ -350,14 +384,36 @@ class Transcoder(
         // the file — ranges handled by Ktor, zero ffmpeg cost.
         val cacheFile = cacheKey?.let { cacheFileFor(it) }
         if (cacheFile != null) {
-            // Another request is transcoding this right now: wait for it
-            // (bounded), then serve the file instead of starting a second
-            // ffmpeg for the same bytes.
             ongoingTranscodes[cacheKey]?.let { inFlight ->
-                val waited = System.currentTimeMillis()
-                val done = withTimeoutOrNull(5 * 60 * 1000L) { inFlight.await() } ?: false
-                LatencyMetrics.record("transcode.wait", System.currentTimeMillis() - waited)
-                if (done && serveCached(call, cacheFile)) return TranscodeResult.Streamed
+                if (inFlight.background) {
+                    // A whole-song background warm (search/prewarm) must NEVER
+                    // delay the tap the user is waiting on: cancelling it is
+                    // the difference between "plays instantly" and "waits for
+                    // a song-long transcode to finish".
+                    //
+                    // The takeover is IMMEDIATE. There is deliberately no
+                    // grace wait: cancelling a blocking ffmpeg/CDN pump can
+                    // take seconds to observe, and a tap must not pay for that.
+                    // The warm's partial file is its own path (unique per
+                    // job), so a still-draining warm can neither deliver a
+                    // half-song nor corrupt this request's output — only its
+                    // own `.part`, which its finally deletes whenever it ends.
+                    val waited = System.currentTimeMillis()
+                    // The cancelled warm's own remove() no longer matches this
+                    // holder, so releasing the key here is race-free.
+                    ongoingTranscodes.remove(cacheKey, inFlight)
+                    inFlight.job?.cancel()
+                    LatencyMetrics.record("transcode.cancelledWarm", System.currentTimeMillis() - waited)
+                } else {
+                    // FOREGROUND peer: ExoPlayer's parallel range requests
+                    // for the same song. Wait for it (bounded) and serve the
+                    // finished file rather than running a second ffmpeg for
+                    // identical bytes.
+                    val waited = System.currentTimeMillis()
+                    val done = withTimeoutOrNull(5 * 60 * 1000L) { inFlight.done.await() } ?: false
+                    LatencyMetrics.record("transcode.wait", System.currentTimeMillis() - waited)
+                    if (done && serveCached(call, cacheFile)) return TranscodeResult.Streamed
+                }
             }
             if (serveCached(call, cacheFile)) return TranscodeResult.Streamed
         }
@@ -376,14 +432,20 @@ class Transcoder(
             // Winner of the sliver race (see the pre-check above): only the
             // primary worker writes the cache file — a loser that slipped
             // through transcodes uncached rather than corrupting the part.
-            var primaryWorker: CompletableDeferred<Boolean>? = null
+            var primaryWorker: InFlightTranscode? = null
             var cacheWriter: java.io.BufferedOutputStream? = null
             var cachePart: File? = null
             if (cacheFile != null && cacheKey != null) {
-                val mine = CompletableDeferred<Boolean>()
+                val mine = InFlightTranscode(
+                    CompletableDeferred<Boolean>(),
+                    background = false,
+                )
                 if (ongoingTranscodes.putIfAbsent(cacheKey, mine) == null) {
                     primaryWorker = mine
-                    cachePart = File(cacheFile.parentFile, "${cacheFile.name}.part")
+                    // Unique per worker: a cancelled background warm can still
+                    // be unwinding (its cleanup deletes its OWN part), so the
+                    // two must never share a path.
+                    cachePart = File(cacheFile.parentFile, "${cacheFile.name}.${System.nanoTime()}.part")
                     cacheWriter = runCatching {
                         cacheFile.parentFile?.mkdirs()
                         cachePart!!.outputStream().buffered()
@@ -572,7 +634,7 @@ class Transcoder(
                     } catch (_: Exception) {
                         runCatching { cachePart.delete() }
                     }
-                    primaryWorker.complete(ok)
+                    primaryWorker.done.complete(ok)
                     ongoingTranscodes.remove(cacheKey, primaryWorker)
                 }
             }

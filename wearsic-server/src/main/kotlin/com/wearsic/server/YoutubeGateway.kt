@@ -475,7 +475,13 @@ class YoutubeGateway(
                     // (lectures, movies, …) never reach the watch.
                     val music = searchPage(normalized, listOf("music_songs"))
                     val strongCount = music.count { tokenOverlap(it, normalized) >= 0.5f }
-                    val needGeneral = music.isEmpty() || strongCount < kotlin.math.max(2, want / 2)
+                    // A clearly on-query top row already IS the answer; the
+                    // unfiltered scrape exists to find uploads the music shelf
+                    // omits, and cannot improve on an exact hit. Skipping it
+                    // saves the 1.5-3s second scrape.
+                    val bestScore = music.maxOfOrNull { tokenOverlap(it, normalized) } ?: 0f
+                    val needGeneral = music.isEmpty() ||
+                        (strongCount < kotlin.math.max(2, want / 2) && bestScore < 0.75f)
                     val merged = if (needGeneral) {
                         (music + searchPage(normalized, emptyList()))
                             .distinctBy { it.videoId }
@@ -1486,6 +1492,58 @@ fun orderByDominantArtist(tracks: List<TrackDto>): List<TrackDto> {
     }
 
     /**
+     * One visitor-id fetch attempt, isolated from the session state machine
+     * above so the cancellation contract is unit-testable without a network.
+     *
+     * [send] performs the request and returns (status, body).
+     *
+     * CANCELLATION IS RETHROWN, NOT SWALLOWED. The previous implementation
+     * used `runCatching`, which catches CancellationException too: a cancelled
+     * search prefetch (routine — every new search cancels the previous warm)
+     * was then recorded as a FAILED fetch and armed the 5-minute backoff. For
+     * those 5 minutes every lean resolve skipped VISIONOS — the only client
+     * whose URLs stream past the CDN's 1 MB wall — and fell back to IOS URLs
+     * that 403 at exactly byte 1048576, which is the reported "song lags in
+     * the middle of playing". Cancellation must cancel only the caller.
+     */
+    internal suspend fun fetchVisitorData(
+        send: suspend () -> Pair<Int, String>,
+    ): String? =
+        try {
+            val (status, body) = send()
+            if (status != 200) {
+                logger.info("Visitor id fetch: HTTP {}", status)
+                null
+            } else {
+                visitorDataFrom(body).also { parsed ->
+                    if (parsed == null) {
+                        logger.info("Visitor id not found in sw.js_data ({} bytes)", body.length)
+                    }
+                }
+            }
+        } catch (cancelled: CancellationException) {
+            throw cancelled
+        } catch (e: Exception) {
+            logger.info("Visitor id fetch failed: {}", e.message)
+            null
+        }
+
+    /**
+     * One-shot background warm of the session visitor id.
+     *
+     * VISIONOS — the only lean client whose URLs are measured to stream past
+     * the CDN's ~1 MB transfer wall — needs this id. Fetching it lazily on the
+     * first tap made that tap fall back to IOS (1 MB wall) whenever the fetch
+     * lost a race with a cancelled prefetch. Warming at boot (one ~250 ms GET,
+     * never blocking startup) means the first play already has it.
+     */
+    fun warmSession() {
+        warmScope.launch {
+            runCatching { currentVisitorData() }
+        }
+    }
+
+    /**
      * Session visitor id ("Cg..."), refetched at most every
      * [VISITOR_DATA_TTL_MS]. A failed refetch serves the stale id — an
      * older visitor id still beats no visitor id at all. Null only when
@@ -1509,7 +1567,7 @@ fun orderByDominantArtist(tracks: List<TrackDto>): List<TrackDto> {
         if (visitorDataNextAttemptAt > now) return cached
         return visitorFetchMutex.withLock {
         withContext(Dispatchers.IO) {
-            runCatching {
+            val fetched = fetchVisitorData {
                 val req = HttpRequest.newBuilder(URI.create(VISITOR_DATA_URL))
                     .timeout(Duration.ofMillis(LEAN_HTTP_TIMEOUT_MS))
                     .header("User-Agent", VISIONOS_USER_AGENT)
@@ -1518,28 +1576,18 @@ fun orderByDominantArtist(tracks: List<TrackDto>): List<TrackDto> {
                     .GET()
                     .build()
                 val resp = leanHttp.sendAsync(req, HttpResponse.BodyHandlers.ofString()).await()
-                if (resp.statusCode() != 200) {
-                    logger.info("Visitor id fetch: HTTP {}", resp.statusCode())
-                    return@runCatching null
-                }
-                val parsed = visitorDataFrom(resp.body())
-                if (parsed == null) {
-                    logger.info("Visitor id not found in sw.js_data ({} bytes)", resp.body().length)
-                }
-                parsed
+                resp.statusCode() to resp.body()
             }
-                .onFailure { logger.info("Visitor id fetch failed: {}", it.message) }
-                .getOrNull()
-                ?.let { fresh ->
-                    visitorData = fresh
-                    visitorDataFetchedAt = System.currentTimeMillis()
-                    visitorDataNextAttemptAt = 0L
-                    logger.info("Visitor id acquired ({} chars)", fresh.length)
-                    fresh
-                }
-                ?: cached.also {
-                    visitorDataNextAttemptAt = System.currentTimeMillis() + VISITOR_DATA_RETRY_MS
-                }
+            if (fetched != null) {
+                visitorData = fetched
+                visitorDataFetchedAt = System.currentTimeMillis()
+                visitorDataNextAttemptAt = 0L
+                logger.info("Visitor id acquired ({} chars)", fetched.length)
+                fetched
+            } else {
+                visitorDataNextAttemptAt = System.currentTimeMillis() + VISITOR_DATA_RETRY_MS
+                cached
+            }
         }
         }
     }

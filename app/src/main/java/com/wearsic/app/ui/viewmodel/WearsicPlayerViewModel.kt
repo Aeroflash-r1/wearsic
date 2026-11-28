@@ -122,6 +122,7 @@ class WearsicPlayerViewModel(
             var lastTrack: Track? = null
             var trackBecameCurrentAtMs = 0L
             var lastLocalProtectedId: String? = null
+            var lastPlayingState: Boolean = false
 
             playbackViewModel.uiState.collect { state ->
                 try {
@@ -135,13 +136,36 @@ class WearsicPlayerViewModel(
                         downloadsViewModel.flushPendingDeletions()
                     }
                     if (track.id.isNotBlank()) {
+                        val now = SystemClock.elapsedRealtime()
+                        // Auto-cache a song AFTER it stops being the one the
+                        // user is listening to — never while it is CURRENT.
+                        //
+                        // The old trigger fired 45s into the song and started a
+                        // second full download of the exact bytes the app was
+                        // already streaming through the radio. On a weak link
+                        // that doubled playback traffic mid-song and the buffer
+                        // starved. Now the song is cached when it ends (track
+                        // change) or when playback pauses, which is when the
+                        // stream is idle — the same listen threshold, none of
+                        // the contention.
+                        val listenedForMs = now - trackBecameCurrentAtMs
+                        val wasPlaying = lastPlayingState
+                        lastPlayingState = state.isPlaying
                         if (track.id != lastTrack?.id) {
+                            lastTrack?.takeIf { it.id.isNotBlank() }?.let { ended ->
+                                if (listenedForMs >= AUTO_CACHE_LISTEN_MS) {
+                                    maybeAutoCacheTrack(ended, autoCachedTrackIds)
+                                }
+                            }
                             lastTrack = track
                             recordPlayed(track)
-                            trackBecameCurrentAtMs = SystemClock.elapsedRealtime()
-                        }
-
-                        if (SystemClock.elapsedRealtime() - trackBecameCurrentAtMs >= AUTO_CACHE_LISTEN_MS) {
+                            trackBecameCurrentAtMs = now
+                        } else if (
+                            wasPlaying && !state.isPlaying && !state.isBuffering &&
+                            listenedForMs >= AUTO_CACHE_LISTEN_MS
+                        ) {
+                            // Paused (not buffering) — the stream is idle, so
+                            // the copy costs nothing the listener can hear.
                             maybeAutoCacheTrack(track, autoCachedTrackIds)
                         }
 

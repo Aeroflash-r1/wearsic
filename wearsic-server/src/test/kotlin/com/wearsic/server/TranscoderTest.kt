@@ -28,6 +28,7 @@ import io.ktor.server.routing.routing
 import io.ktor.server.testing.testApplication
 import io.ktor.utils.io.writeFully
 import kotlinx.coroutines.TimeoutCancellationException
+import kotlinx.coroutines.delay
 import kotlinx.coroutines.runBlocking
 import kotlinx.coroutines.withTimeout
 import kotlinx.serialization.json.Json
@@ -443,6 +444,63 @@ class TranscoderTest {
                 proxy.stop(100, 500)
                 origin.stop(100, 500)
             }
+        }
+    }
+
+    /**
+     * A background warm (a search prefetching whole-song transcodes) must
+     * NEVER delay the tap it was warming up for. The old code made `handle`
+     * await the in-flight warm for up to 5 minutes, so a tap on an Opus-only
+     * song right after a search waited for a whole-song background transcode.
+     * Now the tap cancels the warm and streams from byte 0 itself.
+     */
+    @Test
+    fun `a tap on a warming track cancels the background warm instead of waiting`() = runBlocking {
+        val fake = fakeFfmpeg()
+        val cacheDir = Files.createTempDirectory("wearsic-tcache").toFile()
+        val transcoder = Transcoder(
+            HttpClient(CIO), ffmpegBinary = fake.absolutePath,
+            availability = true, cacheDir = cacheDir,
+        )
+        val upstream = startUpstream()
+        val port = upstream.resolvedConnectors().first().port
+        val upstreamUrl = "http://127.0.0.1:$port/source"
+
+        try {
+            // A whole-song warm: this is what search runs behind its response.
+            transcoder.prefetch("vid-warm", upstreamUrl)
+            delay(50) // let the warm actually start
+
+            val startedAt = System.currentTimeMillis()
+            var status: HttpStatusCode? = null
+            var body: ByteArray? = null
+            testApplication {
+                application {
+                    routing {
+                        routeGet("/stream") {
+                            transcoder.handle(
+                                call, upstreamUrl,
+                                call.request.headers[HttpHeaders.Range], cacheKey = "vid-warm",
+                            )
+                        }
+                    }
+                }
+                val response = client.get("/stream")
+                status = response.status
+                body = response.body()
+            }
+            val elapsed = System.currentTimeMillis() - startedAt
+            assertEquals(HttpStatusCode.OK, status)
+            assertTrue(
+                body!!.contentEquals(sourceBytes),
+                "the tap must still get the whole song",
+            )
+            assertTrue(
+                elapsed < 5_000,
+                "a tap must not wait behind a whole-song background warm (took ${elapsed}ms)",
+            )
+        } finally {
+            upstream.stop(100, 500)
         }
     }
 }

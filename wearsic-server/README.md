@@ -45,7 +45,27 @@ Default port `8080` (override `PORT`). See
 - `/stream/{videoId}` resolves a playable URL (lean InnerTube clients
   first, then NewPipeExtractor fallback), then proxies it to the watch.
 - Streams are relayed, not stored. Downloads happen on the watch.
-- ffmpeg (if present) transcodes Opus/WebM-only tracks.
+- ffmpeg (if present) transcodes Opus/WebM-only tracks. A whole-song
+  background transcode warm is CANCELLED (not waited on) by the tap it was
+  warming up for, so playback starts from byte 0 instead of queueing behind
+  a song-long conversion.
+
+## Search order
+
+`/search` builds a page in the cheapest order that answers the query, and
+stops as soon as the answer is on the page:
+
+1. YouTube Music Songs shelf (one InnerTube POST, ~0.5 s).
+2. YouTube Music Videos shelf (~0.5 s) — same index, but it still holds
+   unreleased uploads/leaks/rips the catalog omits.
+3. NewPipeExtractor's general YouTube search (2–4 s) — only when the video
+   shelf is unavailable/empty.
+4. Relaxed query variants (stripped parentheticals, dropped "official
+   video" suffix, …).
+
+A page is answerable as soon as it has a handful of rows and one of them is
+clearly the queried song, so a full page behind it is never bought with a
+rescue the user did not need.
 
 ## Reliability notes
 
@@ -54,7 +74,10 @@ Default port `8080` (override `PORT`). See
 - `NOT_PLAYABLE` markers are short-lived (1 min) and never served from
   cache hits.
 - YTMusic/InnerTube POSTs retry with exponential backoff + jitter.
-- The visitor ID is refreshed on `LOGIN_REQUIRED` (not just TTL).
+- The visitor ID is fetched at boot, and a CANCELLED fetch (a cancelled
+  prefetch) never arms the failure backoff — arming it used to pin lean
+  resolves to `c=IOS` URLs, which YouTube answers with 403 at exactly 1 MB,
+  i.e. a stall in the middle of the song.
 - The optional AI re-ranker is bounded (4 s), cached (15 min), and never
   expands the candidate pool.
 

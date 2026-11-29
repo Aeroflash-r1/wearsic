@@ -115,16 +115,15 @@ class ApiIntegrationTest {
     // ---------------- Health ----------------
 
     @Test
-    fun `diag is public and reports latency percentiles`() = withServer(apiKey = "secret") {
-        // /diag is the performance surface: it must answer without the API key
-        // (like /health) and must carry the latency map the client and
-        // `wearsic doctor` read.
+    fun `diag is public when no API key is configured and reports latency percentiles`() = withServer {
+        // /diag is the performance surface: with no API key configured (the
+        // open-server mode) it must answer like /health and carry the latency
+        // map the client and `wearsic doctor` read.
         val resp = client.get("/diag")
         assertEquals(HttpStatusCode.OK, resp.status)
         val body = Json.parseToJsonElement(resp.bodyAsText()).jsonObject
         assertTrue(body.containsKey("latency"), resp.bodyAsText())
         assertTrue(body.containsKey("upstreamOpenRangeRefusals"), resp.bodyAsText())
-        assertTrue(!resp.bodyAsText().contains("secret"), "diag must never leak the key")
     }
 
     @Test
@@ -334,8 +333,23 @@ class ApiIntegrationTest {
     }
 
     @Test
-    fun `failed auth attempts are throttled per peer`() = withServer(apiKey = "test-key") {
-        // A wrong key is a 401 for the first few attempts, then a 429 with
+    fun `diag is gated behind the API key when configured`() = withServer(apiKey = "secret") {
+        val unauth = client.get("/diag")
+        assertEquals(HttpStatusCode.Unauthorized, unauth.status)
+
+        val authed = client.get("/diag") { header("X-Wearsic-Key", "secret") }
+        assertEquals(HttpStatusCode.OK, authed.status)
+        assertTrue(authed.bodyAsText().contains("latency"), authed.bodyAsText())
+    }
+
+    @Test
+    fun `diag stays public when no API key is configured`() = withServer {
+        val resp = client.get("/diag")
+        assertEquals(HttpStatusCode.OK, resp.status)
+    }
+
+    @Test
+    fun `failed auth attempts are throttled per peer`() = withServer(apiKey = "test-key") {        // A wrong key is a 401 for the first few attempts, then a 429 with
         // Retry-After once the brute-force bucket (10 burst) is exhausted —
         // a bad key must never be a free, unthrottled oracle.
         var saw401 = false

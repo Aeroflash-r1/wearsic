@@ -13,7 +13,7 @@ machine — no cloud service, no subscription.
 **1. Run the server** (Termux on your phone, or any Linux box):
 
 ```bash
-curl -fsSL https://github.com/Aeroflash-r1/wearsic/releases/download/v1.0.0/wearsic-server-v1.0.0.sh -o wearsic-server.sh
+curl -fsSL https://github.com/Aeroflash-r1/wearsic/releases/download/v1.0.1/wearsic-server-v1.0.1.sh -o wearsic-server.sh
 chmod +x wearsic-server.sh && ./wearsic-server.sh install
 wearsic start
 wearsic url   # shows the LAN address + the auto-generated API key
@@ -24,16 +24,16 @@ Health sample (version pins are kept live for the release bumper):
 ```json
 {
   "status": "ok",
-  "version": "1.0.0",
+  "version": "1.0.1",
 }
 ```
 
 See [TERMUX_SERVER_GUIDE.md](TERMUX_SERVER_GUIDE.md) for the full setup,
 pairing, port and Cloudflare-funnel instructions.
 
-**2. Install the watch app** — grab `Wearsic-v1.0.0.apk` from the
+**2. Install the watch app** — grab `Wearsic-v1.0.1.apk` from the
 [latest release](https://github.com/Aeroflash-r1/wearsic/releases/latest)
-and sideload it (`wearsic sideload v1.0.0`, or `adb install -r`).
+and sideload it (`wearsic sideload v1.0.1`, or `adb install -r`).
 
 **3. Pair** — open the app → Settings → Server URL + API key (or push the
 pairing file with `wearsic pair`). Done — search and play.
@@ -87,10 +87,10 @@ YouTube / YouTube Music
 ## Releasing (tag)
 
 ```bash
-git tag v1.0.0 && git push origin v1.0.0
+git tag v1.0.1 && git push origin v1.0.1
 ```
 
-Installable server zip: `WEARSIC_ZIP_URL=https://github.com/Aeroflash-r1/wearsic/releases/download/v1.0.0/wearsic-server-termux-v1.0.0.zip`
+Installable server zip: `WEARSIC_ZIP_URL=https://github.com/Aeroflash-r1/wearsic/releases/download/v1.0.1/wearsic-server-termux-v1.0.1.zip`
 (see the release assets; auto-update tools rely on these pins).
 > Note: watch pairing was added in v1.0.0.
 

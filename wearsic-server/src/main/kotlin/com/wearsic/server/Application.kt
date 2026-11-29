@@ -627,13 +627,14 @@ fun Application.module(
         }
 
         // /diag — the same percentiles as /health plus the counters that
-        // explain them, public and secret-free like /health. This is what turns
-        // "it feels slow" into a decision: extract p90 vs lean p90 separates
-        // "YouTube is slow" from "our own extraction queue is slow", and the
-        // open-range refusal count says whether the CDN is throttling this
-        // network. Lives at the routing root on purpose (like /health), so a
-        // monitoring probe can read it without the API key.
+        // explain them. Unlike /health + the dashboard (public status page,
+        // needed by monitors/doctor), /diag is the verbose diagnostics dump
+        // and is gated behind the API key when one is configured.
         get("/diag") {
+            if (apiKey != null && !call.hasValidApiKey(apiKey)) {
+                call.respond(HttpStatusCode.Unauthorized, ErrorResponse("Missing or invalid API key"))
+                return@get
+            }
             call.respond(diagSnapshot())
         }
 
@@ -1290,14 +1291,30 @@ private fun String.removePrefixIfBearer(): String {
  * distinct users on the same device/peer, and the peer separates clients
  * sharing a key.
  */
-private fun ApplicationCall.authPeerKey(): String {
-    val peerHost = request.origin.remoteHost ?: ""
+private fun ApplicationCall.authPeerKey(): String {    val peerHost = request.origin.remoteHost ?: ""
     val trustedProxy = peerHost == "127.0.0.1" || peerHost == "::1" || peerHost == "localhost"
     if (trustedProxy) {
         request.headers["CF-Connecting-IP"]?.trim()?.takeIf { it.isNotEmpty() }?.let { return it }
         request.headers["X-Forwarded-For"]?.split(',')?.firstOrNull()?.trim()?.takeIf { it.isNotEmpty() }?.let { return it }
     }
     return peerHost.ifEmpty { "unknown" }
+}
+
+/** Constant-time shared-secret check against the configured API key. */
+private fun ApplicationCall.hasValidApiKey(apiKey: String): Boolean {
+    val provided = request.headers["X-Wearsic-Key"]
+        ?.trim()
+        ?.takeIf { it.isNotEmpty() }
+        ?: request.headers["Authorization"]
+            ?.trim()
+            ?.removePrefixIfBearer()
+            ?.trim()
+            ?.takeIf { it.isNotEmpty() }
+    return provided != null &&
+        MessageDigest.isEqual(
+            provided.toByteArray(Charsets.UTF_8),
+            apiKey.toByteArray(Charsets.UTF_8),
+        )
 }
 
 private fun ApplicationCall.clientBucketKey(apiKey: String?): String {

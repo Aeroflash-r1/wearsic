@@ -53,13 +53,19 @@ The Server is designed to run on a private LAN or behind a private tunnel.
   whose signature does not verify, is refused; the running engine is never
   touched.
 - The signing private keys are private GitHub Actions secrets
-  (`WEARSIC_SIGN_KEY` primary, `WEARSIC_SIGN_KEY_EMERGENCY` emergency). They
-  never ship in the repository; only the public keys do.
+  (`WEARSIC_SIGN_KEY` primary). They never ship in the repository; only the
+  public keys do. The **emergency** private key is stored **offline only**
+  (encrypted backup), deliberately not in GitHub, so a GitHub-account
+  compromise cannot expose both keys at once.
 - **Rotation/revocation:** installed servers trust the primary AND the
   emergency public key. If the primary private key leaks, a build signed with
-  the emergency key can remove the compromised key from the trusted list —
-  the giveaway proves the revocation to every installed server. See
-  `CREDENTIALS.md` in the offline credentials backup for the full procedure.
+  the emergency key (retrieved from offline storage) can remove the
+  compromised key from the trusted list — the backup proves the revocation to
+  every installed server. See `CREDENTIALS.md` in the offline credentials
+  backup for the full procedure.
+- The installer's `WEARSIC_SIGN_PUBKEY` override replaces the PRIMARY public
+  key only; the emergency key remains trusted regardless. A deployment that
+  wants full control of the trusted set edits the embedded key list.
 - If you build and publish your own releases, generate your own keypair and
   replace the pinned public keys in
   `wearsic-server/src/main/kotlin/com/wearsic/server/EngineUpdater.kt`

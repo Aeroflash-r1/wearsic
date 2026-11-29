@@ -25,8 +25,9 @@ All notable changes are documented here. Format roughly follows
   credentials before being published to `ci-logs`.
 - **Key rotation/revocation plan.** The server, CLI and installer now trust
   TWO pinned Ed25519 keys (primary + emergency). If the primary key leaks, a
-  build signed with the emergency key can revoke it in-band. Emergency key
-  stored in the offline credentials backup and as a GitHub secret.
+  build signed with the emergency key can revoke it in-band. The emergency
+  key is stored ONLY in the offline credentials backup — deliberately not as
+  a GitHub secret, so one account compromise cannot expose both keys.
 - Docs: `API_CONTRACT` rate-limit section corrected (429 + Retry-After, not
   503); auth-limiter comment matches the real 10-burst/30-per-minute config;
   `ReleaseSigner` CLI validates its arguments.

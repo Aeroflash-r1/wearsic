@@ -1,6 +1,6 @@
 # Wearsic Privacy Policy
 
-Last updated: 2026-11-22
+Last updated: 2026-11-29
 
 ## 1. Overview
 
@@ -35,7 +35,9 @@ This database lives on your own machine and is never transmitted to us.
 To resolve and stream tracks, the Server sends **video IDs and search
 queries** to YouTube/YouTube Music. The Server does **not** upload your
 favorites list or personal data to YouTube beyond the specific track or
-query you request.
+query you request. Your use of YouTube's services is additionally governed
+by Google's privacy policy and the YouTube Terms of Service (see
+`TERMS_OF_SERVICE.md`).
 
 ## 5. Optional: YouTube cookie
 

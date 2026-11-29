@@ -4,6 +4,7 @@ import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.CancellationException
 import java.util.concurrent.atomic.AtomicInteger
 import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.withContext
 import kotlinx.coroutines.Job
 import kotlinx.coroutines.SupervisorJob
 import kotlinx.coroutines.coroutineScope
@@ -645,9 +646,15 @@ class MetadataSearchOrchestrator(
         if (!requestedId.startsWith(LEGACY_IT_PREFIX)) return requestedId
         matchCache.get(requestedId)?.let { return it }
         persistentMatches?.let { store ->
-            runCatching { store.getMatchedVideoId(requestedId) }.getOrNull()?.let { cached ->
-                matchCache.put(requestedId, cached)
-                return cached
+            // The stored callback reads SQLite (blocking JDBC). Run it on the
+            // IO dispatcher so a match lookup never stalls a Ktor call
+            // thread the way a WAL checkpoint can.
+            val cached = withContext(Dispatchers.IO) {
+                runCatching { store.getMatchedVideoId(requestedId) }.getOrNull()
+            }
+            cached?.let {
+                matchCache.put(requestedId, it)
+                return it
             }
         }
         return null

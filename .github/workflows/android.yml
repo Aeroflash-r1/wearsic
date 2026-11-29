@@ -137,15 +137,6 @@ jobs:
           set -euo pipefail
           rm -rf /tmp/ci-logs-out
           mkdir -p /tmp/ci-logs-out
-          # Redact credentials/tokens in any text artifact before publication.
-          scrub() {
-            local f="$1"
-            [ -f "$f" ] || return 0
-            sed -E \
-              -e 's/(ghp_[A-Za-z0-9]{20,}|github_pat_[A-Za-z0-9_]{20,}|x-access-token:[^[:space:]]+|Bear[[:space:]]+[A-Za-z0-9._~+/-]{20,}|AKIA[0-9A-Z]{16}|AIza[0-9A-Za-z_-]{30,})/REDACTED/g' \
-              -e 's/(Authorization:[^,{}\n]*|X-Wearsic-Key:[^,{}\n]*|X-API-Key:[^,{}\n]*)/Authorization: REDACTED/g' \
-              "$f" > "$f.scrubbed" && mv "$f.scrubbed" "$f"
-          }
           if [ -f gradle.out ]; then cp gradle.out /tmp/ci-logs-out/gradle.out; fi
           if [ -d app/build/test-results/testDebugUnitTest ]; then
             cp -r app/build/test-results/testDebugUnitTest /tmp/ci-logs-out/test-results
@@ -159,11 +150,7 @@ jobs:
             > /tmp/ci-logs-out/meta.txt
           # Scrub every text artifact in place (any extension — gradle.out
           # and friends are detected by content, not by a hardcoded list).
-          find /tmp/ci-logs-out -type f | while read -r f; do
-            if file "$f" | grep -qiE 'text|empty|json|xml'; then
-              scrub "$f"
-            fi
-          done
+          bash .github/scripts/scrub-logs.sh /tmp/ci-logs-out
           ls -la /tmp/ci-logs-out
           # Orphan branch = ONLY the diagnostics, never the whole tree; and
           # pushing ci-logs does not re-trigger this workflow (not main, not
@@ -212,6 +199,13 @@ jobs:
       # Offline: extracts the launcher's helpers and pins both paths.
       - name: Run CLI shell tests (AOT cache gate + quarantine)
         run: bash wearsic-server/tests/aot-cache-test.sh
+
+      # The ci-logs redaction must never skip a text artifact (gradle.out
+      # was missed by the old extension list). Offline: runs the shared scrub
+      # script against fixture files and asserts credential-shaped strings are
+      # gone before anything could be pushed to the public branch.
+      - name: Run CI log scrub test
+        run: bash wearsic-server/tests/ci-scrub-test.sh
 
       # Offline, fakes `curl`: pins `wearsic update --pre` so a published
       # pre-release is reachable, and so drafts / releases with no server

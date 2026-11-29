@@ -1,6 +1,6 @@
 # Wearsic Terms of Service
 
-Last updated: 2026-11-22
+Last updated: 2026-11-29
 
 These terms govern your use of the Wearsic Wear OS application ("App") and
 the self-hosted Wearsic server ("Server").
@@ -48,23 +48,56 @@ You agree not to:
   personal use;
 - collect data about other users without consent.
 
-## 6. No warranty
+## 6. YouTube, content ownership, and supporting artists
+
+**Wearsic is an independent client; it is not affiliated with, endorsed by,
+or sponsored by Google or YouTube.** "YouTube" and "YouTube Music" are
+trademarks of Google LLC, and all music, videos, artwork, and metadata
+streamed through the App remain the property of their respective owners,
+artists, and labels.
+
+When you use the App, the Server plays media **through YouTube's own
+services** on your behalf. That means your use is also subject to the
+[YouTube Terms of Service](https://www.youtube.com/t/terms) and Google's
+[Privacy Policy](https://policies.google.com/privacy), which you accepted
+when you created your Google/YouTube account.
+
+Wearsic exists to make listening to music you already have access to more
+convenient on a watch. It does **not**:
+
+- host, re-upload, or redistribute any content;
+- bypass paywalls, monetization, or access controls that YouTube applies to
+  a video;
+- provide a way to download content you do not have rights to use;
+- replace the channels through which artists are compensated.
+
+We encourage you to **support the artists and creators you listen to**:
+stream through official channels, buy music and merchandise, and attend
+shows. Downloads via the App are for personal, offline listening of content
+you are already entitled to access, and must not be shared or redistributed.
+
+**Content owners:** if you believe your content is surfaced in a way that
+violates your rights, that is a matter between you and YouTube (and the
+person running the Server). Wearsic itself does not curate or host content;
+it only fetches what YouTube returns for a given search or request.
+
+## 7. No warranty
 
 The software is provided **"as is"** without warranty of any kind, express
 or implied, including merchantability or fitness for a particular purpose.
 
-## 7. Limitation of liability
+## 8. Limitation of liability
 
 To the maximum extent permitted by law, the maintainers are not liable for
 any damages arising from use of the App or Server, including loss of data
 or playback interruption.
 
-## 8. Changes
+## 9. Changes
 
 These terms may be updated. Material changes will be reflected in this file
 and in release notes.
 
-## 9. Contact
+## 10. Contact
 
 Open an issue at https://github.com/Aeroflash-r1/wearsic/issues for any
 questions about these terms.

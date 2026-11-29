@@ -17,7 +17,7 @@ YouTube.
 One command (or download the release `.sh` and run it):
 
 ```bash
-curl -fsSL https://github.com/Aeroflash-r1/wearsic/releases/latest/download/wearsic-server-v1.0.0.sh -o wearsic-server.sh
+curl -fsSL https://github.com/Aeroflash-r1/wearsic/releases/latest/download/wearsic-server-v1.0.1.sh -o wearsic-server.sh
 chmod +x wearsic-server.sh
 ./wearsic-server.sh install
 ```
@@ -52,13 +52,13 @@ wearsic pair
 Sideload a release APK with the CLI:
 
 ```bash
-wearsic sideload v1.0.0
+wearsic sideload v1.0.1
 ```
 
 Health panel shows the running engine version (CLI box):
 
 ```
-│   version     v1.0.0   │
+│   version     v1.0.1   │
 ```
 
 This writes `wearsic-pairing.env` into the app's external files directory;

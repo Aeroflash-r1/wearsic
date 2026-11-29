@@ -78,6 +78,16 @@ Health check (the version line is kept live by the release bumper):
   theme in Settings; " Plus Jakarta Sans / Outfit / JetBrains Mono
 - **Offline** — downloaded tracks play with no network
 
+## Screenshots
+
+![Home](docs/screenshots/01-home.png) ![Home with Now Playing card](docs/screenshots/02-home-now-playing.png)
+![Now Playing](docs/screenshots/03-now-playing.png) ![Search](docs/screenshots/04-search.png)
+![Albums](docs/screenshots/05-albums.png) ![Downloads](docs/screenshots/06-downloads.png) ![Lyrics](docs/screenshots/07-lyrics.png)
+
+*From left to right: Home, Home with the Now Playing card, Now Playing, Search,
+Albums, Downloads, Lyrics. These are real captures from a 480×480 Wear OS
+screen.*
+
 ## Architecture
 
 ```

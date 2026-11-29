@@ -10,26 +10,36 @@ machine — no cloud service, no subscription.
 
 ## Quick start
 
-**1. Run the server** (Termux on your phone, or any Linux box):
+**The whole setup is one line — in Termux (or any Linux box):**
 
 ```bash
-curl -fsSL https://github.com/Aeroflash-r1/wearsic/releases/download/v1.0.1/wearsic-server-v1.0.1.sh -o wearsic-server.sh
-chmod +x wearsic-server.sh && ./wearsic-server.sh install
-wearsic start
-wearsic url   # shows the LAN address + the auto-generated API key
+curl -fsSL https://raw.githubusercontent.com/Aeroflash-r1/wearsic/main/install.sh | bash
 ```
 
-Health sample (version pins are kept live for the release bumper):
+That single command does everything:
 
-```json
-{
-  "status": "ok",
-  "version": "1.0.1",
-}
+- installs the dependencies (Java, curl, unzip, openssl)
+- downloads the latest **verified** release (checksum + signature checked)
+- installs the `wearsic` command
+- creates your config and auto-generates your API key
+- starts the server
+
+Then just two more:
+
+```bash
+wearsic url    # prints your LAN address + API key — use these to pair the watch app
 ```
 
-See [TERMUX_SERVER_GUIDE.md](TERMUX_SERVER_GUIDE.md) for the full setup,
-pairing, port and Cloudflare-funnel instructions.
+Done. Search and play.
+
+> Prefer a manual download? The release installer works the same way:
+> ```bash
+> curl -fsSL https://github.com/Aeroflash-r1/wearsic/releases/download/v1.0.1/wearsic-server-v1.0.1.sh -o wearsic-server.sh
+> chmod +x wearsic-server.sh && ./wearsic-server.sh install
+> ```
+
+See [TERMUX_SERVER_GUIDE.md](TERMUX_SERVER_GUIDE.md) for pairing, ports and
+the Cloudflare-funnel option.
 
 **2. Install the watch app** — grab `Wearsic-v1.0.1.apk` from the
 [latest release](https://github.com/Aeroflash-r1/wearsic/releases/latest)
@@ -41,6 +51,15 @@ pairing file with `wearsic pair`). Done — search and play.
 > The installer **auto-generates** the API key into `.env` on first install —
 > `wearsic url` prints it for pairing. Change it any time with
 > `wearsic api-key <key>`.
+
+Health check (the version line is kept live by the release bumper):
+
+```json
+{
+  "status": "ok",
+  "version": "1.0.1",
+}
+```
 
 ## Features
 

@@ -49,6 +49,7 @@ import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.SupervisorJob
 import kotlinx.coroutines.delay
 import kotlinx.coroutines.launch
+import kotlinx.coroutines.withContext
 import org.slf4j.LoggerFactory
 import org.slf4j.event.Level
 import java.io.File
@@ -641,7 +642,7 @@ fun Application.module(
         // monitoring. Deliberately cheap (one indexed DB probe, in-memory
         // counters — no network, no extraction) and exposes NO secrets.
         get("/ready") {
-            val databaseOk = database.ping()
+            val databaseOk = dbCall { database.ping() }
             // Same threshold as the self-heal watchdog: a sustained
             // consecutive-failure streak means the extraction engine is
             // broken and an update is (or should be) in flight.
@@ -662,6 +663,17 @@ fun Application.module(
             // Shared-secret auth for everything under /api/* — /health stays public.
             // MessageDigest.isEqual is a constant-time comparison so response
             // timing cannot leak the key byte-by-byte.
+            // Dedicated throttle for FAILED auth attempts, keyed by peer.
+            // Key guessing previously consumed no rate-limit permit at all —
+            // the auth interceptor runs at the Plugins phase, before any
+            // route handler's limiter — so the installer's "per-client rate
+            // limit makes brute force impractical" claim was false. This
+            // bucket makes it true: 10 wrong keys/minute per peer, then 429 +
+            // Retry-After. Correct keys never touch this bucket.
+            val authLimiter = RateLimiter(
+                permitsPerMinute = 30.0,
+                burstCapacity = 10,
+            )
             intercept(ApplicationCallPipeline.Plugins) {
                 if (apiKey != null) {
                     // Primary contract is X-Wearsic-Key. Also accept a
@@ -683,8 +695,21 @@ fun Application.module(
                     val providedBytes = provided?.toByteArray(Charsets.UTF_8) ?: ByteArray(0)
                     val ok = MessageDigest.isEqual(providedBytes, apiKey.toByteArray(Charsets.UTF_8))
                     if (!ok) {
-                        call.respond(HttpStatusCode.Unauthorized, ErrorResponse("Missing or invalid API key"))
-                        finish()
+                        val peer = call.authPeerKey()
+                        if (!authLimiter.tryAcquire(peer)) {
+                            call.response.header(
+                                "Retry-After",
+                                authLimiter.retryAfterSeconds(peer).toString(),
+                            )
+                            call.respond(
+                                HttpStatusCode.TooManyRequests,
+                                ErrorResponse("Too many failed auth attempts — slow down and retry shortly"),
+                            )
+                            finish()
+                        } else {
+                            call.respond(HttpStatusCode.Unauthorized, ErrorResponse("Missing or invalid API key"))
+                            finish()
+                        }
                     }
                 }
 
@@ -995,7 +1020,7 @@ fun Application.module(
                 // Never recommend something the user already has (server-side
                 // favorites + the watch's own local favorites).
                 val excluded = req.excludeTrackIds.filter { it.isNotBlank() }.toSet() +
-                    database.listFavorites().map { it.videoId }
+                    dbCall { database.listFavorites().map { it.videoId } }
 
                 // "Show more" asks for a larger candidate set (limit) — the
                 // cache key includes it so a bigger request rebuilds instead
@@ -1060,7 +1085,7 @@ fun Application.module(
                 }
                 val seeds = req.seedTrackIds.filter { it.isNotBlank() }.distinct().take(MoodEngine.MAX_SEEDS)
                 val excluded = req.excludeTrackIds.filter { it.isNotBlank() }.toSet() +
-                    database.listFavorites().map { it.videoId }
+                    dbCall { database.listFavorites().map { it.videoId } }
                 val key = "$mood|${seeds.sorted().joinToString("|")}|${excluded.sorted().take(40).joinToString("|")}"
                 val tracks = moodCache.getOrLoad(key, MOOD_TTL_MS) {
                     moodEngine.build(MoodEngine.MoodSeeds(mood, seeds, excluded))
@@ -1099,25 +1124,25 @@ fun Application.module(
 
             // ---- Favorites ----
             get("/favorites") {
-                call.respond(database.listFavorites())
+                call.respond(dbCall { database.listFavorites() })
             }
             post("/favorites") {
                 val track = call.receive<TrackDto>()
-                database.addFavorite(track)
+                dbCall { database.addFavorite(track) }
                 call.respond(HttpStatusCode.Created, track)
             }
             delete("/favorites/{videoId}") {
-                database.removeFavorite(call.parameters["videoId"]!!)
+                dbCall { database.removeFavorite(call.parameters["videoId"]!!) }
                 call.respond(HttpStatusCode.NoContent)
             }
 
             // ---- Playlists ----
             get("/playlists") {
-                call.respond(database.listPlaylists())
+                call.respond(dbCall { database.listPlaylists() })
             }
             post("/playlists") {
                 val req = call.receive<CreatePlaylistRequest>()
-                call.respond(HttpStatusCode.Created, database.createPlaylist(req.name))
+                call.respond(HttpStatusCode.Created, dbCall { database.createPlaylist(req.name) })
             }
 
             // AI-curated playlist: builds a candidate pool from the user's
@@ -1137,7 +1162,7 @@ fun Application.module(
                 val seeds = req.seedTrackIds.filter { it.isNotBlank() }.distinct().take(RecommendationEngine.MAX_SEEDS)
                 val artists = req.topArtists.map { it.trim().lowercase() }.filter { it.isNotEmpty() }.toSet()
                 val genres = req.genres.map { it.trim().lowercase() }.filter { it.isNotEmpty() }.distinct().take(5)
-                val excluded = database.listFavorites().map { it.videoId }.toSet()
+                val excluded = dbCall { database.listFavorites().map { it.videoId } }.toSet()
                 val limit = req.limit.coerceIn(5, 40)
 
                 var pool = if (seeds.isEmpty()) {
@@ -1170,15 +1195,15 @@ fun Application.module(
                 // configured-but-not-called must never be reported as AI.
                 val ranked = aiReRanker.rerankDetailed(pool, seeds, artists, genres, force = true)
                 val finalTracks = ranked.tracks.take(limit)
-                val playlist = database.createPlaylist(name)
+                val playlist = dbCall { database.createPlaylist(name) }
                 for (track in finalTracks) {
-                    database.addTrackToPlaylist(playlist.id, track)
+                    dbCall { database.addTrackToPlaylist(playlist.id, track) }
                 }
                 searchOrchestrator.prefetchVideoIds(finalTracks.take(3).map { it.videoId })
                 call.respond(HttpStatusCode.Created, AiPlaylistResponse(name, finalTracks, ranked.aiApplied))
             }
             get("/playlists/{id}") {
-                val result = database.getPlaylistTracks(call.parameters["id"]!!)
+                val result = dbCall { database.getPlaylistTracks(call.parameters["id"]!!) }
                 if (result == null) {
                     call.respond(HttpStatusCode.NotFound, ErrorResponse("Playlist not found"))
                 } else {
@@ -1187,11 +1212,11 @@ fun Application.module(
             }
             post("/playlists/{id}/tracks") {
                 val track = call.receive<TrackDto>()
-                database.addTrackToPlaylist(call.parameters["id"]!!, track)
+                dbCall { database.addTrackToPlaylist(call.parameters["id"]!!, track) }
                 call.respond(HttpStatusCode.Created, track)
             }
             delete("/playlists/{id}/tracks/{videoId}") {
-                database.deletePlaylistTrack(call.parameters["id"]!!, call.parameters["videoId"]!!)
+                dbCall { database.deletePlaylistTrack(call.parameters["id"]!!, call.parameters["videoId"]!!) }
                 call.respond(HttpStatusCode.NoContent)
             }
 
@@ -1251,25 +1276,20 @@ private fun String.removePrefixIfBearer(): String {
 /**
  * Per-client bucket key for rate limiting.
  *
- * Authenticated callers share the verified API-key bucket (the secret is the
- * same for every authorized user, so a per-user layer would need real
- * identity — out of scope here). Everyone else is bucketed by peer address.
- * When a request arrives through the local Cloudflare tunnel (cloudflared
- * connects from loopback), the real client's address is carried in
- * CF-Connecting-IP (preferred) or the leftmost X-Forwarded-For entry; those
- * headers are trusted ONLY from a loopback peer, so a remote client can
- * never forge them to mint a fresh bucket per request and defeat the
- * throttle. Previously every front-door caller shared one global bucket (the
- * tunnel peer address) — one heavy user exhausted playback for everyone.
+ * The peer half uses the real client address when it can be trusted: when a
+ * request arrives through the local Cloudflare tunnel (cloudflared connects
+ * from loopback), CF-Connecting-IP (preferred) or the leftmost
+ * X-Forwarded-For entry carries the real client. Those headers are trusted
+ * ONLY from a loopback peer, so a remote client can never forge them to mint
+ * a fresh bucket per request and defeat the throttle.
+ *
+ * Authenticated callers bucket by (peer + key), NOT by key alone: a
+ * household sharing one API key previously landed everyone in one bucket, so
+ * one heavy user exhausted playback for all of them. The key still separates
+ * distinct users on the same device/peer, and the peer separates clients
+ * sharing a key.
  */
-private fun ApplicationCall.clientBucketKey(apiKey: String?): String {
-    val headerKey = request.headers["X-Wearsic-Key"]
-    if (apiKey != null && headerKey != null &&
-        MessageDigest.isEqual(
-            headerKey.toByteArray(Charsets.UTF_8),
-            apiKey.toByteArray(Charsets.UTF_8)
-        )
-    ) return headerKey
+private fun ApplicationCall.authPeerKey(): String {
     val peerHost = request.origin.remoteHost ?: ""
     val trustedProxy = peerHost == "127.0.0.1" || peerHost == "::1" || peerHost == "localhost"
     if (trustedProxy) {
@@ -1279,16 +1299,37 @@ private fun ApplicationCall.clientBucketKey(apiKey: String?): String {
     return peerHost.ifEmpty { "unknown" }
 }
 
-/** Acquires a rate-limit permit or responds 503 and returns false. */
+private fun ApplicationCall.clientBucketKey(apiKey: String?): String {
+    val headerKey = request.headers["X-Wearsic-Key"]
+    val authenticated = apiKey != null && headerKey != null &&
+        MessageDigest.isEqual(
+            headerKey.toByteArray(Charsets.UTF_8),
+            apiKey.toByteArray(Charsets.UTF_8)
+        )
+    val peer = authPeerKey()
+    return if (authenticated) "$peer|$headerKey" else peer
+}
+
+/** Acquires a rate-limit permit or responds 429 + Retry-After and returns false. */
 private suspend fun ApplicationCall.checkRateLimited(
     limiter: RateLimiter,
     apiKey: String?,
     message: String,
 ): Boolean {
-    if (limiter.tryAcquire(clientBucketKey(apiKey))) return true
-    respond(HttpStatusCode.ServiceUnavailable, ErrorResponse(message))
+    val key = clientBucketKey(apiKey)
+    if (limiter.tryAcquire(key)) return true
+    response.header("Retry-After", limiter.retryAfterSeconds(key).toString())
+    respond(HttpStatusCode.TooManyRequests, ErrorResponse(message))
     return false
 }
+
+/**
+ * Runs a blocking SQLite call off Ktor's call-group threads. The Database
+ * uses a single shared connection + lock, and a WAL checkpoint on slow phone
+ * storage can stall every other DB-touching request if one runs on a call
+ * thread. All route DB access goes through this.
+ */
+private suspend fun <T> dbCall(block: () -> T): T = withContext(Dispatchers.IO) { block() }
 
 /** Maps request-parsing failures to the (400, message) pair. */
 private fun mapRequestError(cause: Throwable?): Pair<HttpStatusCode, String> = when (cause) {

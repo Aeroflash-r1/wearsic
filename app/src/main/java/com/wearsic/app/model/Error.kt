@@ -103,11 +103,13 @@ data class HttpError(
     val serverMessage: String? = null,
 ) : ServerError(message, statusCode) {
     /**
-     * 503 (service unavailable) is the one HTTP status the server explicitly
-     * asks us to retry; every other status is a terminal answer for this
-     * request.
+     * 429 (rate limited) is the one status the server explicitly asks us to
+     * retry (and only after its `Retry-After` window — see the retry
+     * interceptor). Every other status is a terminal answer for this request;
+     * e.g. 503 surfaces so the user can decide, rather than being amplified
+     * by automatic retries under contention.
      */
-    override val isRetryable: Boolean get() = statusCode == 503
+    override val isRetryable: Boolean get() = statusCode == 429
 
     override fun getDisplayMessage(): String =
         serverMessage?.takeIf { it.isNotBlank() } ?: super.getDisplayMessage()
@@ -122,8 +124,8 @@ data object UnauthorizedError : ServerError("Unauthorized", 401)
 /** Requested resource not found on server */
 data class NotFoundError(val resource: String) : ServerError("Not found: $resource", 404)
 
-/** Server is temporarily unavailable */
-data object ServiceUnavailableError : ServerError("Service unavailable", 503, isRetryable = true)
+/** Server is temporarily unavailable (not auto-retried; surfaces for a manual retry). */
+data object ServiceUnavailableError : ServerError("Service unavailable", 503)
 
 // ============================================================================
 // Validation Errors

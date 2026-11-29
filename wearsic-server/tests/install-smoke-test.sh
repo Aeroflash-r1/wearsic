@@ -72,6 +72,31 @@ printf '#!/bin/sh\nexit 0\n' > "$T/stub/ffmpeg"
 chmod +x "$T/stub/ffmpeg"
 export PATH="$T/stub:$PATH"
 
+# ── release signing (Ed25519) ────────────────────────────────────────────────
+# The CLI's `wearsic update` now refuses unsigned releases and verifies the
+# detached `.sig` against the public key embedded in the CLI. The smoke test
+# is hermetic: it generates its OWN keypair, signs every fixture zip with it,
+# and swaps the embedded public key inside the CLI copies it installs, so the
+# whole update/rollback flow is exercised with real signatures — without the
+# production private key ever touching the test.
+command -v openssl >/dev/null 2>&1 || { echo "openssl missing"; exit 2; }
+openssl genpkey -algorithm ed25519 -out "$T/sign.key" 2>/dev/null
+openssl pkey -in "$T/sign.key" -pubout -out "$T/sign.pub"
+TEST_PUB="$(grep -v '^-----' "$T/sign.pub" | tr -d '\n')"
+PROD_PUB="MCowBQYDK2VwAyEAogKAqDsRfWhTskiNDv7TpA5bbKPpf89kBW1SXBZAovI="
+patch_cli_file() { # $1 = CLI path — replace the embedded production pubkey
+  [ -f "$1" ] || return 0
+  [ -n "$TEST_PUB" ] || return 0
+  sed -i "s#$PROD_PUB#$TEST_PUB#g" "$1"
+}
+patch_installed_cli() {
+  patch_cli_file "$HOME/.local/bin/wearsic"
+  patch_cli_file "$DEST/wearsic"
+}
+sign_zip() { # $1 = zip path — write its detached .sig
+  openssl pkeyutl -sign -inkey "$T/sign.key" -rawin -in "$1" -out "$1.sig"
+}
+
 CLI() { bash "$HOME/.local/bin/wearsic" "$@"; }
 HEALTH() { curl -sf -m 5 "http://127.0.0.1:$PORT/health" 2>/dev/null; }
 
@@ -109,8 +134,11 @@ make_release() { # $1 = version tag, $2 = marker content
     done
     printf 'rc=$?; echo "wearsic-cli-tail v%s" >&2; exit $rc\n' "$1"
   } > "$f.new" && chmod +x "$f.new" && mv "$f.new" "$f"
+  # Every fixture ships a CLI that verifies signatures with THIS test's key.
+  patch_cli_file "$f"
   zipdir "$d" "wearsic-server-termux-v$1.zip"
   (cd "$d" && sha256sum "wearsic-server-termux-v$1.zip" > "wearsic-server-termux-v$1.zip.sha256")
+  sign_zip "$d/wearsic-server-termux-v$1.zip"
   echo "$d"
 }
 
@@ -122,6 +150,7 @@ make_broken_release() { # $1 = version tag — engine binary can never start
   rm -f "$d/wearsic-server-termux-v$1.zip" "$d/wearsic-server-termux-v$1.zip.sha256"
   zipdir "$d" "wearsic-server-termux-v$1.zip"
   (cd "$d" && sha256sum "wearsic-server-termux-v$1.zip" > "wearsic-server-termux-v$1.zip.sha256")
+  sign_zip "$d/wearsic-server-termux-v$1.zip"
   echo "$d"
 }
 
@@ -169,6 +198,10 @@ fi
 [ -x "$DEST/bin/wearsic-server" ] && pass "engine installed" || fail "engine installed"
 [ -f "$DEST/run-termux.sh" ] && pass "supervisor installed" || fail "supervisor installed"
 [ -x "$HOME/.local/bin/wearsic" ] && pass "wearsic CLI on PATH" || fail "wearsic CLI on PATH"
+# The installed CLI came from the repo source, which embeds the PRODUCTION
+# public key. Swap in the test key so update/rollback sections verify the
+# fixture signatures.
+patch_installed_cli
 [ -d "$DEST/wearsic-state" ] && pass "wearsic-state/ created" || fail "wearsic-state/ created"
 [ -d "$DEST/downloads" ] && pass "downloads/ created" || fail "downloads/ created"
 if grep -q '^WEARSIC_API_KEY=..*' "$DEST/.env"; then
@@ -217,6 +250,8 @@ KEY2="$(sed -n 's/^WEARSIC_API_KEY=//p' "$DEST/.env" | tail -1)"
 [ "$KEY2" = "$API_KEY" ] && pass "API key preserved on reinstall" || fail "API key preserved on reinstall (was: $API_KEY now: $KEY2)"
 fav_present && pass "wearsic.db preserved" || fail "wearsic.db preserved (favorite row survived reinstall)"
 [ -f "$DEST/downloads/keep.me" ] && pass "downloads/ preserved" || fail "downloads/ preserved"
+# The reinstall replaced the CLI again (repo source, production key).
+patch_installed_cli
 
 # ═══ 3. CLI COMMANDS ═════════════════════════════════════════════════════════
 section "3. CLI commands"
@@ -293,6 +328,11 @@ if [ -n "$leaked" ]; then
 else
   pass "update cleaned its work dir"
 fi
+# The update swapped in the release's CLI (patched to the test key already —
+# every fixture ships a patched CLI), but re-assert in case the swap path
+# changed, so the remaining update/rollback sections keep verifying against
+# the test key.
+patch_installed_cli
 
 # The updater must survive refreshing its OWN file. bash reads a script
 # incrementally: a plain `cp` over $HOME/.local/bin/wearsic truncates the

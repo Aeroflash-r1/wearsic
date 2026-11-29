@@ -1,6 +1,6 @@
 # Wearsic Server API Contract
 
-Version: 1.0.0 · Auth: optional `X-API-Key` when `WEARSIC_API_KEY` is set.
+Version: 1.0.0 · Auth: optional `X-Wearsic-Key` (or `Authorization: Bearer <key>`) when `WEARSIC_API_KEY` is set.
 Health/version pins (kept live for the release bumper):
 
 ```json

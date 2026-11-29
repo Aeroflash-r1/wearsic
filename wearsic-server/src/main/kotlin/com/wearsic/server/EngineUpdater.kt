@@ -23,13 +23,17 @@ private val log = LoggerFactory.getLogger("update")
 
 /**
  * A newer engine release discovered on GitHub. [sha256Url] is the release's
- * published checksum asset (`.zip.sha256`) — auto-update NEVER installs a
- * release that does not ship one.
+ * published checksum asset (`.zip.sha256`) and [sigUrl] is its detached
+ * Ed25519 signature asset (`.zip.sig`) — auto-update NEVER installs a
+ * release that does not ship both, and refuses one whose signature does not
+ * verify against the embedded project public key.
  */
 data class RemoteUpdate(
     val version: String,
     val zipUrl: String,
     val sha256Url: String? = null,
+    /** Detached Ed25519 signature asset (`.zip.sig`) over the whole ZIP. */
+    val sigUrl: String? = null,
     /** Trimmed notes preview from the release's GitHub body (null if none). */
     val notes: String? = null,
 )
@@ -82,6 +86,12 @@ class EngineUpdater(
     /** Injectable for tests: real packages are ~30MB, tests use tiny zips. */
     private val minZipBytes: Long = MIN_ZIP_BYTES,
     private val runningVersion: String = ServerVersion.VERSION,
+    /**
+     * Ed25519 public key (raw 32 bytes, base64) that release signatures must
+     * verify against. Defaults to the shipped project key; tests inject a key
+     * they can sign with.
+     */
+    private val releasePublicKeyBase64: String = PUBLIC_KEY_BASE64,
 ) : EngineUpdateController {
     @Serializable
     private data class GithubAsset(val name: String? = null, val browser_download_url: String? = null)
@@ -165,7 +175,7 @@ class EngineUpdater(
             File(stateDir, "update.zip.tmp").delete()
             val state = readState()
             if (state == null || state.status != "staged") {
-                stageDir.deleteRecursively()
+        stageDir.deleteRecursively()
             }
         } catch (_: Exception) {
         }
@@ -258,8 +268,9 @@ class EngineUpdater(
     /**
      * Looks for a newer release. Returns [RemoteUpdate] when a strictly newer
      * version with a Termux ZIP asset AND its published `.zip.sha256`
-     * checksum exists, null otherwise (up to date, any error, or a release
-     * that ships no checksum — unverified auto-update is never offered).
+     * checksum AND `.zip.sig` signature exists, null otherwise (up to date,
+     * any error, or a release that ships no checksum/signature — unverified
+     * auto-update is never offered).
      */
     override suspend fun checkForUpdate(): RemoteUpdate? = try {
         val body = client.get(releasesApiUrl) {
@@ -278,12 +289,13 @@ class EngineUpdater(
             val version = tag.removePrefix("v")
             val asset = rel.assets.firstOrNull {
                 val n = it.name ?: return@firstOrNull false
-                n.startsWith(ZIP_ASSET_PREFIX) && n.endsWith(".zip") && !n.endsWith(".sha256")
+                n.startsWith(ZIP_ASSET_PREFIX) && n.endsWith(".zip") && !n.endsWith(".sha256") && !n.endsWith(".sig")
             }
             val url = asset?.browser_download_url ?: return@mapNotNull null
-            // Authenticity: the release MUST publish the zip's SHA-256.
-            // A release without it is never auto-installed (see class
-            // docs — old servers keep running and update manually).
+            // Authenticity: the release MUST publish the zip's SHA-256 AND a
+            // detached Ed25519 signature. A release without either is never
+            // auto-installed (see class docs — old servers keep running and
+            // update manually).
             val checksumUrl = rel.assets
                 .firstOrNull { it.name == asset.name + ".sha256" }
                 ?.browser_download_url
@@ -293,10 +305,20 @@ class EngineUpdater(
                 }
                 return@mapNotNull null
             }
+            val sigUrl = rel.assets
+                .firstOrNull { it.name == asset.name + ".sig" }
+                ?.browser_download_url
+            if (sigUrl == null) {
+                if (isNewerVersion(version, runningVersion) && skippedUnsigned == null) {
+                    skippedUnsigned = "v$version"
+                }
+                return@mapNotNull null
+            }
             rel to RemoteUpdate(
                 version = version,
                 zipUrl = url,
                 sha256Url = checksumUrl,
+                sigUrl = sigUrl,
                 notes = previewReleaseNotes(rel.body),
             )
         }.toList()
@@ -313,7 +335,7 @@ class EngineUpdater(
 
         lastCheckAtMillis = clock()
         lastCheckError = skippedUnsigned?.let {
-            "release $it publishes no .sha256 checksum — refusing unverified auto-update"
+            "release $it publishes no checksum or signature — refusing unverified auto-update"
         }
         latestKnownVersion = update?.version
             ?: installable.firstNotNullOfOrNull { it.tag_name?.removePrefix("v") }
@@ -335,15 +357,18 @@ class EngineUpdater(
      * up; the running server is never touched).
      *
      * Verification is mandatory and in this order:
-     *  1. the release must publish a `.zip.sha256` checksum ([RemoteUpdate.sha256Url]),
-     *  2. the downloaded bytes must match it exactly (SHA-256),
-     *  3. the zip must pass structural integrity (central-directory walk),
-     *  4. extraction is zip-slip-safe with a strict entry allowlist,
-     *  5. the extracted package must contain bin/wearsic-server, a non-empty
+     *  1. the release must publish a `.zip.sha256` checksum AND a detached
+     *     `.zip.sig` Ed25519 signature ([RemoteUpdate.sha256Url/.sigUrl]),
+     *  2. the downloaded bytes must match the checksum exactly (SHA-256),
+     *  3. the signature must verify against the embedded project public key
+     *     (authenticity — not just corruption),
+     *  4. the zip must pass structural integrity (central-directory walk),
+     *  5. extraction is zip-slip-safe with a strict entry allowlist,
+     *  6. the extracted package must contain bin/wearsic-server, a non-empty
      *     lib/ and run-termux.sh before anything is staged.
      *
-     * A modified, truncated, unsigned or malformed package is rejected
-     * BEFORE staging — the running engine is never at risk.
+     * A modified, truncated, unsigned, mis-signed or malformed package is
+     * rejected BEFORE staging — the running engine is never at risk.
      */
     override suspend fun downloadAndStage(update: RemoteUpdate): String? = try {
         stateDir.mkdirs()
@@ -358,9 +383,12 @@ class EngineUpdater(
             )
         }
 
-        // --- authenticity: no checksum, no update. Never "proceed anyway". ---
+        // --- authenticity: no checksum AND no signature -> no update. Never
+        // "proceed anyway". ---
         val checksumUrl = update.sha256Url
             ?: error("release v${update.version} publishes no .sha256 checksum — refusing unverified update")
+        val sigUrl = update.sigUrl
+            ?: error("release v${update.version} publishes no .sig signature — refusing unverified update")
 
         val tmpZip = File(stateDir, "update.zip.tmp")
         val finalZip = File(stateDir, "update.zip")
@@ -404,6 +432,49 @@ class EngineUpdater(
         val actual = sha256Of(tmpZip)
         if (!actual.equals(published, ignoreCase = true)) {
             error("checksum mismatch: published ${published.take(12)}…, got ${actual.take(12)}…")
+        }
+
+        // --- Authenticity (Ed25519): the signature must verify against the
+        // embedded project public key. This is what makes a compromised
+        // account or malicious release detectable even when it publishes its
+        // own matching checksum. Signature is over the whole ZIP, verified by
+        // streaming so a ~30MB package never loads fully into heap. ---
+        val sigBytes = client.prepareGet(sigUrl) {
+            header(HttpHeaders.UserAgent, "wearsic-server/$runningVersion")
+        }.execute { resp ->
+            if (resp.status.value != 200) error("HTTP ${resp.status.value} downloading signature")
+            val channel = resp.bodyAsChannel()
+            val out = java.io.ByteArrayOutputStream()
+            val buffer = ByteArray(8 * 1024)
+            while (true) {
+                val n = channel.readAvailable(buffer, 0, buffer.size)
+                if (n == -1) break
+                if (n > 0) out.write(buffer, 0, n)
+            }
+            out.toByteArray()
+        }
+        if (sigBytes.size != 64) error("signature asset is malformed (expected 64 bytes, got ${sigBytes.size})")
+        val verifier = java.security.Signature.getInstance("Ed25519")
+        verifier.initVerify(
+            java.security.KeyFactory.getInstance("Ed25519").generatePublic(
+                java.security.spec.X509EncodedKeySpec(
+                    byteArrayOf(
+                        0x30, 0x2a, 0x30, 0x05, 0x06, 0x03, 0x2b, 0x65, 0x70,
+                        0x03, 0x21, 0x00,
+                    ) + java.util.Base64.getDecoder().decode(releasePublicKeyBase64)
+                )
+            )
+        )
+        tmpZip.inputStream().use { input ->
+            val buffer = ByteArray(64 * 1024)
+            while (true) {
+                val n = input.read(buffer)
+                if (n < 0) break
+                if (n > 0) verifier.update(buffer, 0, n)
+            }
+        }
+        if (!verifier.verify(sigBytes)) {
+            error("signature verification failed — refusing unsigned/tampered update")
         }
 
         // --- verify: a truncated download must NEVER replace the engine ---
@@ -472,6 +543,18 @@ class EngineUpdater(
             "https://api.github.com/repos/Aeroflash-r1/wearsic/releases?per_page=10"
         private const val ZIP_ASSET_PREFIX = "wearsic-server-termux-"
         private const val MIN_ZIP_BYTES = 1_000_000L // real packages are ~30MB
+
+        /**
+         * The ONLY Ed25519 public key auto-update trusts. Raw 32 bytes, base64.
+         *
+         * The private key is a GitHub Actions secret (`WEARSIC_SIGN_KEY`,
+         * PKCS#8 PEM) used by the release workflow to sign each release ZIP
+         * (`openssl pkeyutl -sign -rawin`). A release whose `.sig` does not
+         * verify against this key is refused even if its checksum matches —
+         * that is the authenticity guarantee the SHA-256 check alone cannot
+         * provide. Rotate by changing this value AND the secret together.
+         */
+        const val PUBLIC_KEY_BASE64: String = "ogKAqDsRfWhTskiNDv7TpA5bbKPpf89kBW1SXBZAovI="
         // Upper sanity bound for a staged package: a hostile or runaway
         // release asset must not be able to fill the phone's disk before the
         // checksum step runs. Real packages are ~30MB; 4 GiB covers any
@@ -559,12 +642,22 @@ class EngineUpdater(
             return digest.digest().joinToString("") { "%02x".format(it) }
         }
 
-        /** True when [candidate] is strictly newer than [current] (semver-ish). */
+        /**
+         * True when [candidate] is strictly newer than [current] (semver-ish).
+         *
+         * Only the numeric CORE is compared: the first `-` segment (the
+         * prerelease tag, e.g. `rc1`) is dropped. Without this,
+         * `1.0.0-rc1` parsed as [1,0,0,1] > [1,0,0] and a release candidate
+         * was treated as newer than its own release. GitHub's prerelease flag
+         * filters RCs from the installable set, but the explicit numeric
+         * comparison must not be the thing that silently downgrades/upgrades
+         * if that ever changes.
+         */
         fun isNewerVersion(candidate: String, current: String): Boolean {
-            fun parse(v: String): List<Int> =
-                v.removePrefix("v").split('.', '-').map { it.filter(Char::isDigit).toIntOrNull() ?: 0 }
-            val a = parse(candidate)
-            val b = parse(current)
+            fun core(v: String): List<Int> =
+                v.removePrefix("v").split('-')[0].split('.').map { it.toIntOrNull() ?: 0 }
+            val a = core(candidate)
+            val b = core(current)
             for (i in 0 until maxOf(a.size, b.size)) {
                 val x = a.getOrElse(i) { 0 }
                 val y = b.getOrElse(i) { 0 }

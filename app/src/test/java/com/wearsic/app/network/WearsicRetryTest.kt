@@ -19,7 +19,11 @@ import org.junit.Test
  * screen even though the next attempt would have worked.
  *
  * The rules this test locks down:
- *  - a GET that meets 503 is retried and can still succeed;
+ *  - a GET that meets **429** (rate limited) is retried after the server's
+ *    `Retry-After` window and can still succeed;
+ *  - a **503** is NOT auto-retried: retrying a throttled/overloaded server
+ *    amplifies load instead of shedding it. It surfaces to the UI, which can
+ *    offer a manual retry;
  *  - terminal statuses (401) are answered immediately, never retried;
  *  - POST is NEVER replayed, because the server may already have applied it.
  */
@@ -28,12 +32,16 @@ class WearsicRetryTest {
     private lateinit var server: HttpServer
     private val hits = AtomicInteger()
     private var statusFor: (Int) -> Int = { 200 }
+    private var retryAfter: String? = null
 
     @Before
     fun start() {
         server = HttpServer.create(InetSocketAddress("127.0.0.1", 0), 0)
         server.createContext("/") { exchange ->
             val status = statusFor(hits.incrementAndGet())
+            if (status == 429 && retryAfter != null) {
+                exchange.responseHeaders.add("Retry-After", retryAfter!!)
+            }
             val body = """{"ok":true}""".toByteArray()
             exchange.sendResponseHeaders(status, body.size.toLong())
             exchange.responseBody.use { it.write(body) }
@@ -50,8 +58,9 @@ class WearsicRetryTest {
     private fun url() = "http://127.0.0.1:${server.address.port}/api/thing"
 
     @Test
-    fun `a 503 is retried and the next successful answer is used`() {
-        statusFor = { attempt -> if (attempt <= 2) 503 else 200 }
+    fun `a 429 is retried after Retry-After and the next successful answer is used`() {
+        statusFor = { attempt -> if (attempt <= 2) 429 else 200 }
+        retryAfter = "0" // 0s so the test does not pause
 
         WearsicHttp.client.newCall(
             Request.Builder().url(url()).get().build()
@@ -61,6 +70,19 @@ class WearsicRetryTest {
         }
 
         assertEquals("first try plus two retries", 3, hits.get())
+    }
+
+    @Test
+    fun `a 503 is terminal and not auto-retried`() {
+        statusFor = { 503 }
+
+        WearsicHttp.client.newCall(
+            Request.Builder().url(url()).get().build()
+        ).execute().use { response ->
+            assertEquals(503, response.code)
+        }
+
+        assertEquals("a 503 must surface, not be amplified", 1, hits.get())
     }
 
     @Test

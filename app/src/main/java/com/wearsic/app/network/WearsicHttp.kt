@@ -102,8 +102,18 @@ object WearsicHttp {
         chain.proceed(request)
     }
 
-    /** Statuses the server itself asks us to retry (see HttpError.isRetryable). */
-    private val RETRYABLE_STATUS = setOf(429, 503)
+    /**
+     * Statuses the server itself asks us to retry (see [retryInterceptor]).
+     *
+     * 429 (rate limited) is the ONLY status that is auto-retried, and it is
+     * retried only after honoring the server's `Retry-After` header. The
+     * server used to answer throttles with 503, which this client retried at
+     * 300/600ms — so a throttled watch fired 3 requests at the server, a
+     * positive feedback loop that amplified load instead of shedding it. 503
+     * is deliberately NOT here: it surfaces to the UI, which offers a manual
+     * retry.
+     */
+    private val RETRYABLE_STATUS = setOf(429)
 
     /** Extra attempts after the first one. Two keeps a blip from costing 3x. */
     private const val MAX_RETRIES = 2
@@ -121,13 +131,12 @@ object WearsicHttp {
     /**
      * Retries IDEMPOTENT requests only.
      *
-     * The error model has always classified timeouts, refused connections and
-     * HTTP 429/503 as `isRetryable`, but nothing ever acted on it: a single
-     * dropped handshake over Tailscale Funnel reached the user as an error
-     * screen, and a 503 ("extraction busy") failed the tap even though the
-     * very next request would have succeeded. Doing it here — one place, below
-     * auth and cache — means every GET benefits: search, lists, health, the
-     * API-cache refill, and ExoPlayer's own ranged stream requests.
+     * 429 (rate limited) is retried after the server's `Retry-After` window
+     * (falling back to the short exponential backoff when the header is
+     * absent), so a retry lands AFTER the throttle releases instead of piling
+     * onto it. Connection blips get one extra try. Everything else — 503,
+     * 5xx, 4xx — is a terminal answer for this request and surfaces to the
+     * UI, which can offer its own manual retry.
      *
      * POST/PUT/DELETE are never replayed: the server may have applied them
      * before the reply was lost, and a duplicate playlist/track is a worse
@@ -143,9 +152,12 @@ object WearsicHttp {
             try {
                 val response = chain.proceed(request)
                 if (response.code in RETRYABLE_STATUS && attempt < MAX_RETRIES) {
+                    val retryAfterMs = response.header("Retry-After")
+                        ?.toLongOrNull()
+                        ?.let { it * 1000 }
                     response.close()
                     attempt++
-                    retryPause(chain, attempt)
+                    retryPause(chain, attempt, retryAfterMs)
                     continue
                 }
                 return@Interceptor response
@@ -155,7 +167,7 @@ object WearsicHttp {
                 // finish anyway and would only delay the error.
                 if (attempt >= MAX_CONNECTION_RETRIES || !isConnectionBlip(e) || chain.call().isCanceled()) throw e
                 attempt++
-                retryPause(chain, attempt)
+                retryPause(chain, attempt, null)
             }
         }
         // Unreachable: every iteration either returns a response or throws.
@@ -166,10 +178,14 @@ object WearsicHttp {
     private fun isConnectionBlip(e: IOException): Boolean =
         e is ConnectException || e is SocketException
 
-    private fun retryPause(chain: Interceptor.Chain, attempt: Int) {
+    private fun retryPause(chain: Interceptor.Chain, attempt: Int, fixedDelayMs: Long?) {
         if (chain.call().isCanceled()) throw IOException("Canceled")
+        // A server-specified Retry-After wins; otherwise exponential backoff.
+        // Both are capped so a pathological server cannot pin a call open
+        // past the 45s callTimeout.
+        val ms = (fixedDelayMs ?: RETRY_BASE_DELAY_MS * attempt).coerceIn(0L, 20_000L)
         try {
-            Thread.sleep(RETRY_BASE_DELAY_MS * attempt)
+            Thread.sleep(ms)
         } catch (interrupted: InterruptedException) {
             Thread.currentThread().interrupt()
             throw IOException("Interrupted while retrying", interrupted)

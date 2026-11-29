@@ -40,6 +40,12 @@ class EngineSelfHealTest {
         assertFalse(EngineUpdater.isNewerVersion("1.6.0", "1.6.0"))
         assertFalse(EngineUpdater.isNewerVersion("1.5.9", "1.6.0"))
         assertFalse(EngineUpdater.isNewerVersion("1.6", "1.6.0"))
+        // Prerelease tags must never rank above their own release.
+        assertFalse(EngineUpdater.isNewerVersion("1.0.0-rc1", "1.0.0"), "rc must not beat the release")
+        assertTrue(EngineUpdater.isNewerVersion("1.0.1", "1.0.0-rc1"), "a real release beats the rc")
+        // "1.0.0-rc2" vs "1.0.0-rc1": same core -> not newer (GitHub's
+        // prerelease flag filters these from installs anyway).
+        assertFalse(EngineUpdater.isNewerVersion("1.0.0-rc2", "1.0.0-rc1"))
     }
 
     // ---------------- Health meter ----------------
@@ -160,12 +166,16 @@ class EngineSelfHealTest {
         releasesJson: String? = null,
         zipBytes: ByteArray? = null,
         sha256Text: String? = null,
+        sigBytes: ByteArray? = null,
     ): Pair<Int, AutoCloseable> {
         val server = embeddedServer(ServerCIO, port = 0, host = "127.0.0.1") {
             routing {
                 get("/releases") { call.respondText(releasesJson!!, ContentType.Application.Json) }
                 get("/engine.zip") { call.respondBytes(zipBytes!!, ContentType.parse("application/zip")) }
                 get("/engine.zip.sha256") { call.respondText(sha256Text!!, ContentType.Text.Plain) }
+                if (sigBytes != null) {
+                    get("/engine.zip.sig") { call.respondBytes(sigBytes, ContentType.parse("application/octet-stream")) }
+                }
             }
         }.start(wait = false)
         val port = runBlocking { server.resolvedConnectors().first().port }
@@ -174,12 +184,13 @@ class EngineSelfHealTest {
 
     @Test
     fun `checkForUpdate picks the newest newer release`(@TempDir tmp: File) = runTest {
-        // Releases now carry their published .zip.sha256 checksum assets —
-        // without one, auto-update refuses to even offer the release.
+        // Releases now carry their published .zip.sha256 checksum AND .zip.sig
+        // signature assets — without both, auto-update refuses to even offer
+        // the release.
         val releasesJson = """
         [
-          {"tag_name":"v1.6.0","assets":[{"name":"wearsic-server-termux-v1.6.0.zip","browser_download_url":"http://x/1.6.0.zip"},{"name":"wearsic-server-termux-v1.6.0.zip.sha256","browser_download_url":"http://x/1.6.0.zip.sha256"}]},
-          {"tag_name":"v1.8.1","assets":[{"name":"wearsic-server-termux-v1.8.1.zip","browser_download_url":"http://x/1.8.1.zip"},{"name":"wearsic-server-termux-v1.8.1.zip.sha256","browser_download_url":"http://x/1.8.1.zip.sha256"}]},
+          {"tag_name":"v1.6.0","assets":[{"name":"wearsic-server-termux-v1.6.0.zip","browser_download_url":"http://x/1.6.0.zip"},{"name":"wearsic-server-termux-v1.6.0.zip.sha256","browser_download_url":"http://x/1.6.0.zip.sha256"},{"name":"wearsic-server-termux-v1.6.0.zip.sig","browser_download_url":"http://x/1.6.0.zip.sig"}]},
+          {"tag_name":"v1.8.1","assets":[{"name":"wearsic-server-termux-v1.8.1.zip","browser_download_url":"http://x/1.8.1.zip"},{"name":"wearsic-server-termux-v1.8.1.zip.sha256","browser_download_url":"http://x/1.8.1.zip.sha256"},{"name":"wearsic-server-termux-v1.8.1.zip.sig","browser_download_url":"http://x/1.8.1.zip.sig"}]},
           {"tag_name":"v1.9.0","assets":[{"name":"Wearsic-v1.9.0.apk","browser_download_url":"http://x/nope"}]}
         ]
         """.trimIndent()
@@ -197,6 +208,7 @@ class EngineSelfHealTest {
             assertEquals("1.8.1", update!!.version)
             assertEquals("http://x/1.8.1.zip", update.zipUrl)
             assertEquals("http://x/1.8.1.zip.sha256", update.sha256Url)
+            assertEquals("http://x/1.8.1.zip.sig", update.sigUrl)
             assertEquals("1.8.1", updater.latestKnownVersion)
             assertNull(updater.lastCheckError)
         } finally {
@@ -207,7 +219,7 @@ class EngineSelfHealTest {
     @Test
     fun `checkForUpdate returns null when already current`(@TempDir tmp: File) = runTest {
         val releasesJson = """
-        [{"tag_name":"v1.7.0","assets":[{"name":"wearsic-server-termux-v1.7.0.zip","browser_download_url":"http://x/1.7.0.zip"}]}]
+        [{"tag_name":"v1.7.0","assets":[{"name":"wearsic-server-termux-v1.7.0.zip","browser_download_url":"http://x/1.7.0.zip"},{"name":"wearsic-server-termux-v1.7.0.zip.sha256","browser_download_url":"http://x/1.7.0.zip.sha256"}]}]
         """.trimIndent()
         val (port, closer) = serve(releasesJson = releasesJson)
         try {
@@ -225,7 +237,7 @@ class EngineSelfHealTest {
     }
 
     @Test
-    fun `downloadAndStage rejects corrupt zips and stages good ones`(@TempDir tmp: File) = runTest {
+    fun `downloadAndStage rejects corrupt zips and stages good ones`(@TempDir tmp: File) = runBlocking {
         // Build a REAL release-shaped zip served over local HTTP.
         val goodZip = File(tmp, "good.zip")
         ZipOutputStream(FileOutputStream(goodZip)).use { zos ->
@@ -248,10 +260,10 @@ class EngineSelfHealTest {
         val badZip = File(tmp, "bad.zip").apply { writeBytes(badBytes) }
         val badSha = EngineUpdater.sha256Of(badZip)
 
-        val (port, closer) = serve(zipBytes = goodBytes, sha256Text = "$goodSha  good.zip")
+        val (port, closer) = serve(zipBytes = goodBytes, sha256Text = "$goodSha  good.zip", sigBytes = TestSigning.sign(goodBytes))
         // Second server: the corrupt payload with ITS OWN (valid) checksum —
         // so this exercises the structural verification, not the checksum.
-        val (port2, closer2) = serve(zipBytes = badBytes, sha256Text = "$badSha  bad.zip")
+        val (port2, closer2) = serve(zipBytes = badBytes, sha256Text = "$badSha  bad.zip", sigBytes = TestSigning.sign(badBytes))
         try {
             val updater = EngineUpdater(
                 client = HttpClient(CIO),
@@ -259,12 +271,18 @@ class EngineSelfHealTest {
                 releasesApiUrl = "http://127.0.0.1:$port/unused",
                 minZipBytes = 10,
                 runningVersion = "1.7.0",
+                releasePublicKeyBase64 = TestSigning.publicKeyBase64,
             )
 
             // Corrupt download must be rejected and stage nothing.
             assertNull(
                 updater.downloadAndStage(
-                    RemoteUpdate("1.8.0", "http://127.0.0.1:$port2/engine.zip", "http://127.0.0.1:$port2/engine.zip.sha256")
+                    RemoteUpdate(
+                        "1.8.0",
+                        "http://127.0.0.1:$port2/engine.zip",
+                        "http://127.0.0.1:$port2/engine.zip.sha256",
+                        "http://127.0.0.1:$port2/engine.zip.sig",
+                    )
                 )
             )
             assertFalse(updater.hasStagedUpdate())
@@ -272,7 +290,12 @@ class EngineSelfHealTest {
 
             // Good download stages and writes the supervisor state file.
             val staged = updater.downloadAndStage(
-                RemoteUpdate("1.8.0", "http://127.0.0.1:$port/engine.zip", "http://127.0.0.1:$port/engine.zip.sha256")
+                RemoteUpdate(
+                    "1.8.0",
+                    "http://127.0.0.1:$port/engine.zip",
+                    "http://127.0.0.1:$port/engine.zip.sha256",
+                    "http://127.0.0.1:$port/engine.zip.sig",
+                )
             )
             assertEquals("1.8.0", staged)
             assertTrue(updater.hasStagedUpdate())

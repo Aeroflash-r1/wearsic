@@ -111,12 +111,14 @@ class EngineUpdaterSecurityTest {
         java.security.MessageDigest.getInstance("SHA-256")
             .digest(bytes).joinToString("") { "%02x".format(it) }
 
-    /** Serves the update zip and its published checksum over local HTTP. */
+    /** Serves the update zip, its published checksum and its signature over local HTTP. */
     private fun serve(zipBytes: ByteArray, sha256Text: String): Pair<Int, AutoCloseable> {
+        val sigBytes = TestSigning.sign(zipBytes)
         val server = embeddedServer(ServerCIO, port = 0, host = "127.0.0.1") {
             routing {
                 get("/engine.zip") { call.respondBytes(zipBytes, ContentType.parse("application/zip")) }
                 get("/engine.zip.sha256") { call.respondText(sha256Text, ContentType.Text.Plain) }
+                get("/engine.zip.sig") { call.respondBytes(sigBytes, ContentType.parse("application/octet-stream")) }
             }
         }.start(wait = false)
         val port = runBlocking { server.resolvedConnectors().first().port }
@@ -129,6 +131,14 @@ class EngineUpdaterSecurityTest {
         releasesApiUrl = "http://127.0.0.1:1/unused",
         minZipBytes = 1,
         runningVersion = "1.7.0",
+        releasePublicKeyBase64 = TestSigning.publicKeyBase64,
+    )
+
+    private fun remoteUpdate(port: Int, version: String = "1.8.0") = RemoteUpdate(
+        version = version,
+        zipUrl = "http://127.0.0.1:$port/engine.zip",
+        sha256Url = "http://127.0.0.1:$port/engine.zip.sha256",
+        sigUrl = "http://127.0.0.1:$port/engine.zip.sig",
     )
 
     private fun goodZipBytes(): ByteArray {
@@ -175,7 +185,7 @@ class EngineUpdaterSecurityTest {
         try {
             val u = updater(File(tmp, "state"))
             val r = u.downloadAndStage(
-                RemoteUpdate("1.8.0", "http://127.0.0.1:$port/engine.zip", "http://127.0.0.1:$port/engine.zip.sha256")
+                RemoteUpdate("1.8.0", "http://127.0.0.1:$port/engine.zip", "http://127.0.0.1:$port/engine.zip.sha256", "http://127.0.0.1:$port/engine.zip.sig")
             )
             assertNotNull(r)
             assertTrue(u.hasStagedUpdate())
@@ -210,7 +220,7 @@ class EngineUpdaterSecurityTest {
             val u = updater(File(tmp, "state"))
             assertNull(
                 u.downloadAndStage(
-                    RemoteUpdate("1.8.0", "http://127.0.0.1:$port/engine.zip", "http://127.0.0.1:$port/engine.zip.sha256")
+                    RemoteUpdate("1.8.0", "http://127.0.0.1:$port/engine.zip", "http://127.0.0.1:$port/engine.zip.sha256", "http://127.0.0.1:$port/engine.zip.sig")
                 )
             )
             assertFalse(u.hasStagedUpdate())
@@ -230,11 +240,37 @@ class EngineUpdaterSecurityTest {
             val u = updater(File(tmp, "state"))
             assertNull(
                 u.downloadAndStage(
-                    RemoteUpdate("1.8.0", "http://127.0.0.1:$port/engine.zip", "http://127.0.0.1:$port/engine.zip.sha256")
+                    RemoteUpdate("1.8.0", "http://127.0.0.1:$port/engine.zip", "http://127.0.0.1:$port/engine.zip.sha256", "http://127.0.0.1:$port/engine.zip.sig")
                 )
             )
             assertFalse(u.hasStagedUpdate())
             assertTrue(u.lastCheckError!!.contains("malformed"), u.lastCheckError)
+        } finally {
+            closer.close()
+        }
+    }
+
+    @Test
+    fun `signature mismatch rejects the package even with a matching checksum`(@TempDir tmp: File) = runBlocking {
+        val bytes = goodZipBytes()
+        val sha = sha256Hex(bytes)
+        val (port, closer) = serve(bytes, sha256Text = "$sha  engine.zip\n")
+        try {
+            // The updater is pinned to a DIFFERENT key than the one that
+            // signed the zip: checksum matches, signature must not.
+            val other = ReleaseSigner.generateKeyPair()
+            val u = EngineUpdater(
+                client = HttpClient(CIO),
+                stateDir = File(tmp, "state"),
+                releasesApiUrl = "http://127.0.0.1:1/unused",
+                minZipBytes = 1,
+                runningVersion = "1.7.0",
+                releasePublicKeyBase64 = ReleaseSigner.publicKeyBase64(other),
+            )
+            assertNull(u.downloadAndStage(remoteUpdate(port)))
+            assertFalse(u.hasStagedUpdate())
+            assertTrue(u.lastCheckError!!.contains("signature"), u.lastCheckError)
+            assertFalse(File(tmp, "state/update.zip.tmp").exists())
         } finally {
             closer.close()
         }
@@ -248,7 +284,7 @@ class EngineUpdaterSecurityTest {
         try {
             val u = updater(File(tmp, "state"))
             val staged = u.downloadAndStage(
-                RemoteUpdate("1.8.0", "http://127.0.0.1:$port/engine.zip", "http://127.0.0.1:$port/engine.zip.sha256")
+                RemoteUpdate("1.8.0", "http://127.0.0.1:$port/engine.zip", "http://127.0.0.1:$port/engine.zip.sha256", "http://127.0.0.1:$port/engine.zip.sig")
             )
             assertEquals("1.8.0", staged)
             assertTrue(u.hasStagedUpdate())
@@ -268,7 +304,7 @@ class EngineUpdaterSecurityTest {
         val (port, closer) = serve(bytes, sha256Text = "$sha  engine.zip\n")
         try {
             val u = updater(File(tmp, "state"))
-            val remote = RemoteUpdate("1.8.0", "http://127.0.0.1:$port/engine.zip", "http://127.0.0.1:$port/engine.zip.sha256")
+            val remote = RemoteUpdate("1.8.0", "http://127.0.0.1:$port/engine.zip", "http://127.0.0.1:$port/engine.zip.sha256", "http://127.0.0.1:$port/engine.zip.sig")
             // MAX_UPDATE_ATTEMPTS successful stages are allowed…
             repeat(EngineUpdater.MAX_UPDATE_ATTEMPTS) { i ->
                 assertEquals("1.8.0", u.downloadAndStage(remote), "attempt ${i + 1} should stage")
@@ -372,7 +408,7 @@ class EngineUpdaterSecurityTest {
             val u = updater(File(tmp, "state"))
             assertNull(
                 u.downloadAndStage(
-                    RemoteUpdate("1.8.0", "http://127.0.0.1:$port/engine.zip", "http://127.0.0.1:$port/engine.zip.sha256")
+                    RemoteUpdate("1.8.0", "http://127.0.0.1:$port/engine.zip", "http://127.0.0.1:$port/engine.zip.sha256", "http://127.0.0.1:$port/engine.zip.sig")
                 )
             )
             assertFalse(u.hasStagedUpdate(), "an incomplete package must never reach the supervisor")

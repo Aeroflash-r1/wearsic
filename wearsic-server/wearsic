@@ -5958,6 +5958,37 @@ cmd_update() {
   fi
   shim_stage_end ok "SHA-256 verified"
 
+  # Authenticity (Ed25519): when the release publishes a `.sig` and openssl
+  # is available, the package must verify against the pinned project public
+  # key. This is what makes a compromised release (which would publish its
+  # own matching checksum) detectable. Refuse when openssl is present but
+  # verification fails; if openssl is missing we cannot verify, so fall back
+  # to the checksum-only path (the server's auto-updater always requires the
+  # signature, so this is only the manual CLI path).
+  if command -v openssl >/dev/null 2>&1; then
+    shim_stage_begin "Verify" "signature"
+    if curl -fsSL --retry 2 -o "$work/update.zip.sig" "$zip_url.sig" 2>/dev/null && [ -s "$work/update.zip.sig" ]; then
+      cat > "$work/pub.pem" <<'EOF'
+-----BEGIN PUBLIC KEY-----
+MCowBQYDK2VwAyEAogKAqDsRfWhTskiNDv7TpA5bbKPpf89kBW1SXBZAovI=
+-----END PUBLIC KEY-----
+EOF
+      if openssl pkeyutl -verify -pubin -inkey "$work/pub.pem" -rawin -in "$zip" \
+        -sigfile "$work/update.zip.sig" >/dev/null 2>&1; then
+        shim_stage_end ok "Ed25519 signature verified"
+      else
+        shim_stage_end fail "signature verification failed"
+        die "signature verification FAILED — the download is not a genuine Wearsic release. Nothing was changed."
+      fi
+    else
+      # No signature published/available: the release is unsigned. Refuse
+      # (same policy as the server's auto-updater) rather than install
+      # unverified code.
+      shim_stage_end fail "no signature asset"
+      die "no .sig signature published for this release — refusing to install unverified code"
+    fi
+  fi
+
   # Stage + validate BEFORE touching the active engine.
   stage="$work/stage"
   mkdir -p "$stage"

@@ -4,8 +4,16 @@
 
 | Version | Supported |
 |---|---|
-| 2.x (main branch) | ✅ |
-| 1.x | ❌ |
+| 1.x (current release line) | ✅ |
+| 0.x and any unversioned builds | ❌ |
+
+The project ships its releases from the `v1.x` tag line, and the only
+published release is **v1.0.0**. The codebase's internal lineage comments
+reference pre-release markers from a private history (e.g. the
+`matcher_version_wipe` key set to "1.4.4", legacy `it:`-id migration) that
+never shipped as public releases; they are historical internals, not
+supported versions. Support means: security fixes land on the current
+release line, and older published versions are expected to update.
 
 ## Reporting a vulnerability
 
@@ -34,3 +42,29 @@ The Server is designed to run on a private LAN or behind a private tunnel.
 - The YouTube cookie and the AI API key are secrets: protect them like
   passwords.
 - Keep the Server up to date to receive security fixes.
+
+## Supply-chain / update authenticity
+
+- Auto-update verifies each release package's **SHA-256** (integrity) **and**
+  a detached **Ed25519 signature** against a public key pinned inside the
+  server binary (authenticity). A release that lacks either, or whose
+  signature does not verify, is refused; the running engine is never touched.
+- The signing private key is a private GitHub Actions secret. It never ships
+  in the repository; only the public key does.
+- If you build and publish your own releases, generate your own keypair and
+  replace the pinned public key in
+  `wearsic-server/src/main/kotlin/com/wearsic/server/EngineUpdater.kt`
+  (`PUBLIC_KEY_BASE64`) and the matching check in the `wearsic` CLI. The
+  private key must be stored as the `WEARSIC_SIGN_KEY` Actions secret.
+
+## Dependency provenance
+
+- The server depends on `NewPipeExtractor` (a JitPack build of the
+  TeamNewPipe repo) and a Kotlin-lang `sqlite-jdbc`. Dependency versions are
+  pinned in `wearsic-server/build.gradle.kts`, but the repository does not
+  ship full Gradle dependency-verification metadata. This is an accepted
+  trade-off for a personal server; if you harden a public deployment,
+  generate verification metadata with
+  `./gradlew --write-verification-metadata sha256` and commit it.
+- The Gradle wrapper distribution is pinned by SHA-256
+  (`distributionSha256Sum`), so the wrapper itself is verified at first run.

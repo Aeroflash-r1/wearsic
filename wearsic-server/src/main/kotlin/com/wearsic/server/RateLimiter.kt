@@ -56,6 +56,27 @@ class RateLimiter(
     /** Current number of tracked buckets (exposed for tests). */
     val trackedKeys: Int get() = buckets.size
 
+    /**
+     * Best-effort estimate (seconds) until [key]'s bucket allows one more
+     * permit, for `Retry-After`. Accounts for the refill that has elapsed
+     * since the last acquire, so the value is accurate even when the bucket
+     * has sat unused. 0 when a permit is available or the key is untracked;
+     * never negative.
+     */
+    fun retryAfterSeconds(key: String, nowNanos: Long = clockFn()): Int {
+        val bucket = buckets[key] ?: return 0
+        synchronized(bucket) {
+            val refillPerNano = permitsPerMinute / 60_000_000_000.0
+            if (refillPerNano <= 0.0) return 60
+            val elapsed = (nowNanos - bucket.lastRefillNanos).coerceAtLeast(0)
+            val capacity = burstCapacity.toDouble()
+            val effective = (bucket.tokens + elapsed * refillPerNano).coerceAtMost(capacity)
+            if (effective >= 1.0) return 0
+            val nanos = (1.0 - effective) / refillPerNano
+            return ((nanos + 999_999_999L) / 1_000_000_000L).toInt().coerceAtLeast(1)
+        }
+    }
+
     private fun evictIfNeeded(nowNanos: Long) {
         val last = lastEviction.get()
         // Try to become the evictor at most once per idle window.

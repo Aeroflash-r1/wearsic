@@ -97,10 +97,10 @@ class ErrorTest {
     }
 
     @Test
-    fun `HttpError 429 has correct display message`() {
+    fun `HttpError 429 has correct display message and is retryable`() {
         val error = HttpError("http://example.com", 429, "Rate limited")
         assertEquals("Server busy. Try again later.", error.getDisplayMessage())
-        assertFalse(error.isRetryable)
+        assertTrue(error.isRetryable)
     }
 
     @Test
@@ -118,10 +118,12 @@ class ErrorTest {
     }
 
     @Test
-    fun `HttpError 503 has correct display message`() {
+    fun `HttpError 503 has correct display message and is not retried automatically`() {
         val error = HttpError("http://example.com", 503, "Service unavailable")
         assertEquals("Service unavailable", error.getDisplayMessage())
-        assertTrue(error.isRetryable)
+        // 503 must NOT be auto-retried (retrying an overloaded/throttled
+        // server amplifies load). It surfaces for a manual retry instead.
+        assertFalse(error.isRetryable)
     }
 
     @Test
@@ -145,7 +147,7 @@ class ErrorTest {
         val error = ServiceUnavailableError
         assertEquals("Service unavailable", error.message)
         assertEquals(503, error.statusCode)
-        assertTrue(error.isRetryable)
+        assertFalse(error.isRetryable)
     }
 
     // ============================================================================

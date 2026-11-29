@@ -126,12 +126,26 @@ jobs:
       # push the raw failure artifacts to a scratch branch (ci-logs) that
       # never triggers this workflow. Everything else (step logs, artifacts)
       # needs credentials to read.
+      #
+      # The artifacts are SCRUBBED before push: Gradle output can carry
+      # environment values, absolute paths and token-adjacent strings, and a
+      # permanent public branch must never leak them. Sensitive-looking
+      # patterns are replaced with REDACTED before anything is committed.
       - name: Publish failure artifacts to ci-logs branch
         if: failure()
         run: |
           set -euo pipefail
           rm -rf /tmp/ci-logs-out
           mkdir -p /tmp/ci-logs-out
+          # Redact credentials/tokens in any text artifact before publication.
+          scrub() {
+            local f="$1"
+            [ -f "$f" ] || return 0
+            sed -E \
+              -e 's/(ghp_[A-Za-z0-9]{20,}|github_pat_[A-Za-z0-9_]{20,}|x-access-token:[^[:space:]]+|Bear[[:space:]]+[A-Za-z0-9._~+/-]{20,}|AKIA[0-9A-Z]{16}|AIza[0-9A-Za-z_-]{30,})/REDACTED/g' \
+              -e 's/(Authorization:[^,{}\n]*|X-Wearsic-Key:[^,{}\n]*|X-API-Key:[^,{}\n]*)/Authorization: REDACTED/g' \
+              "$f" > "$f.scrubbed" && mv "$f.scrubbed" "$f"
+          }
           if [ -f gradle.out ]; then cp gradle.out /tmp/ci-logs-out/gradle.out; fi
           if [ -d app/build/test-results/testDebugUnitTest ]; then
             cp -r app/build/test-results/testDebugUnitTest /tmp/ci-logs-out/test-results
@@ -143,6 +157,11 @@ jobs:
           printf '%s\n' "commit: $GITHUB_SHA" "run: $GITHUB_RUN_ID" \
             "attempt: ${GITHUB_RUN_ATTEMPT:-1}" "job: $GITHUB_JOB" \
             > /tmp/ci-logs-out/meta.txt
+          # Scrub every text artifact (xml/txt/log/md/py) in place.
+          find /tmp/ci-logs-out -type f \( -name '*.xml' -o -name '*.txt' \
+            -o -name '*.log' -o -name '*.md' -o -name '*.py' \) | while read -r f; do
+            scrub "$f"
+          done
           ls -la /tmp/ci-logs-out
           # Orphan branch = ONLY the diagnostics, never the whole tree; and
           # pushing ci-logs does not re-trigger this workflow (not main, not
@@ -155,7 +174,7 @@ jobs:
           git add -A
           git -c user.name="CI diagnostics bot" \
              -c user.email="ci@wearsic.invalid" \
-             commit -m "ci(debug): publish failure artifacts for run $GITHUB_RUN_ID"
+             commit -m "ci(debug): publish scrubbed failure artifacts for run $GITHUB_RUN_ID"
           git push origin HEAD:ci-logs --force
 
       # A broken server must not merge silently while only Android tests run.
@@ -599,6 +618,32 @@ jobs:
           name: Wearsic-release-${{ github.sha }}
           path: dist/Wearsic-v*.apk
 
+      - name: Sign the Termux server package (Ed25519)
+        # Publishing REQUIRES a signature: the server's auto-updater refuses
+        # unsigned releases by design (supply-chain authenticity), so a
+        # release build that cannot sign must fail rather than publish an
+        # artifact no server will ever install.
+        if: steps.check_secrets.outputs.has_secrets == 'true' && startsWith(github.ref, 'refs/tags/v')
+        env:
+          WEARSIC_SIGN_KEY: ${{ secrets.WEARSIC_SIGN_KEY }}
+        run: |
+          if [ -z "$WEARSIC_SIGN_KEY" ]; then
+            echo "::error::WEARSIC_SIGN_KEY secret is missing — refusing to publish an unsigned release."
+            exit 1
+          fi
+          VERSION=$(grep -oP 'VERSION: String = "\K[^"]+' wearsic-server/src/main/kotlin/com/wearsic/server/ServerVersion.kt)
+          RELEASE_REF="$GITHUB_REF_NAME"
+          if [ "$GITHUB_REF" = "refs/heads/main" ]; then RELEASE_REF="v${VERSION}"; fi
+          ZIP="dist/wearsic-server-termux-${RELEASE_REF}.zip"
+          [ -f "$ZIP" ] || { echo "::error::$ZIP not found"; exit 1; }
+          printf '%s\n' "$WEARSIC_SIGN_KEY" > /tmp/wearsic-sign-key.pem
+          # Raw Ed25519 signature over the whole zip (64 bytes). The server's
+          # auto-updater verifies it against the embedded public key.
+          openssl pkeyutl -sign -inkey /tmp/wearsic-sign-key.pem -rawin -in "$ZIP" \
+            -out "$ZIP.sig"
+          [ -s "$ZIP.sig" ] || { echo "::error::signing produced an empty .sig"; exit 1; }
+          ls -la "$ZIP.sig"
+
       - name: Create GitHub Release
         # Only version tags publish a GitHub Release — plain main pushes build,
         # verify and upload the artifact but never create/replace a release (a
@@ -631,6 +676,12 @@ jobs:
           if [ "$GITHUB_REF" = "refs/heads/main" ]; then RELEASE_REF="v${VERSION}"; fi
           PRERELEASE_FLAG=()
           if [ -n "$RELEASE_PRERELEASE" ]; then PRERELEASE_FLAG=(--prerelease); fi
+          # A published release MUST carry the server package signature — the
+          # auto-updater refuses unsigned releases.
+          if [ ! -s "dist/wearsic-server-termux-${RELEASE_REF}.zip.sig" ]; then
+            echo "::error::release package signature (.zip.sig) is missing — refusing to publish."
+            exit 1
+          fi
           # The whole publish is retried as a unit: a transient GitHub-side
           # 403 ("Resource not accessible by integration") has been seen on
           # an otherwise fully verified release. The cleanup loop runs again
@@ -662,6 +713,7 @@ jobs:
               "dist/Wearsic-${RELEASE_REF}.apk.sha256" \
               "dist/wearsic-server-termux-${RELEASE_REF}.zip" \
               "dist/wearsic-server-termux-${RELEASE_REF}.zip.sha256" \
+              "dist/wearsic-server-termux-${RELEASE_REF}.zip.sig" \
               "dist/wearsic-server-${RELEASE_REF}.sh"
             then
               published=1

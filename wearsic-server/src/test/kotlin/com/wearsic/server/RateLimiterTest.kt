@@ -1,6 +1,7 @@
 package com.wearsic.server
 
 import kotlin.test.Test
+import kotlin.test.assertEquals
 import kotlin.test.assertFalse
 import kotlin.test.assertTrue
 
@@ -102,5 +103,28 @@ class RateLimiterTest {
         var now = 0L
         val rl = RateLimiter(permitsPerMinute = 0.0, burstCapacity = 0, clock = { now })
         assertFalse(rl.tryAcquire("k"))
+    }
+
+    @Test
+    fun `retryAfterSeconds reports refill time and zero when available`() {
+        var now = 0L
+        val rl = RateLimiter(
+            permitsPerMinute = 60.0,
+            burstCapacity = 5,
+            idleEvictNanos = 100_000_000_000L,
+            clock = { now },
+        )
+        // Full bucket from the start: a permit is immediately available.
+        assertEquals(0, rl.retryAfterSeconds("client"))
+        // Drain it.
+        repeat(5) { rl.tryAcquire("client") }
+        // Now unavailable: about 1 second for one token at 60/min.
+        val wait = rl.retryAfterSeconds("client")
+        assertTrue(wait in 1..2, "expected ~1s refill, got $wait")
+        // After 3s it refills enough for a permit again.
+        now += 3_000_000_000L
+        assertEquals(0, rl.retryAfterSeconds("client"))
+        // Untracked key -> 0 (a permit would be available for a new bucket).
+        assertEquals(0, rl.retryAfterSeconds("never-seen"))
     }
 }

@@ -244,9 +244,16 @@ class ApiIntegrationTest {
             "/api/playlists",
             "/api/config/youtube-cookie",
         )
+        // A wrong key must be refused on EVERY protected route — but once the
+        // brute-force throttle (10 burst per peer) is exhausted, the refusal
+        // becomes a 429 + Retry-After rather than a 401. Both prove the
+        // interceptor blocked the request; a 200 would be a leak.
         for (path in protectedPaths) {
             val resp = client.get(path) { header("X-Wearsic-Key", "wrong") }
-            assertEquals(HttpStatusCode.Unauthorized, resp.status, "expected 401 for $path")
+            assertTrue(
+                resp.status == HttpStatusCode.Unauthorized || resp.status == HttpStatusCode.TooManyRequests,
+                "expected 401 or 429 for $path, got ${resp.status}",
+            )
         }
         // Mutations too — POST/DELETE must never bypass the interceptor.
         val post = client.post("/api/favorites") {
@@ -254,9 +261,9 @@ class ApiIntegrationTest {
             contentType(ContentType.Application.Json)
             setBody("""{"videoId":"v1","title":"t","uploader":"u","durationMs":100}""")
         }
-        assertEquals(HttpStatusCode.Unauthorized, post.status)
+        assertTrue(post.status == HttpStatusCode.Unauthorized || post.status == HttpStatusCode.TooManyRequests)
         val del = client.delete("/api/favorites/v1") { header("X-Wearsic-Key", "wrong") }
-        assertEquals(HttpStatusCode.Unauthorized, del.status)
+        assertTrue(del.status == HttpStatusCode.Unauthorized || del.status == HttpStatusCode.TooManyRequests)
     }
 
     @Test
@@ -311,12 +318,43 @@ class ApiIntegrationTest {
         // Burst capacity is 60 (raised from 12: a song with a few seeks plus a
         // retry after an aborted range could exhaust the old bucket during
         // ordinary playback and throttle the user's own stream). 80 rapid
-        // requests must still trip it.
+        // requests must still trip it — and the throttle is a 429 with
+        // Retry-After, not a 503 (the app auto-retries 503, which under
+        // contention amplifies load; it honors 429's Retry-After instead).
         repeat(80) { i ->
             val resp = client.get("/api/stream/video-$i")
-            if (resp.status == HttpStatusCode.ServiceUnavailable) limited = true
+            if (resp.status == HttpStatusCode.TooManyRequests) {
+                limited = true
+                assertTrue(resp.headers.contains("Retry-After"), "429 must carry Retry-After")
+            } else {
+                assertEquals(HttpStatusCode.NotFound, resp.status, "non-throttled response must be normal")
+            }
         }
-        assertTrue(limited, "expected at least one 503 rate-limit response after 80 rapid stream requests")
+        assertTrue(limited, "expected at least one 429 rate-limit response after 80 rapid stream requests")
+    }
+
+    @Test
+    fun `failed auth attempts are throttled per peer`() = withServer(apiKey = "test-key") {
+        // A wrong key is a 401 for the first few attempts, then a 429 with
+        // Retry-After once the brute-force bucket (10 burst) is exhausted —
+        // a bad key must never be a free, unthrottled oracle.
+        var saw401 = false
+        var saw429 = false
+        repeat(14) {
+            val resp = client.get("/api/search?q=coldplay") {
+                header("X-Wearsic-Key", "wrong-key-000")
+            }
+            when (resp.status) {
+                HttpStatusCode.Unauthorized -> saw401 = true
+                HttpStatusCode.TooManyRequests -> {
+                    saw429 = true
+                    assertTrue(resp.headers.contains("Retry-After"))
+                }
+                else -> error("unexpected status ${resp.status}")
+            }
+        }
+        assertTrue(saw401, "the first bad keys must be 401")
+        assertTrue(saw429, "repeated bad keys must eventually be throttled with 429")
     }
 
     // ---------------- Favorites / playlists over HTTP ----------------

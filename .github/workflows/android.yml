@@ -157,10 +157,12 @@ jobs:
           printf '%s\n' "commit: $GITHUB_SHA" "run: $GITHUB_RUN_ID" \
             "attempt: ${GITHUB_RUN_ATTEMPT:-1}" "job: $GITHUB_JOB" \
             > /tmp/ci-logs-out/meta.txt
-          # Scrub every text artifact (xml/txt/log/md/py) in place.
-          find /tmp/ci-logs-out -type f \( -name '*.xml' -o -name '*.txt' \
-            -o -name '*.log' -o -name '*.md' -o -name '*.py' \) | while read -r f; do
-            scrub "$f"
+          # Scrub every text artifact in place (any extension — gradle.out
+          # and friends are detected by content, not by a hardcoded list).
+          find /tmp/ci-logs-out -type f | while read -r f; do
+            if file "$f" | grep -qiE 'text|empty|json|xml'; then
+              scrub "$f"
+            fi
           done
           ls -la /tmp/ci-logs-out
           # Orphan branch = ONLY the diagnostics, never the whole tree; and

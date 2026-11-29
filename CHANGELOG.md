@@ -3,6 +3,40 @@
 All notable changes are documented here. Format roughly follows
 [Keep a Changelog](https://keepachangelog.com/).
 
+## [1.0.1] — 2026-11-30
+
+### Fixed
+- **Version bump for updatability.** The hardening below was first shipped
+  under the `1.0.0` tag without a version change; because the updater only
+  moves to a strictly-newer version, already-installed `1.0.0` servers would
+  never have received any of it. This release exists so every installed
+  server and watch actually gets the fixes.
+- **Bootstrap authenticity.** The one-command installer (`install.sh`)
+  previously verified only a SHA-256 fetched from the same release — trust
+  on first use. It now verifies the release's detached Ed25519 signature
+  against the pinned public key (and installs `openssl` as a dependency), so
+  a compromised release cannot install cleanly on a fresh machine.
+- **CLI verifies or refuses.** `wearsic update` previously fell back to a
+  checksum-only check when `openssl` was absent. It now requires `openssl`
+  and refuses to install if the signature cannot be verified — no silent
+  downgrade.
+- **CI log scrubbing** now detects text artifacts by content, so `gradle.out`
+  (previously missed by the extension list) and any other log are scrubbed of
+  credentials before being published to `ci-logs`.
+- **Key rotation/revocation plan.** The server, CLI and installer now trust
+  TWO pinned Ed25519 keys (primary + emergency). If the primary key leaks, a
+  build signed with the emergency key can revoke it in-band. Emergency key
+  stored in the offline credentials backup and as a GitHub secret.
+- Docs: `API_CONTRACT` rate-limit section corrected (429 + Retry-After, not
+  503); auth-limiter comment matches the real 10-burst/30-per-minute config;
+  `ReleaseSigner` CLI validates its arguments.
+
+### Security (from the audit, now actually shippable)
+- Rate limiting answers 429 + Retry-After; the app retries only 429 and
+  honors the header (was: 503 + app auto-retry amplification).
+- Failed auth attempts throttled per peer; authenticated rate-limit buckets
+  are per (peer + key).
+
 ## [1.0.0] — 2026-11-23
 
 ### Provenance

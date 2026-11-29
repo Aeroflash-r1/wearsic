@@ -668,8 +668,9 @@ fun Application.module(
             // the auth interceptor runs at the Plugins phase, before any
             // route handler's limiter — so the installer's "per-client rate
             // limit makes brute force impractical" claim was false. This
-            // bucket makes it true: 10 wrong keys/minute per peer, then 429 +
-            // Retry-After. Correct keys never touch this bucket.
+            // bucket makes it true: a burst of 10 wrong keys per peer, then
+            // refill at 30/min (~2s between attempts once throttled), then
+            // 429 + Retry-After. Correct keys never touch this bucket.
             val authLimiter = RateLimiter(
                 permitsPerMinute = 30.0,
                 burstCapacity = 10,

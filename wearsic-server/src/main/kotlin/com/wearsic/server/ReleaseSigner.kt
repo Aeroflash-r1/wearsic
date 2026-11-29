@@ -82,6 +82,10 @@ object ReleaseSigner {
      */
     @JvmStatic
     fun main(args: Array<String>) {
+        if (args.size != 3) {
+            System.err.println("Usage: ReleaseSigner <private-key.pem> <input.zip> <output.sig>")
+            kotlin.system.exitProcess(2)
+        }
         val (keyPath, inputPath, outPath) = args
         val privatePem = java.io.File(keyPath).readText()
         val data = java.io.File(inputPath).readBytes()

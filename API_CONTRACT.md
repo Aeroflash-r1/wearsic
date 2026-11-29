@@ -100,8 +100,9 @@ Response: `{ "tracks": [TrackDto…] }`.
 ## Rate limiting
 
 Read endpoints share a metadata bucket (120/min, burst 40). Streams and
-prewarm use separate buckets. Over-limit returns `503`; retry after a
-backoff.
+prewarm use separate buckets. Over-limit returns `429` with a
+`Retry-After` header; the app honors it and retries after that window.
+`503` is reserved for upstream/unavailable conditions, not throttling.
 
 ## Errors
 
@@ -109,5 +110,5 @@ backoff.
 { "error": "human-readable message" }
 ```
 
-HTTP 4xx for bad input/auth, 404 for missing resources, 502/503 for
-upstream failures.
+HTTP 4xx for bad input/auth, 404 for missing resources, 429 for rate
+limits, 502/503 for upstream failures.

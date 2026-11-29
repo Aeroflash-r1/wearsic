@@ -87,11 +87,17 @@ class EngineUpdater(
     private val minZipBytes: Long = MIN_ZIP_BYTES,
     private val runningVersion: String = ServerVersion.VERSION,
     /**
-     * Ed25519 public key (raw 32 bytes, base64) that release signatures must
-     * verify against. Defaults to the shipped project key; tests inject a key
-     * they can sign with.
+     * Ed25519 public keys (raw 32 bytes each, base64) that release signatures
+     * must verify against. A signature is accepted if it verifies against ANY
+     * listed key. Defaults to the shipped project keys; tests inject keys they
+     * can sign with.
+     *
+     * Keeping a SECOND key is the rotation/revocation plan: if the primary
+     * private key ever leaks, the maintainer can sign a build with the
+     * emergency key that REMOVES the compromised one from this list. Until
+     * then both are trusted, so either family can sign a valid release.
      */
-    private val releasePublicKeyBase64: String = PUBLIC_KEY_BASE64,
+    private val releasePublicKeysBase64: List<String> = DEFAULT_PUBLIC_KEYS_BASE64,
 ) : EngineUpdateController {
     @Serializable
     private data class GithubAsset(val name: String? = null, val browser_download_url: String? = null)
@@ -454,27 +460,36 @@ class EngineUpdater(
             out.toByteArray()
         }
         if (sigBytes.size != 64) error("signature asset is malformed (expected 64 bytes, got ${sigBytes.size})")
-        val verifier = java.security.Signature.getInstance("Ed25519")
-        verifier.initVerify(
-            java.security.KeyFactory.getInstance("Ed25519").generatePublic(
-                java.security.spec.X509EncodedKeySpec(
-                    byteArrayOf(
-                        0x30, 0x2a, 0x30, 0x05, 0x06, 0x03, 0x2b, 0x65, 0x70,
-                        0x03, 0x21, 0x00,
-                    ) + java.util.Base64.getDecoder().decode(releasePublicKeyBase64)
+        // Verify against ANY trusted key (primary or emergency). The first
+        // match wins; fail only when none verify.
+        val sigValid = releasePublicKeysBase64.any { pubB64 ->
+            try {
+                val verifier = java.security.Signature.getInstance("Ed25519")
+                verifier.initVerify(
+                    java.security.KeyFactory.getInstance("Ed25519").generatePublic(
+                        java.security.spec.X509EncodedKeySpec(
+                            byteArrayOf(
+                                0x30, 0x2a, 0x30, 0x05, 0x06, 0x03, 0x2b, 0x65, 0x70,
+                                0x03, 0x21, 0x00,
+                            ) + java.util.Base64.getDecoder().decode(pubB64)
+                        )
+                    )
                 )
-            )
-        )
-        tmpZip.inputStream().use { input ->
-            val buffer = ByteArray(64 * 1024)
-            while (true) {
-                val n = input.read(buffer)
-                if (n < 0) break
-                if (n > 0) verifier.update(buffer, 0, n)
+                tmpZip.inputStream().use { input ->
+                    val buffer = ByteArray(64 * 1024)
+                    while (true) {
+                        val n = input.read(buffer)
+                        if (n < 0) break
+                        if (n > 0) verifier.update(buffer, 0, n)
+                    }
+                }
+                verifier.verify(sigBytes)
+            } catch (_: Exception) {
+                false
             }
         }
-        if (!verifier.verify(sigBytes)) {
-            error("signature verification failed — refusing unsigned/tampered update")
+        if (!sigValid) {
+            error("signature verification failed against all trusted keys — refusing unsigned/tampered update")
         }
 
         // --- verify: a truncated download must NEVER replace the engine ---
@@ -545,16 +560,27 @@ class EngineUpdater(
         private const val MIN_ZIP_BYTES = 1_000_000L // real packages are ~30MB
 
         /**
-         * The ONLY Ed25519 public key auto-update trusts. Raw 32 bytes, base64.
+         * The ONLY Ed25519 public keys auto-update trusts. Raw 32 bytes each,
+         * base64.
          *
-         * The private key is a GitHub Actions secret (`WEARSIC_SIGN_KEY`,
-         * PKCS#8 PEM) used by the release workflow to sign each release ZIP
-         * (`openssl pkeyutl -sign -rawin`). A release whose `.sig` does not
-         * verify against this key is refused even if its checksum matches —
-         * that is the authenticity guarantee the SHA-256 check alone cannot
-         * provide. Rotate by changing this value AND the secret together.
+         * [DEFAULT_PUBLIC_KEYS_BASE64] holds the primary key and an emergency
+         * key. The private keys are GitHub Actions secrets (`WEARSIC_SIGN_KEY`
+         * primary; the emergency key is stored offline / as
+         * `WEARSIC_SIGN_KEY_EMERGENCY`), used by the release workflow to sign
+         * each release ZIP (`openssl pkeyutl -sign -rawin`). A release whose
+         * `.sig` does not verify against ANY key here is refused even if its
+         * checksum matches — that is the authenticity guarantee the SHA-256
+         * check alone cannot provide.
+         *
+         * Rotation/revocation: if the primary private key leaks, sign a build
+         * with the emergency key that removes the compromised key from this
+         * list and republishes — the emergency key proves the revocation to
+         * every installed server.
          */
         const val PUBLIC_KEY_BASE64: String = "ogKAqDsRfWhTskiNDv7TpA5bbKPpf89kBW1SXBZAovI="
+        const val EMERGENCY_PUBLIC_KEY_BASE64: String = "ag9Oe3u0+uXIQVg/nHscngAfaHx1/ydrYtAkKgdB900="
+        val DEFAULT_PUBLIC_KEYS_BASE64: List<String> =
+            listOf(PUBLIC_KEY_BASE64, EMERGENCY_PUBLIC_KEY_BASE64)
         // Upper sanity bound for a staged package: a hostile or runaway
         // release asset must not be able to fill the phone's disk before the
         // checksum step runs. Real packages are ~30MB; 4 GiB covers any

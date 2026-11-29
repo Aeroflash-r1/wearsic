@@ -82,8 +82,9 @@ export PATH="$T/stub:$PATH"
 command -v openssl >/dev/null 2>&1 || { echo "openssl missing"; exit 2; }
 openssl genpkey -algorithm ed25519 -out "$T/sign.key" 2>/dev/null
 openssl pkey -in "$T/sign.key" -pubout -out "$T/sign.pub"
-TEST_PUB="$(grep -v '^-----' "$T/sign.pub" | tr -d '\n')"
-PROD_PUB="MCowBQYDK2VwAyEAogKAqDsRfWhTskiNDv7TpA5bbKPpf89kBW1SXBZAovI="
+TEST_PUB="$(openssl pkey -in "$T/sign.pub" -pubin -outform DER 2>/dev/null | tail -c 32 | base64 -w0)"
+# The CLI and install.sh embed the raw 32-byte base64 key (no PEM wrapper).
+PROD_PUB="ogKAqDsRfWhTskiNDv7TpA5bbKPpf89kBW1SXBZAovI="
 patch_cli_file() { # $1 = CLI path — replace the embedded production pubkey
   [ -f "$1" ] || return 0
   [ -n "$TEST_PUB" ] || return 0
@@ -174,7 +175,8 @@ PYZ
 }
 
 run_install() { # $1 = dist dir, $2 = version
-  ( export WEARSIC_ZIP_URL="$(url "$1" "$2")" WEARSIC_SHA_URL="$(sha_url "$1" "$2")"
+  ( export WEARSIC_ZIP_URL="$(url "$1" "$2")" WEARSIC_SHA_URL="$(sha_url "$1" "$2")" \
+        WEARSIC_SIGN_PUBKEY="$TEST_PUB"
     bash "$ROOT/install.sh" </dev/null )
 }
 run_update() { # $1 = dist dir, $2 = version

@@ -131,7 +131,7 @@ class EngineUpdaterSecurityTest {
         releasesApiUrl = "http://127.0.0.1:1/unused",
         minZipBytes = 1,
         runningVersion = "1.7.0",
-        releasePublicKeyBase64 = TestSigning.publicKeyBase64,
+        releasePublicKeysBase64 = listOf(TestSigning.publicKeyBase64),
     )
 
     private fun remoteUpdate(port: Int, version: String = "1.8.0") = RemoteUpdate(
@@ -265,7 +265,7 @@ class EngineUpdaterSecurityTest {
                 releasesApiUrl = "http://127.0.0.1:1/unused",
                 minZipBytes = 1,
                 runningVersion = "1.7.0",
-                releasePublicKeyBase64 = ReleaseSigner.publicKeyBase64(other),
+                releasePublicKeysBase64 = listOf(ReleaseSigner.publicKeyBase64(other)),
             )
             assertNull(u.downloadAndStage(remoteUpdate(port)))
             assertFalse(u.hasStagedUpdate())
@@ -388,6 +388,34 @@ class EngineUpdaterSecurityTest {
     }
 
     // ---------------- package shape ----------------
+
+    @Test
+    fun `signature verifies against ANY trusted key - rotation plan`(@TempDir tmp: File) = runBlocking {
+        // Primary key compromised? The emergency key must still validate, and
+        // a build signed by EITHER trusted key must install. Sign with the
+        // test key; trust [test key + unrelated] -> accepted.
+        val bytes = goodZipBytes()
+        val sha = sha256Hex(bytes)
+        val (port, closer) = serve(bytes, sha256Text = "$sha  engine.zip\n")
+        try {
+            val unrelated = ReleaseSigner.generateKeyPair()
+            val u = EngineUpdater(
+                client = HttpClient(CIO),
+                stateDir = File(tmp, "state"),
+                releasesApiUrl = "http://127.0.0.1:1/unused",
+                minZipBytes = 1,
+                runningVersion = "1.7.0",
+                releasePublicKeysBase64 = listOf(
+                    ReleaseSigner.publicKeyBase64(unrelated),
+                    TestSigning.publicKeyBase64,
+                ),
+            )
+            assertEquals("1.8.0", u.downloadAndStage(remoteUpdate(port)))
+            assertTrue(u.hasStagedUpdate())
+        } finally {
+            closer.close()
+        }
+    }
 
     @Test
     fun `incomplete packages never stage`(@TempDir tmp: File) = runBlocking {

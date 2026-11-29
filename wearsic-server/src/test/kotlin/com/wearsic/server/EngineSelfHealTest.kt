@@ -271,7 +271,7 @@ class EngineSelfHealTest {
                 releasesApiUrl = "http://127.0.0.1:$port/unused",
                 minZipBytes = 10,
                 runningVersion = "1.7.0",
-                releasePublicKeyBase64 = TestSigning.publicKeyBase64,
+                releasePublicKeysBase64 = listOf(TestSigning.publicKeyBase64),
             )
 
             // Corrupt download must be rejected and stage nothing.

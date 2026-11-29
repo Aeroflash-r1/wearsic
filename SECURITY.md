@@ -7,8 +7,8 @@
 | 1.x (current release line) | ✅ |
 | 0.x and any unversioned builds | ❌ |
 
-The project ships its releases from the `v1.x` tag line, and the only
-published release is **v1.0.0**. The codebase's internal lineage comments
+The project ships its releases from the `v1.x` tag line, and the current
+release is **v1.0.1**. The codebase's internal lineage comments
 reference pre-release markers from a private history (e.g. the
 `matcher_version_wipe` key set to "1.4.4", legacy `it:`-id migration) that
 never shipped as public releases; they are historical internals, not
@@ -46,16 +46,26 @@ The Server is designed to run on a private LAN or behind a private tunnel.
 ## Supply-chain / update authenticity
 
 - Auto-update verifies each release package's **SHA-256** (integrity) **and**
-  a detached **Ed25519 signature** against a public key pinned inside the
-  server binary (authenticity). A release that lacks either, or whose
-  signature does not verify, is refused; the running engine is never touched.
-- The signing private key is a private GitHub Actions secret. It never ships
-  in the repository; only the public key does.
+  a detached **Ed25519 signature** against one of the public keys pinned in
+  the server binary (authenticity). The one-command installer (`install.sh`)
+  verifies the same signature on FIRST install, so trust is established at
+  bootstrap, not just on later updates. A release that lacks a signature, or
+  whose signature does not verify, is refused; the running engine is never
+  touched.
+- The signing private keys are private GitHub Actions secrets
+  (`WEARSIC_SIGN_KEY` primary, `WEARSIC_SIGN_KEY_EMERGENCY` emergency). They
+  never ship in the repository; only the public keys do.
+- **Rotation/revocation:** installed servers trust the primary AND the
+  emergency public key. If the primary private key leaks, a build signed with
+  the emergency key can remove the compromised key from the trusted list —
+  the giveaway proves the revocation to every installed server. See
+  `CREDENTIALS.md` in the offline credentials backup for the full procedure.
 - If you build and publish your own releases, generate your own keypair and
-  replace the pinned public key in
+  replace the pinned public keys in
   `wearsic-server/src/main/kotlin/com/wearsic/server/EngineUpdater.kt`
-  (`PUBLIC_KEY_BASE64`) and the matching check in the `wearsic` CLI. The
-  private key must be stored as the `WEARSIC_SIGN_KEY` Actions secret.
+  (`DEFAULT_PUBLIC_KEYS_BASE64`) and the matching keys in the `wearsic` CLI
+  and `install.sh`. The private keys must be stored as the
+  `WEARSIC_SIGN_KEY` (and `WEARSIC_SIGN_KEY_EMERGENCY`) Actions secrets.
 
 ## Dependency provenance
 

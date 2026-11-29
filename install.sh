@@ -5,9 +5,10 @@
 #   curl -fsSL https://raw.githubusercontent.com/Aeroflash-r1/wearsic/main/install.sh | bash
 #
 # One line does everything:
-#   · detects Termux + ARM64 and installs the dependencies (Java, curl, unzip)
+#   · detects Termux + ARM64 and installs the dependencies (Java, curl, unzip, openssl)
 #   · downloads the latest PREBUILT server release
-#   · VERIFIES it against the release's published SHA-256 checksum
+#   · VERIFIES it against the release's published SHA-256 checksum AND its
+#     Ed25519 signature (authenticity, not just anti-corruption)
 #   · installs it with staged, crash-safe directory swaps (with rollback)
 #   · creates the config + a secure API key (your existing ones are preserved)
 #   · installs the `wearsic` command on your PATH
@@ -23,6 +24,7 @@
 #   WEARSIC_API_KEY   set the API key without prompting
 #   WEARSIC_ZIP_URL   install this release zip instead of the latest
 #   WEARSIC_SHA_URL   its .sha256 (default: WEARSIC_ZIP_URL + ".sha256")
+#   WEARSIC_SIGN_PUBKEY   replace the primary E pubkey (base64 raw 32 bytes)
 #   WEARSIC_NO_START  "1" to install but not start
 #   WEARSIC_NO_BOOT   "1" to skip Termux:Boot autostart
 # ─────────────────────────────────────────────────────────────────────────────
@@ -1172,7 +1174,9 @@ deps_start() {
   command -v pkg >/dev/null 2>&1 || return 0
   PKG_NEED=""
   local p
-  for p in unzip curl; do
+  # openssl is required for signature verification of the release (see the
+  # Authenticity block below) — it is not optional.
+  for p in unzip curl openssl; do
     pkg list-installed 2>/dev/null | grep -q "^${p}/" || PKG_NEED="$PKG_NEED $p"
   done
   DEP_JDK="$(installed_jdk)"
@@ -1219,11 +1223,11 @@ deps_wait() {
   if ! wait "$PKG_PID"; then
     PKG_PID=0
     shim_log_tail "$WORK/pkg.log" 6
-    die "Failed to install dependencies. Run: pkg update -y && pkg install -y openjdk-25 unzip curl"
+    die "Failed to install dependencies. Run: pkg update -y && pkg install -y openjdk-25 unzip curl openssl"
   fi
   PKG_PID=0
   local p
-  for p in unzip curl; do
+  for p in unzip curl openssl; do
     pkg list-installed 2>/dev/null | grep -q "^${p}/" \
       || die "Dependency '$p' is still missing after install. Run: pkg install -y $p"
   done
@@ -1309,6 +1313,45 @@ else
   [ "$EXPECTED" = "$ACTUAL" ] \
     || stage_fail "SHA-256 MISMATCH — the download is corrupt or tampered. Nothing was installed."
 
+  # Authenticity (Ed25519): verify the release's detached signature against a
+  # pinned project public key (primary or emergency). This is what makes a
+  # compromised release — which would publish its own matching checksum —
+  # detectable on a FRESH install, not just on later auto-updates. The
+  # checksum alone is trust-on-first-use; the signature closes that gap.
+  # WEARSIC_SIGN_PUBKEY lets a deployment pin its OWN key (base64 raw 32
+  # bytes), which replaces the primary key in the trusted set.
+  if ! command -v openssl >/dev/null 2>&1; then
+    stage_fail "openssl is required to verify the release signature — install it (termux: pkg install openssl) and retry. Nothing was installed."
+  fi
+  shim_stage_status "verifying the release signature"
+  SIG="$WORK/wearsic-server.zip.sig"
+  stage_cmd curl -fsSL --retry 2 -o "$SIG" "${ZIP_URL}.sig" \
+    || stage_fail "no signature asset at ${ZIP_URL}.sig — refusing to install unverified code"
+  [ -s "$SIG" ] || stage_fail "no signature asset at ${ZIP_URL}.sig — refusing to install unverified code"
+  PRIMARY_KEY="${WEARSIC_SIGN_PUBKEY:-ogKAqDsRfWhTskiNDv7TpA5bbKPpf89kBW1SXBZAovI=}"
+  SIG_OK=0
+  n=0
+  while read -r KEY64; do
+    [ -n "$KEY64" ] || continue
+    n=$((n+1))
+    {
+      printf '%s\n' "-----BEGIN PUBLIC KEY-----"
+      printf '%s\n' "MCowBQYDK2VwAyEA"
+      printf '%s\n' "$KEY64"
+      printf '%s\n' "-----END PUBLIC KEY-----"
+    } > "$WORK/pub-$n.pem"
+    if openssl pkeyutl -verify -pubin -inkey "$WORK/pub-$n.pem" -rawin -in "$ZIP" \
+      -sigfile "$SIG" >/dev/null 2>&1; then
+      SIG_OK=1
+      break
+    fi
+  done <<EOF
+$PRIMARY_KEY
+ag9Oe3u0+uXIQVg/nHscngAfaHx1/ydrYtAkKgdB900=
+EOF
+  [ "$SIG_OK" = "1" ] \
+    || stage_fail "signature verification FAILED — the download is not a genuine Wearsic release. Nothing was installed."
+
   deps_wait
   shim_stage_status "extracting"
   STAGE="$WORK/stage"
@@ -1320,9 +1363,9 @@ else
   ver="${PAYLOAD_NAME#wearsic-server-termux-v}"
   case "$ver" in *.zip) ver="${ver%.zip}" ;; *) ver="" ;; esac
   if [ -n "$ver" ]; then
-    PAYLOAD_DETAIL="v$ver · checksum verified"
+    PAYLOAD_DETAIL="v$ver · checksum + signature verified"
   else
-    PAYLOAD_DETAIL="$PAYLOAD_NAME · checksum verified"
+    PAYLOAD_DETAIL="$PAYLOAD_NAME · checksum + signature verified"
   fi
   shim_stage_end ok "$PAYLOAD_DETAIL"
 fi

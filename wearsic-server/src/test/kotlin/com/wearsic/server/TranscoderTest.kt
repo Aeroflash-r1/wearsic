@@ -421,9 +421,13 @@ class TranscoderTest {
                 val bytes = received.toByteArray()
                 // Only the fed prefix may have been served — the ffmpeg echo
                 // outputs exactly what arrived, so byte i must be source[i].
+                // An ABORTED connection may deliver zero bytes (the feed died
+                // before the encoder flushed anything): that is still a valid
+                // truncation signal. Delivering NOTHING without an abort, or
+                // delivering the full song, is the failure.
                 assertTrue(
-                    bytes.size in 1 until (sourceBytes.size),
-                    "stream must neither complete nor deliver nothing (got ${bytes.size})"
+                    (bytes.isEmpty() && abnormalClose) || bytes.size in 1 until (sourceBytes.size),
+                    "stream must neither deliver nothing (unless aborted) nor complete (got ${bytes.size})"
                 )
                 for (i in bytes.indices) {
                     if (bytes[i] != dyingBytes[i]) {

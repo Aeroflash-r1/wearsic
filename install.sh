@@ -1313,6 +1313,10 @@ else
   [ "$EXPECTED" = "$ACTUAL" ] \
     || stage_fail "SHA-256 MISMATCH — the download is corrupt or tampered. Nothing was installed."
 
+  # The background dependency install (including openssl) must finish BEFORE
+  # signature verification needs it.
+  deps_wait
+
   # Authenticity (Ed25519): verify the release's detached signature against a
   # pinned project public key (primary or emergency). This is what makes a
   # compromised release — which would publish its own matching checksum —
@@ -1320,6 +1324,13 @@ else
   # checksum alone is trust-on-first-use; the signature closes that gap.
   # WEARSIC_SIGN_PUBKEY lets a deployment pin its OWN key (base64 raw 32
   # bytes), which replaces the primary key in the trusted set.
+  if ! command -v openssl >/dev/null 2>&1; then
+    # Last-resort synchronous install (in case the background job missed it).
+    if [ "$IS_TERMUX" = "1" ] && command -v pkg >/dev/null 2>&1; then
+      shim_stage_status "installing openssl"
+      pkg install -y openssl >/dev/null 2>&1 || true
+    fi
+  fi
   if ! command -v openssl >/dev/null 2>&1; then
     stage_fail "openssl is required to verify the release signature — install it (termux: pkg install openssl) and retry. Nothing was installed."
   fi

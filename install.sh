@@ -984,6 +984,19 @@ generate_api_key() {
 
 # Best-effort LAN IP of this device (wlan0 first, then any route).
 detect_lan_ip() {
+  # Retry: on a fresh install the phone's Wi-Fi/DHCP may still be settling
+  # when the Ready banner prints — one probe can legitimately miss while
+  # `wearsic url` (later) succeeds. Poll briefly before giving up.
+  local tries=0 ip=""
+  while [ -z "$ip" ] && [ "$tries" -lt 6 ]; do
+    [ "$tries" -gt 0 ] && sleep 1
+    ip="$(detect_lan_ip_once)"
+    tries=$((tries+1))
+  done
+  printf '%s' "$ip"
+}
+
+detect_lan_ip_once() {
   # Best-effort LAN IPv4 — keep in sync with `lan_ip` in the wearsic CLI.
   # Termux ships neither iproute2 nor net-tools, and recent Android removed
   # the old dhcp.*.ipaddress properties, so every probe we know is tried.
@@ -1012,6 +1025,19 @@ detect_lan_ip() {
     if [ -z "$ip" ] && [ -n "$iface" ]; then
       ip="$("$sys/ip" -4 -o addr show "$iface" 2>/dev/null | sed -n 's/.*inet \([0-9.]\+\).*/\1/p' | head -1)"
     fi
+  fi
+  # Any-interface sweep, private ranges only (mirrors the CLI's ranking
+  # fallback): catches wlan1/swlan0/hotspot when wlan0 + default-route
+  # probes both miss.
+  if [ -z "$ip" ] && command -v ip >/dev/null 2>&1; then
+    ip="$(ip -4 -o addr show 2>/dev/null \
+      | awk '$2 != "lo" { for (i=1;i<=NF;i++) if ($i ~ /^inet$/) print $(i+1) }' \
+      | grep -E '^(10\.|192\.168\.|172\.(1[6-9]|2[0-9]|3[01])\.)' | head -1)"
+  fi
+  if [ -z "$ip" ] && [ -x "$sys/ip" ]; then
+    ip="$("$sys/ip" -4 -o addr show 2>/dev/null \
+      | awk '$2 != "lo" { for (i=1;i<=NF;i++) if ($i ~ /^inet$/) print $(i+1) }' \
+      | grep -E '^(10\.|192\.168\.|172\.(1[6-9]|2[0-9]|3[01])\.)' | head -1)"
   fi
   if [ -z "$ip" ] && [ -x "$sys/ifconfig" ]; then
     ip="$("$sys/ifconfig" wlan0 2>/dev/null | sed -n 's/.*inet addr:\([0-9.]\+\).*/\1/p; s/.*inet \([0-9.]\+\).*/\1/p' | head -1)"

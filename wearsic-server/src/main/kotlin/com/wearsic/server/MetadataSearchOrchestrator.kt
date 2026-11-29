@@ -52,6 +52,7 @@ class MetadataSearchOrchestrator(
     private val warmTranscode: ((videoId: String, url: String, mimeType: String) -> Unit)? = null,
 ) {
     companion object {
+        private val logger = org.slf4j.LoggerFactory.getLogger("search")
         /**
          * How many rows are pre-resolved per list. Two, not three, and the
          * warm is LEAN-ONLY: every extra row used to cost a full InnerTube
@@ -243,6 +244,10 @@ class MetadataSearchOrchestrator(
     ): List<TrackDto> {
         val collectLimit = maxTake.coerceAtMost(MAX_FETCH)
         val startedAt = System.currentTimeMillis()
+        // Per-phase timings for the one-line search breakdown log below.
+        var ytmMs = 0L
+        var videosMs = 0L
+        var generalMs = 0L
         val byId = LinkedHashMap<String, TrackDto>()
         if (seed.isNotEmpty()) {
             for (t in seed) {
@@ -287,6 +292,7 @@ class MetadataSearchOrchestrator(
                 .also { LatencyMetrics.record("search.ytm", System.currentTimeMillis() - ytmStarted) }
                 ?.filter { it.videoId.isNotBlank() }?.distinctBy { it.videoId }?.take(collectLimit)
                 ?: emptyList()
+            ytmMs = System.currentTimeMillis() - ytmStarted
             if (ytmExact.isNotEmpty()) {
                 prefetch(ytmExact.take(PREFETCH_COUNT))
                 addAll(ytmExact.map { metadata.toTrackDto(it) })
@@ -321,8 +327,20 @@ class MetadataSearchOrchestrator(
                 strongMatchCount(byId.values, scoreQuery).let { it > 0 && it * 2 >= maxTake }
         }
 
-        if (goodEnough()) {
+        // One compact line per search so a slow real-world search is
+        // attributable at a glance (server time vs which rescue ran) without
+        // guessing from aggregates. Total includes ranking/merge.
+        fun logBreakdown(): List<TrackDto> {
+            logger.info(
+                "search '{}' -> {} rows [ytm={}ms videos={}ms general={}ms total={}ms]",
+                normalized, byId.size, ytmMs, videosMs, generalMs,
+                System.currentTimeMillis() - startedAt,
+            )
             return rankByQueryOverlap(byId.values.toList(), scoreQuery)
+        }
+
+        if (goodEnough()) {
+            return logBreakdown()
         }
 
         // 3. Fast rescue: YouTube Music's VIDEO shelf (one InnerTube POST,
@@ -344,11 +362,12 @@ class MetadataSearchOrchestrator(
                 }
             } ?: emptyList()
             LatencyMetrics.record("search.videos", System.currentTimeMillis() - videosStarted)
+            videosMs = System.currentTimeMillis() - videosStarted
             if (videos.isNotEmpty()) {
                 videosAnswered = true
                 addAll(videos.filter { it.videoId.isNotBlank() }.distinctBy { it.videoId }.map { metadata.toTrackDto(it) })
             }
-            if (goodEnough()) return rankByQueryOverlap(byId.values.toList(), scoreQuery)
+            if (goodEnough()) return logBreakdown()
         }
 
         // 4. Slow rescue: NewPipe general YouTube (2-4s). Only when the fast
@@ -361,10 +380,11 @@ class MetadataSearchOrchestrator(
                 youtube.searchGeneral(normalized, collectLimit)
             } ?: emptyList()
             LatencyMetrics.record("search.general", System.currentTimeMillis() - generalStarted)
+            generalMs = System.currentTimeMillis() - generalStarted
             val beforeYouTube = byId.size
             addAll(ytExact)
             if (byId.size > beforeYouTube) fallbackCount.incrementAndGet()
-            if (goodEnough()) return rankByQueryOverlap(byId.values.toList(), scoreQuery)
+            if (goodEnough()) return logBreakdown()
         }
 
         // 5. Relaxed variants top up remaining slots, while budget allows.
@@ -382,7 +402,7 @@ class MetadataSearchOrchestrator(
             if (goodEnough()) break
         }
 
-        return rankByQueryOverlap(byId.values.toList(), scoreQuery)
+        return logBreakdown()
     }
 
     /**

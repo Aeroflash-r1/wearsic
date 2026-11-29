@@ -191,6 +191,13 @@ private fun dashboardBootJson(health: HealthResponse, diag: DiagResponse): Strin
 }
 
 fun main() {
+    // Keep the JDK HttpClient's pooled connections alive between requests.
+    // The default is 5s, so the search connection to music.youtube.com was
+    // closed between searches and every fresh search paid a cold DNS + TLS
+    // handshake (~0.7s on a phone). 60s spans a normal search session, so the
+    // second and later searches reuse the warm connection. Must be set before
+    // any HttpClient is built (the clients are lazy).
+    System.setProperty("jdk.httpclient.keepalive.timeout", "60")
     val port = System.getenv("PORT")?.toIntOrNull() ?: 8080
     // Bind address. The default is what a watch on the same LAN/Tailnet needs;
     // WEARSIC_HOST lets a hardened deployment keep the engine on loopback and

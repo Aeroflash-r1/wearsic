@@ -1174,9 +1174,10 @@ deps_start() {
   command -v pkg >/dev/null 2>&1 || return 0
   PKG_NEED=""
   local p
-  # openssl is required for signature verification of the release (see the
+  # openssl-tool (Termux: the CLI is a separate package from the openssl
+  # library) is required for signature verification of the release (see the
   # Authenticity block below) — it is not optional.
-  for p in unzip curl openssl; do
+  for p in unzip curl openssl-tool; do
     pkg list-installed 2>/dev/null | grep -q "^${p}/" || PKG_NEED="$PKG_NEED $p"
   done
   DEP_JDK="$(installed_jdk)"
@@ -1223,11 +1224,11 @@ deps_wait() {
   if ! wait "$PKG_PID"; then
     PKG_PID=0
     shim_log_tail "$WORK/pkg.log" 6
-    die "Failed to install dependencies. Run: pkg update -y && pkg install -y openjdk-25 unzip curl openssl"
+    die "Failed to install dependencies. Run: pkg update -y && pkg install -y openjdk-25 unzip curl openssl-tool"
   fi
   PKG_PID=0
   local p
-  for p in unzip curl openssl; do
+  for p in unzip curl openssl-tool; do
     pkg list-installed 2>/dev/null | grep -q "^${p}/" \
       || die "Dependency '$p' is still missing after install. Run: pkg install -y $p"
   done
@@ -1327,12 +1328,12 @@ else
   if ! command -v openssl >/dev/null 2>&1; then
     # Last-resort synchronous install (in case the background job missed it).
     if [ "$IS_TERMUX" = "1" ] && command -v pkg >/dev/null 2>&1; then
-      shim_stage_status "installing openssl"
-      pkg install -y openssl >/dev/null 2>&1 || true
+      shim_stage_status "installing openssl-tool"
+      pkg install -y openssl-tool >/dev/null 2>&1 || true
     fi
   fi
   if ! command -v openssl >/dev/null 2>&1; then
-    stage_fail "openssl is required to verify the release signature — install it (termux: pkg install openssl) and retry. Nothing was installed."
+    stage_fail "openssl is required to verify the release signature — install it (termux: pkg install -y openssl-tool) and retry. Nothing was installed."
   fi
   shim_stage_status "verifying the release signature"
   SIG="$WORK/wearsic-server.zip.sig"

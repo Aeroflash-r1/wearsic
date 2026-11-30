@@ -3,7 +3,7 @@
 All notable changes are documented here. Format roughly follows
 [Keep a Changelog](https://keepachangelog.com/).
 
-## [Unreleased]
+## [1.0.2] — 2026-12-01
 
 ### Fixed
 - **Album search ranking.** A bare song-title album search ("Starboy")

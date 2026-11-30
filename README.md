@@ -34,14 +34,14 @@ Done. Search and play.
 
 > Prefer a manual download? The release installer works the same way:
 > ```bash
-> curl -fsSL https://github.com/Aeroflash-r1/wearsic/releases/download/v1.0.1/wearsic-server-v1.0.1.sh -o wearsic-server.sh
+> curl -fsSL https://github.com/Aeroflash-r1/wearsic/releases/download/v1.0.1/wearsic-server-v1.0.2.sh -o wearsic-server.sh
 > chmod +x wearsic-server.sh && ./wearsic-server.sh install
 > ```
 
 See [TERMUX_SERVER_GUIDE.md](TERMUX_SERVER_GUIDE.md) for pairing, ports and
 the Cloudflare-funnel option.
 
-**2. Install the watch app** — grab `Wearsic-v1.0.1.apk` from the
+**2. Install the watch app** — grab `Wearsic-v1.0.2.apk` from the
 [latest release](https://github.com/Aeroflash-r1/wearsic/releases/latest)
 and sideload it (`wearsic sideload v1.0.1`, or `adb install -r`).
 
@@ -57,7 +57,7 @@ Health check (the version line is kept live by the release bumper):
 ```json
 {
   "status": "ok",
-  "version": "1.0.1",
+  "version": "1.0.2",
 }
 ```
 
@@ -116,10 +116,10 @@ YouTube / YouTube Music
 ## Releasing (tag)
 
 ```bash
-git tag v1.0.1 && git push origin v1.0.1
+git tag v1.0.2 && git push origin v1.0.2
 ```
 
-Installable server zip: `WEARSIC_ZIP_URL=https://github.com/Aeroflash-r1/wearsic/releases/download/v1.0.1/wearsic-server-termux-v1.0.1.zip`
+Installable server zip: `WEARSIC_ZIP_URL=https://github.com/Aeroflash-r1/wearsic/releases/download/v1.0.2/wearsic-server-termux-v1.0.2.zip`
 (see the release assets; auto-update tools rely on these pins).
 > Note: watch pairing was added in v1.0.0.
 

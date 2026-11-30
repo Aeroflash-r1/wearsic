@@ -4,7 +4,7 @@ Version: 1.0.1 · Auth: optional `X-Wearsic-Key` (or `Authorization: Bearer <key
 Health/version pins (kept live for the release bumper):
 
 ```json
-{ "status": "ok", "version": "1.0.1", "engineVersion": "1.0.1" }
+{ "status": "ok", "version": "1.0.2", "engineVersion": "1.0.2" }
 ```
 
 All endpoints are `application/json`. `TrackDto` shape:

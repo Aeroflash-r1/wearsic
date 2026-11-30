@@ -66,13 +66,13 @@ wearsic pair
 Sideload a release APK with the CLI:
 
 ```bash
-wearsic sideload v1.0.1
+wearsic sideload v1.0.2
 ```
 
 Health panel shows the running engine version (CLI box):
 
 ```
-│   version     v1.0.1   │
+│   version     v1.0.2   │
 ```
 
 This writes `wearsic-pairing.env` into the app's external files directory;

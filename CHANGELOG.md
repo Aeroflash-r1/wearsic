@@ -13,6 +13,15 @@ All notable changes are documented here. Format roughly follows
   query — they no longer suppress the dominant-artist cross-reference, and
   the canonical artist's album leads. A `thenByAscending`-style tiebreak
   demotes echoing uploaders ahead of the uploader-share comparison.
+- **Search rows no longer show a More (⋯) button.** Long-press already
+  opens the action sheet; dropping the inline button frees width for the
+  title and removes a dead tap target from search results.
+- **Queue keeps finished songs — Previous works again.** When a track
+  ended and the player auto-advanced, the finished track was removed from
+  the queue, so Previous could not return to it (the song "vanished" and
+  Previous restarted/jumped instead). Finished tracks now stay in the
+  queue; the truncated-stream replay guard (one retry per track) is
+  unchanged.
 
 ## [1.0.1] — 2026-11-30
 

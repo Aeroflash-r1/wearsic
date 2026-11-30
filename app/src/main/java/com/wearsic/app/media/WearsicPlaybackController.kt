@@ -152,6 +152,13 @@ class WearsicPlaybackController(
          * still far from its known duration, pull it BACK and replay once
          * (fresh HTTP request; throttle windows are seconds-long) instead
          * of skipping. Second early end falls through to the normal path.
+         *
+         * The finished track always STAYS in the queue (it is never removed):
+         * Previous keeps working — a song that just finished is still one
+         * double-tap away — and the queue shows the playback history, like
+         * other music players. Removing ended tracks made Previous skip to
+         * an unrelated/restarted song because the previous item had already
+         * vanished from the timeline.
          */
         override fun onMediaItemTransition(mediaItem: MediaItem?, reason: Int) {
             if (reason != Player.MEDIA_ITEM_TRANSITION_REASON_AUTO) return
@@ -159,25 +166,7 @@ class WearsicPlaybackController(
             val (prevIndex, prevId, prevPos, prevDur) = lastStable
             if (prevIndex < 0 || prevId.isBlank()) return
 
-            // Genuine end of a track: remove the finished item so the song
-            // that just started becomes the first entry in the queue (like
-            // other music players). A truncated stream (EOS well before the
-            // known duration) is retried once first, below.
-            val isGenuineEnd = prevDur <= 30_000L || prevDur - prevPos <= 15_000L
-            if (isGenuineEnd && prevIndex < controller.mediaItemCount) {
-                controller.removeMediaItem(prevIndex)
-                _uiState.update { current ->
-                    val playlist = current.playlist.toMutableList()
-                    if (prevIndex in playlist.indices) playlist.removeAt(prevIndex)
-                    current.copy(
-                        playlist = playlist,
-                        currentTrackIndex = (current.currentTrackIndex - 1).coerceAtLeast(0)
-                    )
-                }
-                return
-            }
-            if (prevDur <= 30_000L) return
-            if (!earlyEndRetried.add(prevId)) return // already retried once
+            if (autoTransitionAction(prevDur, prevPos, prevId, earlyEndRetried) != AutoTransitionAction.RETRY_ONCE) return
             if (prevIndex >= controller.mediaItemCount) return
             controller.seekTo(prevIndex, 0L)
             controller.prepare()
@@ -1094,4 +1083,39 @@ internal fun queueAppendAction(
     controllerItemCount == 0 && hasCurrentTrack -> QueueAppendAction.REBUILD_KEEPING_CURRENT
     controllerItemCount == 0 -> QueueAppendAction.START_PLAYBACK
     else -> QueueAppendAction.APPEND
+}
+
+/**
+ * What an automatic end-of-track transition must do. Pure so unit tests pin
+ * the policy without a live MediaController.
+ *
+ * The finished track NEVER leaves the queue: previous-track navigation stays
+ * intact (a song that just ended is still one double-tap away) and the queue
+ * keeps its full history. The only decision left is whether the transition
+ * hides a TRUNCATED stream (EOS well before the known duration — the CDN
+ * stopped mid-song, the "song skips itself halfway" bug) that deserves one
+ * replay attempt.
+ */
+internal enum class AutoTransitionAction {
+    /** Normal end (or already-retried truncation): let the next song play. */
+    PASS,
+
+    /** Ended far short of its known duration: seek back and replay once. */
+    RETRY_ONCE,
+}
+
+internal fun autoTransitionAction(
+    prevDurMs: Long,
+    prevPosMs: Long,
+    prevId: String,
+    earlyEndRetried: MutableSet<String>,
+): AutoTransitionAction {
+    // Short tracks are too noisy to judge ("is it truncated or just short?"),
+    // and a transition that ended within 15s of its known duration is a
+    // genuine finish — never a truncation.
+    if (prevDurMs <= 30_000L || prevDurMs - prevPosMs <= 15_000L) {
+        return AutoTransitionAction.PASS
+    }
+    if (!earlyEndRetried.add(prevId)) return AutoTransitionAction.PASS
+    return AutoTransitionAction.RETRY_ONCE
 }

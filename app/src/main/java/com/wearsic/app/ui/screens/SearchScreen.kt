@@ -37,7 +37,6 @@ import androidx.compose.material.icons.rounded.GraphicEq
 import androidx.compose.material.icons.rounded.Close
 import androidx.compose.material.icons.rounded.CloudOff
 import androidx.compose.material.icons.rounded.Download
-import androidx.compose.material.icons.rounded.MoreHoriz
 import androidx.compose.material.icons.rounded.MusicNote
 import androidx.compose.material.icons.rounded.Person
 import androidx.compose.material.icons.rounded.PlayArrow
@@ -527,7 +526,6 @@ fun SearchScreen(
                         track = track,
                         onClick = { onTrackSelected(track) },
                         onLongPress = { actionTrack = track },
-                        onMore = { actionTrack = track },
                         onDownload = { onDownloadTrack(track) },
                         onAddToQueue = { onAddToQueue(track) }
                     )
@@ -688,12 +686,11 @@ private fun SearchTrackItem(
     track: Track,
     onClick: () -> Unit,
     onLongPress: () -> Unit = {},
-    onMore: () -> Unit = {},
     onDownload: () -> Unit = {},
     onAddToQueue: () -> Unit = {},
     modifier: Modifier = Modifier
 ) {
-    // Rows keep just More + Play inline; queue/download/playlist actions are
+    // Search rows keep just Play inline; queue/download/playlist actions are
     // in the long-press action sheet, which frees real width for the title.
     WearsicSongRow(
         title = track.title,
@@ -702,19 +699,7 @@ private fun SearchTrackItem(
         onClick = onClick,
         modifier = modifier,
         onLongClick = onLongPress,
-        testTag = "search_track_${track.id}",
-        trailing = {
-            Row(verticalAlignment = Alignment.CenterVertically) {
-                WearsicSongRowActionButton(
-                    icon = Icons.Rounded.MoreHoriz,
-                    contentDescription = "More actions",
-                    onClick = onMore,
-                    testTag = "search_more_${track.id}",
-                    tint = LocalFlagshipColors.current.textMuted
-                )
-
-            }
-        }
+        testTag = "search_track_${track.id}"
     )
 }
 

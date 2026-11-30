@@ -996,11 +996,14 @@ fun orderByDominantArtist(tracks: List<TrackDto>): List<TrackDto> {
             // usually by that artist, so we ALSO run a targeted album search
             // for "<query> <artist>" — the only form that reliably surfaces
             // it — and merge the two sets before ranking.
+            //
+            // An uploader that merely ECHOES the query ("Starboy" by
+            // "Starboy") is NOT treated as a real uploader match: it is
+            // usually the same-named auto-single page itself, and letting it
+            // suppress the dominant-artist cross-reference would bury the
+            // canonical album (The Weeknd's "Starboy") under the namesake.
             val keyTokens = queryTokens(key)
-            val anyUploaderMatch = candidates.any { a ->
-                val u = queryTokens(a.uploader)
-                u.isNotEmpty() && keyTokens.any { it in u }
-            }
+            val anyUploaderMatch = candidates.any { hasMeaningfulUploaderMatch(keyTokens, it) }
             val dominant = if (anyUploaderMatch) null else dominantArtistFromTrackSearch(key)
             val merged = if (dominant != null) {
                 (candidates + fetchAlbumPage("$key $dominant"))
@@ -2049,6 +2052,26 @@ private fun queryTokens(text: String): Set<String> =
         .toSet()
 
 /**
+ * True when [album]'s uploader matches the query meaningfully enough to
+ * count as an "uploader-side hit" for the album search.
+ *
+ * An uploader that merely ECHOES the query (same normalized token set as
+ * the query — e.g. "Starboy" by "Starboy") adds no signal: it is usually
+ * the same-named auto-single page or a publisher named after the song.
+ * It must not be treated as a real artist match, because doing so would
+ * suppress the dominant-artist cross-reference and bury the canonical
+ * album under the namesake.
+ */
+internal fun hasMeaningfulUploaderMatch(keyTokens: Set<String>, album: AlbumDto): Boolean {
+    val u = queryTokens(album.uploader)
+    if (u.isEmpty()) return false
+    if (!keyTokens.any { it in u }) return false
+    // Degenerate: uploader == query. Not meaningful.
+    if (u.size == keyTokens.size && u.containsAll(keyTokens)) return false
+    return true
+}
+
+/**
  * Album search relevance ranking.
  *
  * YouTube's "music_albums" search is name-fuzzy and happily returns
@@ -2062,6 +2085,8 @@ private fun queryTokens(text: String): Set<String> =
  *     that share no token at all with the query.
  *  3. If NOTHING matches the query (fuzzy/other-script queries), keep the
  *     original order — never nuke the result page over an imperfect query.
+ *  4. Among score ties, an uploader that echoes the query word-for-word is
+ *     demoted (same-named auto-single pages carry no artist identity).
  */
 internal fun rankAlbums(
     query: String,
@@ -2120,6 +2145,12 @@ internal fun rankAlbums(
         return if (u.isNotEmpty() && artistTokens.all { it in u }) 1 else 0
     }
 
+    // A same-named auto-single page's uploader literally repeats the query
+    // ("Starboy" by "Starboy"). It carries no artist identity — demote it
+    // ahead of the uploader-share tiebreak so a distinct uploader wins ties.
+    fun echoUploaderPenalty(a: AlbumDto): Int =
+        if (uploaderTokensOf(a) == qTokens) 1 else 0
+
     return pool
         .filter { scoreOf(it) > 0 }
         .sortedWith(
@@ -2133,6 +2164,7 @@ internal fun rankAlbums(
                 .thenByDescending { multiTrackTier(it) }
                 .thenByDescending { it.trackCount }
                 .thenByDescending { it.uploaderVerified }
+                .thenByDescending { -echoUploaderPenalty(it) }
                 .thenByDescending { uploaderShareOf(it) }
         )
 }

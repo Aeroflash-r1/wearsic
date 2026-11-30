@@ -3,6 +3,17 @@
 All notable changes are documented here. Format roughly follows
 [Keep a Changelog](https://keepachangelog.com/).
 
+## [Unreleased]
+
+### Fixed
+- **Album search ranking.** A bare song-title album search ("Starboy")
+  could rank a same-named auto-single page above the canonical release
+  (`"Starboy"` by an uploader also named `"Starboy"` beat The Weeknd's
+  album). The ranker now ignores uploader matches that merely echo the
+  query — they no longer suppress the dominant-artist cross-reference, and
+  the canonical artist's album leads. A `thenByAscending`-style tiebreak
+  demotes echoing uploaders ahead of the uploader-share comparison.
+
 ## [1.0.1] — 2026-11-30
 
 ### Fixed

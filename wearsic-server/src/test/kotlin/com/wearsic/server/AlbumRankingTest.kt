@@ -2,6 +2,7 @@ package com.wearsic.server
 
 import kotlin.test.Test
 import kotlin.test.assertEquals
+import kotlin.test.assertFalse
 import kotlin.test.assertTrue
 
 /**
@@ -96,6 +97,51 @@ class AlbumRankingTest {
             dominantArtist = "Arijit Singh",
         )
         assertEquals(official, ranked.first())
+    }
+
+    @Test
+    fun `lookalike uploader that echoes the query is not a meaningful match`() {
+        // "Starboy" by "Starboy" — the same-named auto-single page. It must
+        // NOT count as an uploader-side hit, otherwise the dominant-artist
+        // cross-reference would be skipped and The Weeknd's canonical album
+        // would stay buried under the namesake.
+        assertFalse(hasMeaningfulUploaderMatch(setOf("starboy"), album("Starboy", "Starboy")))
+
+        // A real artist uploader carrying query tokens IS meaningful.
+        assertTrue(
+            hasMeaningfulUploaderMatch(
+                setOf("thriller", "michael", "jackson"),
+                album("Thriller", "Michael Jackson"),
+            ),
+        )
+        // An uploader that merely contains a query token but is not an echo
+        // still counts (e.g. a label named after the song).
+        assertTrue(
+            hasMeaningfulUploaderMatch(
+                setOf("starboy"),
+                album("Starboy", "Starboy Official"),
+            ),
+        )
+    }
+
+    @Test
+    fun `the Weeknd's Starboy beats the same-named lookalike when artist known`() {
+        val lookalike = album("Starboy", "Starboy")
+        val weeknd = album("Starboy", "The Weeknd")
+
+        val ranked = rankAlbums("Starboy", listOf(lookalike, weeknd), dominantArtist = "The Weeknd")
+
+        assertEquals(weeknd, ranked.first())
+    }
+
+    @Test
+    fun `echoing uploader loses score ties to a distinct uploader`() {
+        val echo = album("Greatest Hits", "Greatest Hits")
+        val distinct = album("Greatest Hits", "Greatest Hits Band")
+
+        val ranked = rankAlbums("Greatest Hits", listOf(echo, distinct))
+
+        assertEquals(distinct, ranked.first())
     }
 
     @Test

@@ -1,19 +1,19 @@
-## Summary
+## What and why
 
-<!-- What does this PR do, and why? -->
+<!-- A sentence or two. Link the issue if there is one. -->
 
 ## Related issues
 
 <!-- Closes #123 -->
 
-## Testing
+## Tested
 
 - [ ] `./gradlew :app:testDebugUnitTest`
 - [ ] `./gradlew :wearsic-server:test`
-- [ ] Manual check on a watch (if UI changed)
+- [ ] Tried it on a watch (if the UI changed)
 
 ## Checklist
 
-- [ ] Code follows the project style
+- [ ] Matches the style of the surrounding code
 - [ ] Tests pass
 - [ ] Docs updated if behavior changed

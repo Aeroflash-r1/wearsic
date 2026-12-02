@@ -1,41 +1,36 @@
-# Wearsic Server — Termux Guide
+# Running the server in Termux
 
-This guide covers running the Wearsic server on an Android phone with
-Termux. The server is a small Ktor process that bridges your watch to
-YouTube.
+The server is a small Ktor process that sits between the watch and YouTube.
+An old Android phone running Termux is enough to host it; most of this guide
+works the same on any Linux machine.
 
-## Requirements
+## What you need
 
-Only **Termux** (F-Droid version recommended) and ~200 MB free space. The
-installer handles everything else — Java, curl, unzip, openssl and ffmpeg
-are installed automatically when needed.
+Termux, preferably the F-Droid build, and about 200 MB of free space. The
+installer brings in Java, curl, unzip and openssl, plus ffmpeg when a track
+needs transcoding. You don't have to install those yourself.
 
-## Install — one line
+## Install
 
-Paste this into Termux and press enter:
+Paste this into Termux:
 
 ```bash
 curl -fsSL https://raw.githubusercontent.com/Aeroflash-r1/wearsic/main/install.sh | bash
 ```
 
-That's it. It installs the dependencies, downloads the latest verified
-release (checksum + signature checked), installs the `wearsic` command,
-creates your config with an auto-generated API key, and starts the server.
-First run takes a few minutes; afterwards it's instant.
-
-> Alternative: download the release installer and run it the same way:
-> ```bash
-> curl -fsSL https://github.com/Aeroflash-r1/wearsic/releases/latest/download/wearsic-server-v1.0.1.sh -o wearsic-server.sh
-> chmod +x wearsic-server.sh && ./wearsic-server.sh install
-> ```
-
-When it's done, find your connection details:
+The script installs the dependencies, downloads the newest release and checks
+its checksum and signature, writes `.env` with a generated API key, installs
+the `wearsic` command, and starts the server. First run takes a few minutes.
 
 ```bash
-wearsic url    # prints the LAN address and the auto-generated API key
+wearsic url
 ```
 
-Use those two values in the watch app to pair. That's the whole setup.
+That prints the LAN address and API key to use on the watch.
+
+If you don't want to pipe a script into bash, download
+`wearsic-server-v1.0.2.sh` from the releases page and run it with
+`./wearsic-server.sh install`.
 
 ## Everyday commands
 
@@ -44,63 +39,67 @@ wearsic start
 wearsic stop
 wearsic status
 wearsic restart
-wearsic url    # LAN address + API key (pairing)
-wearsic logs   # watch the server log live
-wearsic update # update to the latest release (verified + rollback)
+wearsic url      # address and API key for pairing
+wearsic logs     # follow the log
+wearsic update   # latest release, verified, with rollback
 ```
 
-The server listens on `0.0.0.0:8080` by default. Override with
-`PORT=9000 wearsic start`.
+The server listens on `0.0.0.0:8080` by default. `PORT=9000 wearsic start`
+changes it for one run, and `wearsic port 9000` saves it to `.env` for next
+time. The tunnel commands and `wearsic url` read the same setting.
 
-## Pair the watch
+## Pairing the watch
 
-1. On the watch, open **Wearsic → Settings → Server URL / API key**.
-2. Use the address from `wearsic url`.
+On the watch, open **Wearsic → Settings → Server URL / API key** and enter the
+address and key from `wearsic url`.
 
-Or push the pairing file over adb (no typing on the watch):
+To skip the typing, connect adb and run:
 
 ```bash
 wearsic pair
 ```
 
-Sideload a release APK with the CLI:
+It writes `wearsic-pairing.env` into the app's external files directory. The
+app applies the file on its next launch and deletes it.
+
+To install a release APK over adb:
 
 ```bash
 wearsic sideload v1.0.2
 ```
 
-Health panel shows the running engine version (CLI box):
+`wearsic status` shows the running version, so you can confirm the update:
 
 ```
 │   version     v1.0.2   │
 ```
 
-This writes `wearsic-pairing.env` into the app's external files directory;
-the app applies and deletes it on next launch.
+## Reaching it from outside the LAN
 
-## Optional: expose beyond your LAN
+A Cloudflare tunnel gives you a public HTTPS URL:
 
-- **Cloudflare tunnel** (public HTTPS URL):
-  ```bash
-  wearsic cloudflare
-  ```
-- **Tailscale** (private mesh): install Tailscale on the phone, then use
-  the Tailscale IP/`--ts` flag. The server URL stays private.
+```bash
+wearsic cloudflare
+```
 
-## YouTube cookie (bot-wall workaround)
+Tailscale is the quieter option. Install it on the phone, then use the
+Tailscale IP (or the `--ts` flag) in the watch settings. The server stays on
+the private mesh.
 
-If searches/streams fail with "bot challenge" style errors, add a YouTube
-session cookie:
+## When YouTube asks for a cookie
+
+If searches or streams start failing with bot-challenge errors, give the
+server a YouTube session cookie:
 
 ```bash
 wearsic cookies
 ```
 
-The cookie is stored locally and sent only to YouTube.
+The cookie is stored locally and only sent to YouTube.
 
-## AI re-ranker (optional)
+## Optional AI re-ranker
 
-Any OpenAI-compatible provider can personalize "Made for you":
+"Made for you" can be re-ranked by any OpenAI-compatible provider:
 
 ```bash
 export WEARSIC_AI_API_KEY=gsk_...
@@ -109,24 +108,26 @@ export WEARSIC_AI_MODEL=llama-3.3-70b-versatile
 wearsic restart
 ```
 
-If any AI call fails the server silently falls back to classic ranking.
+If a call fails or times out, the server falls back to the normal ranking
+without telling the app.
 
-## Self-hosted security
+## Keeping it private
 
-- The installer already generates `WEARSIC_API_KEY` into `.env`; set a
-  longer one (or rotate it with `wearsic api-key`) if the server is reachable
-  beyond your phone.
-- Never expose an unauthenticated server to the public internet.
-- Keep the YouTube cookie and AI key secret.
+The installer already generates an API key in `.env`. If the server is
+reachable from more than your own watch, replace it with something longer, or
+rotate it later with `wearsic api-key`.
+
+Don't put an unauthenticated server on the public internet. Treat the YouTube
+cookie and the AI key like passwords.
 
 ## Troubleshooting
 
-| Symptom | Likely fix |
+| What you see | What to try |
 |---|---|
-| Watch can't reach server | Same Wi-Fi; check `wearsic url`; firewall |
-| Opus/WebM songs 503 | `pkg install ffmpeg` then restart |
-| Search/stream bot challenges | Add a YouTube cookie (`wearsic cookies`) |
-| Server not starting | Check `wearsic-server.log`; JDK 17+ |
-| Streaming is slow | Prewarm on the watch improves first-byte |
+| Watch can't reach the server | Check both are on the same Wi-Fi, run `wearsic url`, check the firewall |
+| Opus/WebM tracks return 503 | `pkg install ffmpeg`, then restart |
+| Search or streaming hits bot checks | Add a cookie with `wearsic cookies` |
+| Server won't start | Look at `wearsic-server.log`; check for JDK 17 or newer |
+| Playback takes a while to start | The first request warms the CDN; prewarming on the watch helps |
 
-Full server details: [wearsic-server/README.md](wearsic-server/README.md).
+More about the server itself: [wearsic-server/README.md](wearsic-server/README.md).

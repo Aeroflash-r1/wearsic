@@ -1,52 +1,53 @@
-# Wearsic Design Tokens — Figma plugin
+# Wearsic design tokens for Figma
 
-Design the Wearsic UI in Figma with **exactly the tokens the Android app
-uses**. Install the styles once, design on a 44mm round frame, and every
-color/type choice you make maps 1:1 to the Kotlin theme.
+A small development plugin that installs the app's real color and type tokens
+as Figma styles. Design on a 240 × 240 frame (44 mm round) and the names and
+values line up with the Kotlin theme.
 
-## Install (30 seconds)
+## Install
 
-1. Open **Figma Desktop** (the plugin API needs the desktop app).
-2. Menu → **Plugins → Development → New plugin…**
-3. Choose **“Link existing plugin”** and select this folder
-   (`figma-plugin/`, the one containing `manifest.json`).
-4. The plugin now appears under **Plugins → Wearsic Design Tokens**.
+1. Open Figma Desktop. The plugin API doesn't work in the browser.
+2. Go to **Plugins → Development → New plugin…**
+3. Pick **Link existing plugin** and select this folder (`figma-plugin/`, the
+   one with `manifest.json` in it).
+4. It now shows up under **Plugins → Wearsic Design Tokens**.
 
 ## Commands
 
 | Command | What it does |
 |---|---|
-| **1 · Install Wearsic color styles** | Creates/updates Figma paint styles for the whole app palette (background, surfaces, primary/secondary/tertiary roles, accents, status colors) — names match the Kotlin tokens. |
-| **2 · Install Wearsic text styles** | Creates/updates Figma text styles for the full type ramp (Display/Title/Body/Label). |
-| **3 · Build starter screens** | Creates a new page with a 44mm **Home** and **Now Playing** frame using the installed styles — your starting canvas. |
+| **1 · Install Wearsic color styles** | Creates or updates paint styles for the full palette: background, surfaces, primary/secondary/tertiary roles, accents, status colors. Names match the Kotlin tokens. |
+| **2 · Install Wearsic text styles** | Creates or updates text styles for the Display, Title, Body and Label ramp. |
+| **3 · Build starter screens** | Adds a page with a 44 mm Home frame and a Now Playing frame, using the styles above. |
 
-## Designing on the watch
+## Designing for the watch
 
-- **Frame size**: 240 × 240 px (= 44mm round viewport). Keep interactive
-  controls inside the middle ~180px vertical band; the curved edges clip.
-- **Touch targets**: at least 44px.
-- **Use styles, not raw hex**: pick the installed styles so a future token
-  change (we can push new tokens after a design review) re-skins your art.
+The frame is 240 × 240 px, which is the 44 mm round viewport. Keep interactive
+controls inside the middle ~180 px vertical band; the curved edges will clip
+them. Touch targets should be at least 44 px.
 
-## Token source of truth
+Use the installed styles rather than raw hex values. If the tokens change
+after a design review, updating the styles re-skins your artboards.
 
-| Figma style prefix | Android file |
+## Where the tokens come from
+
+| Figma style prefix | Android source |
 |---|---|
 | `Wearsic/...` colors | `app/src/main/java/com/wearsic/app/ui/theme/Color.kt` |
 | `Wearsic/...` text | `app/src/main/java/com/wearsic/app/ui/theme/Type.kt` |
 | Dimensions (JSON) | `app/src/main/java/com/wearsic/app/ui/theme/WearsicDimens.kt` |
 
-Raw copies live in `tokens/colors.json`, `tokens/typography.json`,
+Raw copies live in `tokens/colors.json`, `tokens/typography.json` and
 `tokens/dimensions.json`.
 
-## Syncing design → code
+## From design to code
 
 When a design is approved:
 
-1. **Colors** → update `Color.kt` hex values (same names).
-2. **Typography** → update `Type.kt` sizes/weights.
-3. **Layout/component changes** → describe on the design (or chat us the
-   names), and we implement the Compose changes in the app.
+1. Colors: update the hex values in `Color.kt`, keeping the names.
+2. Typography: update sizes and weights in `Type.kt`.
+3. Layout or component changes: annotate the design (or send us the names) and
+   we'll do the Compose side.
 
-The plugin keeps the *style names* stable, so swapping values later never
-breaks your Figma artboards.
+Style names stay stable across plugin runs, so swapping values won't break
+existing artboards.

@@ -1,13 +1,17 @@
-# Wearsic Server API Contract
+# Server API
 
-Version: 1.0.1 · Auth: optional `X-Wearsic-Key` (or `Authorization: Bearer <key>`) when `WEARSIC_API_KEY` is set.
-Health/version pins (kept live for the release bumper):
+JSON over HTTP. When `WEARSIC_API_KEY` is set, everything under `/api` needs
+it, either as `X-Wearsic-Key: <key>` or `Authorization: Bearer <key>`.
+`/health`, `/ready` and `/` stay public; `/diag` is public only in open mode.
+
+`/ready` also reports `engineVersion`. These samples are rewritten by the
+release tooling, so don't edit them by hand:
 
 ```json
 { "status": "ok", "version": "1.0.2", "engineVersion": "1.0.2" }
 ```
 
-All endpoints are `application/json`. `TrackDto` shape:
+Tracks use the same shape everywhere:
 
 ```json
 { "videoId": "…", "title": "…", "uploader": "…", "durationMs": 0,
@@ -15,35 +19,37 @@ All endpoints are `application/json`. `TrackDto` shape:
   "streamUrl": "…", "mimeType": "audio/mp4" }
 ```
 
-`albumName` and `uploadAgeText` are optional (null when the source does not carry them); `uploadAgeText` is raw YouTube text ("17y ago") used only by the recommendation engine's recency boost.
+`albumName` and `uploadAgeText` are optional and come back as null when the
+source doesn't have them. `uploadAgeText` is YouTube's own text ("17y ago")
+and only feeds the recommendation engine's recency boost.
 
-## Health & status
+## Health and status
 
-| Method | Path | Purpose |
+| Method | Path | What it's for |
 |---|---|---|
-| GET | `/health` | Liveness + extraction/update stats |
-| GET | `/ready` | Readiness (ffmpeg, extraction health) |
-| GET | `/diag` | Verbose diagnostics |
-| GET | `/` | Small landing/status page |
-| GET | `/frontdoor/probe` | Cloudflare front-door probe |
+| GET | `/health` | Liveness plus extraction/update stats |
+| GET | `/ready` | Can it serve music now (database, extractor, ffmpeg) |
+| GET | `/diag` | Verbose diagnostics; key-gated when a key is set |
+| GET | `/` | Small status page |
+| GET | `/api/frontdoor/probe` | Probe used by the Cloudflare front door |
 
 ## Music
 
-| Method | Path | Purpose |
+| Method | Path | What it's for |
 |---|---|---|
-| GET | `/search?q=&limit=&offset=` | Search tracks (limit 1–25, default 15) |
-| GET | `/suggestions?q=` | Live search suggestions |
-| GET | `/related/{videoId}` | Related tracks |
-| GET | `/search/albums?q=` | Search albums |
-| GET | `/albums/resolve?trackId=` | Resolve a track's album |
-| GET | `/lyrics?videoId=` | Lyrics (synced when available) |
-| GET | `/playlist?url=` | Import a public playlist by URL |
-| GET | `/prewarm/{videoId}` | Resolve + warm the CDN edge (lean-only) |
-| GET | `/stream/{videoId}` | Audio stream (partial content supported) |
+| GET | `/api/search?q=&limit=&offset=` | Search tracks. `limit` is 1–25, default 15 |
+| GET | `/api/suggestions?q=` | Search suggestions |
+| GET | `/api/related/{videoId}` | Related tracks |
+| GET | `/api/search/albums?q=` | Search albums |
+| GET | `/api/albums/resolve?trackId=` | Find a track's album |
+| GET | `/api/lyrics?videoId=` | Lyrics, synced when available |
+| GET | `/api/playlist?url=` | Import a public playlist by URL |
+| GET | `/api/prewarm/{videoId}` | Resolve and warm the CDN edge (lean path only) |
+| GET | `/api/stream/{videoId}` | Audio stream, supports partial content |
 
-### POST `/api/recommendations` — "Made for you"
+### POST `/api/recommendations`
 
-Request:
+The "Made for you" feed.
 
 ```json
 {
@@ -56,53 +62,65 @@ Request:
 }
 ```
 
-- `limit` 0 → engine default 25; positive values clamp to 100.
-- `refreshNonce` increments on manual refresh; the server rotates the seed
-  pool so each refresh returns different picks.
-- `genres` are optional taste hints (chill/focus/workout/party/jazz/
-  throwback/sad/love/happy/…).
-- Response: `{ "results": [TrackDto…] }`.
-- Optional AI re-rank: if `WEARSIC_AI_API_KEY` is configured the candidate
-  pool is re-ordered (never expanded) by the provider. Failures fall back
-  to the classic ranking.
+At least one seed is required. `limit` of 0 uses the engine default of 25;
+larger values are clamped to 100. `refreshNonce` comes from the watch's
+refresh button and rotates the seed order, so each refresh returns different
+picks. `genres` are optional hints (chill, focus, workout, party, jazz,
+throwback, sad, love, happy, and so on).
 
-### POST `/api/ai/playlist` — AI-curated playlist
+The response is `{ "results": [TrackDto…] }`. If an AI provider is
+configured, it can re-order those results, but it never adds tracks. On a
+timeout or error the classic ranking is used.
 
-Request: `{ "name": "…", "genres": [], "seedTrackIds": [], "topArtists": [], "limit": 15 }`.
-Response: `{ "name": "…", "tracks": [TrackDto…], "aiUsed": true|false }`.
+### POST `/api/ai/playlist`
 
-Creates and persists the playlist. Works without an AI key (classic picks).
+Request:
+`{ "name": "…", "genres": [], "seedTrackIds": [], "topArtists": [], "limit": 15 }`
 
-## Favorites & playlists
+Response:
+`{ "name": "…", "tracks": [TrackDto…], "aiUsed": true|false }`
 
-| Method | Path | Purpose |
+The playlist is created and saved. Without an AI key you get the normal
+classic picks and `aiUsed` is false.
+
+## Favorites and playlists
+
+| Method | Path | What it's for |
 |---|---|---|
-| GET | `/favorites` | List favorites |
-| POST | `/favorites` | Add favorite (body: TrackDto) |
-| DELETE | `/favorites/{videoId}` | Remove favorite |
-| GET | `/playlists` | List playlists |
-| POST | `/playlists` | Create playlist `{ "name": "…" }` |
-| GET | `/playlists/{id}` | Playlist tracks |
-| POST | `/playlists/{id}/tracks` | Add track |
-| DELETE | `/playlists/{id}/tracks/{videoId}` | Remove track |
+| GET | `/api/favorites` | List favorites |
+| POST | `/api/favorites` | Add one (body is a TrackDto) |
+| DELETE | `/api/favorites/{videoId}` | Remove one |
+| GET | `/api/playlists` | List playlists |
+| POST | `/api/playlists` | Create one (`{ "name": "…" }`) |
+| GET | `/api/playlists/{id}` | Tracks in a playlist |
+| POST | `/api/playlists/{id}/tracks` | Add a track |
+| DELETE | `/api/playlists/{id}/tracks/{videoId}` | Remove a track |
 
 ### POST `/api/mood`
 
-Request: `{ "mood": "chill", "seedTrackIds": [], "excludeTrackIds": [] }`.
-Response: `{ "tracks": [TrackDto…] }`.
+Request: `{ "mood": "chill", "seedTrackIds": [], "excludeTrackIds": [] }`
 
-## YouTube cookie (bot-challenge workaround)
+Response: `{ "tracks": [TrackDto…] }`
 
-- GET `/config/youtube-cookie` → `{ "configured": true|false }`
-- POST `/config/youtube-cookie` body `{ "cookie": "…" }` (persisted;
-  requires auth)
+## YouTube cookie
 
-## Rate limiting
+Both endpoints are key-gated, even when the rest of the server is open.
 
-Read endpoints share a metadata bucket (120/min, burst 40). Streams and
-prewarm use separate buckets. Over-limit returns `429` with a
-`Retry-After` header; the app honors it and retries after that window.
-`503` is reserved for upstream/unavailable conditions, not throttling.
+- GET `/api/config/youtube-cookie` → `{ "hasCookie": true|false }`
+- POST `/api/config/youtube-cookie` with `{ "cookie": "…" }` to set it. The
+  value is persisted and survives restarts.
+
+## Rate limits
+
+Search, suggestions, related, albums and recommendations share a metadata
+bucket of 120 requests per minute with a burst of 40. Streams get their own
+120/min bucket (burst 60), and prewarms get 240/min (burst 60), so playback
+isn't starved by browsing.
+
+Over the limit returns `429` with `Retry-After`. The app waits that long and
+retries. `503` means something upstream is unavailable, not that you're going
+too fast. Failed auth attempts are throttled separately: 10 quick failures per
+peer, then roughly one attempt every two seconds.
 
 ## Errors
 
@@ -110,5 +128,5 @@ prewarm use separate buckets. Over-limit returns `429` with a
 { "error": "human-readable message" }
 ```
 
-HTTP 4xx for bad input/auth, 404 for missing resources, 429 for rate
-limits, 502/503 for upstream failures.
+Bad input or auth gets 4xx, missing resources 404, rate limits 429, and
+upstream failures 502 or 503.

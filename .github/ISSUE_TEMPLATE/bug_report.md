@@ -7,26 +7,26 @@ assignees: ''
 
 ---
 
-**Describe the bug**
-A clear and concise description of what the bug is.
+**What happened**
+A clear description of the problem.
 
-**To reproduce**
-Steps to reproduce the behavior:
+**Steps to reproduce**
 1. Go to '...'
 2. Tap '...'
-3. See error
+3. See the error
 
-**Expected behavior**
-What you expected to happen.
+**What you expected**
+What should have happened instead.
 
-**Environment**
-- Watch model / size:
-- App version (Settings → about):
+**Setup**
+- Watch model and size:
+- App version (Settings → About):
 - Server version (Server Dashboard or `/health`):
-- Phone/Termux setup (if relevant):
+- Phone/Termux setup, if relevant:
 
-**Logs / screenshots**
-Add logs from the server (`wearsic-server.log`) or a screenshot if helpful.
+**Logs or screenshots**
+Server logs (`wearsic-server.log`) or a screenshot help a lot. Remove your API
+key and YouTube cookie before pasting.
 
-**Additional context**
-Anything else relevant.
+**Anything else**
+Anything that might be related.

@@ -1,82 +1,72 @@
-# Wearsic — Wear OS music app
+# Wearsic
 
-**Wearsic** is a lightweight music-streaming app for Wear OS smartwatches
-(optimized for round faces, 40–44 mm). Audio is streamed from YouTube
-through a **self-hosted server** that you run on a phone or any Linux
-machine — no cloud service, no subscription.
+Wearsic plays YouTube audio on a Wear OS watch. The watch doesn't talk to
+YouTube itself; it talks to a small server you run at home, on a phone or a
+Linux box. No maintainer-run cloud sits in the middle, and there's no account
+or subscription. The UI is built for round 40 to 44 mm screens.
 
-- App: Apache-2.0 (see [LICENSE](LICENSE))
-- Server: GPL-3.0-only (see [wearsic-server/LICENSE](wearsic-server/LICENSE))
+The app is Apache-2.0. The server is GPL-3.0-only.
 
-## Quick start
+## Getting started
 
-**The whole setup is one line — in Termux (or any Linux box):**
+Set up the server first. In Termux (use the F-Droid build) or on any Linux
+machine:
 
 ```bash
 curl -fsSL https://raw.githubusercontent.com/Aeroflash-r1/wearsic/main/install.sh | bash
 ```
 
-That single command does everything:
-
-- installs the dependencies (Java, curl, unzip, openssl)
-- downloads the latest **verified** release (checksum + signature checked)
-- installs the `wearsic` command
-- creates your config and auto-generates your API key
-- starts the server
-
-Then just two more:
+The script installs Java and the other tools it needs, downloads the latest
+signed release, adds the `wearsic` command to your PATH, writes a config with
+a generated API key, and starts the server. The first run takes a few minutes.
 
 ```bash
-wearsic url    # prints your LAN address + API key — use these to pair the watch app
+wearsic url
 ```
 
-Done. Search and play.
+That prints the LAN address and API key for the watch.
 
-> Prefer a manual download? The release installer works the same way:
-> ```bash
-> curl -fsSL https://github.com/Aeroflash-r1/wearsic/releases/download/v1.0.1/wearsic-server-v1.0.2.sh -o wearsic-server.sh
-> chmod +x wearsic-server.sh && ./wearsic-server.sh install
-> ```
+Grab `Wearsic-v1.0.2.apk` from the
+[latest release](https://github.com/Aeroflash-r1/wearsic/releases/latest) and
+install it with `wearsic sideload v1.0.2` or `adb install -r`. Then open the
+app, go to Settings → Server URL / API key, and enter both values.
 
-See [TERMUX_SERVER_GUIDE.md](TERMUX_SERVER_GUIDE.md) for pairing, ports and
-the Cloudflare-funnel option.
+Typing all that on a watch is no fun, so `wearsic pair` can push a pairing
+file over adb instead. The app reads it on the next launch and deletes it.
+Watch pairing was added in v1.0.0.
 
-**2. Install the watch app** — grab `Wearsic-v1.0.2.apk` from the
-[latest release](https://github.com/Aeroflash-r1/wearsic/releases/latest)
-and sideload it (`wearsic sideload v1.0.1`, or `adb install -r`).
+If you'd rather not pipe a script into bash, download
+`wearsic-server-v1.0.2.sh` from the same release and run
+`./wearsic-server.sh install`. It does the same thing.
 
-**3. Pair** — open the app → Settings → Server URL + API key (or push the
-pairing file with `wearsic pair`). Done — search and play.
+To check that the server is alive:
 
-> The installer **auto-generates** the API key into `.env` on first install —
-> `wearsic url` prints it for pairing. Change it any time with
-> `wearsic api-key <key>`.
-
-Health check (the version line is kept live by the release bumper):
+```bash
+curl http://localhost:8080/health
+```
 
 ```json
 {
   "status": "ok",
   "version": "1.0.2",
+  "serverName": "Wearsic Engine"
 }
 ```
 
 ## Features
 
-- **Home** — "Made for this moment" hero that becomes the Now Playing card
-  while a track is loaded; Browse pills (Downloads, Playlists, Albums,
-  Artists); selectable Shuffle favorites
-- **Mix** — taste-ranked "Made for you" with refresh and "Show more"
-  (paginated via `limit`; a manual refresh rotates picks so you see
-  different songs)
-- **Albums** — search plus a personalized "Albums for you" shelf
-- **Queue** — drag-to-reorder, clear keeps the current song, completed
-  songs are removed automatically, radio appends instead of replacing
-- **Now Playing** — centered play button with a progress ring, plain
-  prev/next, a vertical volume bar from the bottom edge, synced lyrics
-- **Design** — "Aurora Nocturne" dark OLED theme with an optional **white**
-  theme in Settings; " Plus Jakarta Sans / Outfit / JetBrains Mono
-- **Offline** — downloaded tracks play with no network
+- **Home** — a hero card that turns into the current track, shortcuts to
+  downloads/playlists/albums/artists, and shuffle over your favorites.
+- **Mix** — picks based on what you've been playing. Refresh gives you a
+  different set, and Show more pages through the results.
+- **Albums** — search, plus an "Albums for you" shelf.
+- **Queue** — drag to reorder, clear without losing the current song, radio
+  appends instead of replacing.
+- **Now Playing** — progress ring around the play button, plain prev/next, a
+  volume bar on the bottom edge, synced lyrics you can tap to seek.
+- **Themes** — dark OLED by default ("Aurora Nocturne"), optional white theme
+  in Settings. Type is set in Plus Jakarta Sans, Outfit and JetBrains Mono.
+- **Offline** — downloaded tracks play without a connection.
 
 ## Screenshots
 
@@ -84,11 +74,10 @@ Health check (the version line is kept live by the release bumper):
 ![Now Playing](docs/screenshots/03-now-playing.png) ![Search](docs/screenshots/04-search.png)
 ![Albums](docs/screenshots/05-albums.png) ![Downloads](docs/screenshots/06-downloads.png) ![Lyrics](docs/screenshots/07-lyrics.png)
 
-*From left to right: Home, Home with the Now Playing card, Now Playing, Search,
-Albums, Downloads, Lyrics. These are real captures from a 480×480 Wear OS
-screen.*
+Home, Home with the current track, Now Playing, Search, Albums, Downloads and
+Lyrics, captured on a 480×480 watch.
 
-## Architecture
+## How it fits together
 
 ```
 Wear OS app (Compose, Media3, Room, DataStore)
@@ -100,42 +89,49 @@ Self-hosted server (Ktor, NewPipeExtractor, SQLite)
 YouTube / YouTube Music
 ```
 
-- **App** (`app/`): Jetpack Compose, Wear Compose Material3, Media3/ExoPlayer
-- **Server** (`wearsic-server/`): Ktor 2.x, NewPipeExtractor, SQLite JDBC
-- Optional **AI re-ranker**: any OpenAI-compatible provider can re-rank
-  recommendations (see server README; disabled by default)
+The app is in `app/` (Compose, Wear Compose Material3, Media3/ExoPlayer). The
+server is in `wearsic-server/` (Ktor, NewPipeExtractor, SQLite JDBC). There's
+an optional AI re-ranker for "Made for you" that works with any
+OpenAI-compatible provider; it's off unless you configure it.
 
-## Build & test
+## Build
 
 ```bash
-./gradlew :app:assembleDebug          # app APK
-./gradlew :wearsic-server:installDist # server distribution
+./gradlew :app:assembleDebug           # app APK
+./gradlew :wearsic-server:installDist  # server distribution
 ./gradlew :app:testDebugUnitTest :wearsic-server:test
 ```
 
-## Releasing (tag)
+## Releases
+
+Pushing a tag runs the release workflow:
 
 ```bash
 git tag v1.0.2 && git push origin v1.0.2
 ```
 
-Installable server zip: `WEARSIC_ZIP_URL=https://github.com/Aeroflash-r1/wearsic/releases/download/v1.0.2/wearsic-server-termux-v1.0.2.zip`
-(see the release assets; auto-update tools rely on these pins).
-> Note: watch pairing was added in v1.0.0.
+The server archive is published as:
 
-## Documentation
+```
+WEARSIC_ZIP_URL=https://github.com/Aeroflash-r1/wearsic/releases/download/v1.0.2/wearsic-server-termux-v1.0.2.zip
+```
 
-- [API contract](API_CONTRACT.md)
-- [Server setup (Termux)](TERMUX_SERVER_GUIDE.md)
-- [Server README](wearsic-server/README.md)
-- [Terms of Service](TERMS_OF_SERVICE.md) · [Privacy](PRIVACY_POLICY.md)
-- [Contributing](CONTRIBUTING.md) · [Code of Conduct](CODE_OF_CONDUCT.md) · [Security](SECURITY.md)
+The updater and these docs refer to that exact asset name, so don't rename it.
+
+## Docs
+
+[API contract](API_CONTRACT.md) · [Termux server guide](TERMUX_SERVER_GUIDE.md)
+· [Server README](wearsic-server/README.md) · [Contributing](CONTRIBUTING.md)
+
+Legal and community: [Terms of Service](TERMS_OF_SERVICE.md) ·
+[Privacy Policy](PRIVACY_POLICY.md) · [Code of Conduct](CODE_OF_CONDUCT.md) ·
+[Security](SECURITY.md).
 
 ## Changelog
 
-See [CHANGELOG.md](CHANGELOG.md) for version history.
+See [CHANGELOG.md](CHANGELOG.md).
 
 ## License
 
 The app is Apache-2.0; the server is GPL-3.0-only. Third-party licenses are
-noted in [NOTICE](NOTICE).
+listed in [NOTICE](NOTICE).

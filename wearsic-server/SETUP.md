@@ -1,27 +1,25 @@
-# Wearsic Server — Source Module
+# Server module
 
-This `wearsic-server/` folder is the **canonical server implementation**
-(Kotlin/Ktor + NewPipeExtractor), registered in the root
-`settings.gradle.kts` as the `:wearsic-server` module alongside `:app`.
-Release ZIPs (`wearsic-server-termux-<version>.zip`) are built from this
-source by CI — there is no prebuilt jar in the repo.
+`wearsic-server/` is the actual server, not a wrapper around a checked-in
+jar. It's a Kotlin/Ktor application using NewPipeExtractor, registered in the
+root `settings.gradle.kts` as `:wearsic-server` next to `:app`. CI builds the
+release zips (`wearsic-server-termux-<version>.zip`) from this source.
 
-Dependency versions follow the Termux deployment that the original
-compiled server used (Ktor 2.3.12, kotlinx-coroutines 1.7.1,
-sqlite-jdbc 3.46.1.0); NewPipeExtractor (v0.26.5) is the one deliberately
-movable pin — bumped by the Extractor Hotfix workflow (see below). The
-output shape (`bin/` + `lib/`) is what `run-termux.sh` expects.
+The dependency pins match the Termux deployment the original compiled server
+used: Ktor 2.3.12, kotlinx-coroutines 1.7.1 and sqlite-jdbc 3.46.1.0.
+NewPipeExtractor (v0.26.5) is the one pin that moves when YouTube breaks it;
+the Extractor Hotfix workflow below bumps it. The build produces the `bin/` and
+`lib/` layout that `run-termux.sh` looks for.
 
 ## Build
 
 ```bash
 ./gradlew :wearsic-server:build        # compile + assemble
-./gradlew :wearsic-server:installDist  # produce build/install/wearsic-server/{bin,lib}
+./gradlew :wearsic-server:installDist  # build/install/wearsic-server/{bin,lib}
 ```
 
-`run-termux.sh` already looks for
-`build/install/wearsic-server/bin/wearsic-server` as its second discovery
-path, so after an `installDist` the server can be started from the source
+`run-termux.sh` checks `build/install/wearsic-server/bin/wearsic-server` as
+its second discovery path, so after `installDist` you can start the source
 build directly:
 
 ```bash
@@ -29,119 +27,128 @@ cd wearsic-server
 ./run-termux.sh
 ```
 
-The default port is `8080`. Override it per-run with `PORT=9000 ./run-termux.sh`,
-or persist it via the CLI: `wearsic port 9000` (saved to `.env`, applied on
-the next `wearsic restart`). The Cloudflare/Funnel front doors, `url`, `pair`
-and `status` all read the configured port.
+The port is `8080` by default. `PORT=9000 ./run-termux.sh` overrides it for one
+run; `wearsic port 9000` saves it to `.env` and applies it on the next
+`wearsic restart`. The Cloudflare/Funnel front doors, `url`, `pair` and
+`status` all read the same setting.
 
-### Faster cold starts on Java 25 (AOT cache)
+## AOT cache on Java 25
+
+Cold starts can be shortened with an ahead-of-time cache:
 
 ```bash
-wearsic aot train     # record a training run, then create the archive
-wearsic aot status    # is it built, is it current, is it in use?
-wearsic restart       # the next start loads it
+wearsic aot train     # record a training run, then build the archive
+wearsic aot status    # built? current? in use?
+wearsic restart       # next start loads it
 ```
 
-The cache is an **optimisation only**. It is built and loaded only on Java 25+,
-it is tied to the exact engine jar set (an update invalidates it — rebuild),
-and a cache that makes a start fail is quarantined to `wearsic.aot.bad` and
-never loaded again. Without it the server behaves exactly as before; the only
-difference is the time between `wearsic start` and the first answered request.
+It's an optimisation, nothing more. It only gets built and loaded on Java 25
+or newer, it's tied to the exact engine jar set (an update invalidates it), and
+a cache that makes a start fail is moved to `wearsic.aot.bad` and never loaded
+again. Without it the server works exactly as before, just with a slightly
+longer wait between `wearsic start` and the first answered request.
 
-## Database compatibility
+## Database
 
-The DDL in `Database.kt` mirrors the schema of the deployed `wearsic.db`
-(favorites / playlists / playlist_tracks with `ON DELETE CASCADE` /
-settings), so an existing database keeps working — `CREATE TABLE IF NOT
-EXISTS` is a no-op on those tables and the `settings` table (used to
-persist the YouTube cookie) is additive.
+The DDL in `Database.kt` mirrors the deployed `wearsic.db`: favorites,
+playlists, `playlist_tracks` with `ON DELETE CASCADE`, and settings. An
+existing database keeps working. `CREATE TABLE IF NOT EXISTS` is a no-op on
+the tables that already exist, and `settings` (used for the YouTube cookie) is
+additive.
 
-## Behaviour notes
+## Behaviour
 
-- **Search**: YouTube Music-first (official titles/artists/durations with
-  directly playable videoIds); the NewPipeExtractor YouTube search runs
-  only as fallback when YTM is unreachable. Top results' streams are
-  pre-resolved in the background so taps play instantly.
-- **Stream resolution**: iOS-spoofed client first, default client as
-  fallback — and a client that yields nothing playable also falls through
-  (the two clients parse stream tables differently). `setFetchIosClient`
-  is process-global, so it is treated as a per-process epoch: set once, never reset per call, and flipped only when a resolve comes back empty (30 s cooldown). No global mutex is involved, so extractions run concurrently — and background remedies (search/album/radio warms) are lean-only and never enter the extractor at all.
-- **Audio profile**: AAC-LC ~128 kbps preferred (hardware-decoded on the
-  watch's SoC); rare Opus/WebM-only songs are transcoded to AAC by ffmpeg
-  on the server (503 with the exact `pkg install ffmpeg` guidance if it is
-  missing — availability is re-probed while the server runs, so a late
-  install heals without a restart).
-- **HTTP transport**: NewPipeExtractor's `Downloader` and every other
-  outbound call share one tuned Ktor CIO client (12 s/20 s timeouts,
-  20 connections) — the default CIO client has NO timeouts.
-- **Compression & read-path caching**: JSON responses are gzipped
-  (content-type allow-list, 512-byte floor — audio is never recompressed);
-  GET read paths carry `Cache-Control: private, max-age=300`
-  (search/suggestions/related/playlist) or `private, max-age=5`
-  (favorites/playlists), 2xx only — see `API_CONTRACT.md`.
-- **Cookie handling**: read from `WEARSIC_YOUTUBE_COOKIE` on boot (env
-  wins), falling back to the value persisted in SQLite, updatable at
-  runtime via `POST /api/config/youtube-cookie` — persisted so it
-  survives restarts. Never logged, never echoed by the API.
-- **Concurrency/memory**: per-key `SingleFlight` deduplication (entries
-  removed on completion), atomic `getOrPut` on bounded LRU caches with
-  TTL'd stream targets, and zip verification that streams through the
-  file instead of loading whole ~30 MB packages into memory.
-- **Self-healing**: extraction failures are counted; a canary-confirmed
-  broken engine downloads, verifies and stages the newest release, and
-  the supervisor applies it on restart (see the README's
-  Self-healing section). Health is checked every 60 s; update discovery
-  every 6 h; a missing ffmpeg is likewise re-probed while running (30 s
-  throttle) — installing it later needs no restart.
-- **Errors**: Ktor StatusPages maps every failure to JSON
-  (`{"error": "..."}`); malformed bodies answer 400 instead of empty 500s.
-- **Auth**: `WEARSIC_API_KEY` compared with `MessageDigest.isEqual`
-  (constant-time); startup warns loudly when the server is open.
-- **Rate limiting**: `/api/stream` is token-bucket limited per client
-  (120/min sustained, burst 60 — sized for real playback, not for browsing),
-  with separate buckets for warm-ups and metadata, so an open server isn't a
-  free proxy.
-- **Everything else** (routes, response shapes, `TrackDto` fields, the
-  `videoId == "*"` deletes-whole-playlist behavior) matches
-  `API_CONTRACT.md`, so the Android client needs zero changes.
+- **Search.** YouTube Music comes first because it has official titles,
+  artists, durations and directly playable video ids. NewPipeExtractor's
+  general search only runs if YouTube Music is unreachable. Streams for the
+  top results are resolved in the background so taps start fast.
+- **Stream resolution.** The iOS-spoofed client is tried first, with the
+  default client as fallback. A client that returns nothing playable also
+  falls through, since the two parse stream tables differently.
+  `setFetchIosClient` is process-global, so it's treated as a per-process
+  epoch: set once, never reset per call, and flipped only when a resolve comes
+  back empty (with a 30-second cooldown). There's no global mutex, so
+  extractions run concurrently. Background warms are lean-only and never enter
+  the extractor.
+- **Audio.** AAC-LC around 128 kbps is preferred because the watch's SoC
+  decodes it in hardware. The rare Opus/WebM-only track is transcoded by
+  ffmpeg on the server. If ffmpeg is missing, the response is a 503 that says
+  to run `pkg install ffmpeg`; availability is re-probed while the server
+  runs, so installing it later heals without a restart.
+- **HTTP.** NewPipeExtractor's `Downloader` and every other outbound call
+  share one tuned Ktor CIO client (12 s request timeout, 20 s socket timeout,
+  20 connections). The stock CIO client has no timeouts at all.
+- **Compression and caching.** JSON responses are gzipped when the content
+  type is on the allow-list and the body is at least 512 bytes; audio is never
+  recompressed. GET read paths send `Cache-Control: private, max-age=300` for
+  search/suggestions/related/playlist and `private, max-age=5` for
+  favorites/playlists, on 2xx responses only. Details are in
+  `API_CONTRACT.md`.
+- **Cookies.** `WEARSIC_YOUTUBE_COOKIE` wins at boot; otherwise the value
+  persisted in SQLite is used. It can be changed at runtime through
+  `POST /api/config/youtube-cookie` and survives restarts. It's never logged
+  or echoed by the API.
+- **Concurrency and memory.** Per-key `SingleFlight` deduplication (entries
+  removed when done), atomic `getOrPut` on bounded LRU caches with TTL'd
+  stream targets, and zip verification that streams through the file instead
+  of loading a 30 MB package into memory.
+- **Self-healing.** Extraction failures are counted. When a canary confirms
+  the engine is broken, the newest release is downloaded, verified and staged,
+  and the supervisor applies it on restart. Health is checked every 60
+  seconds, update discovery every 6 hours. A missing ffmpeg is re-probed every
+  30 seconds, so a late install needs no restart.
+- **Errors and auth.** Ktor StatusPages turns every failure into JSON
+  (`{"error": "..."}`), and a malformed body gets a 400 instead of an empty
+  500. The API key is compared with `MessageDigest.isEqual`, and startup warns
+  loudly when the server is open.
+- **Rate limits.** `/api/stream` is token-bucket limited per client at
+  120/min with a burst of 60, sized for playback rather than browsing. Warmups
+  and metadata have their own buckets, so an open server isn't a free YouTube
+  proxy.
+- Everything else (routes, response shapes, `TrackDto` fields, the
+  `videoId == "*"` delete-whole-playlist behaviour) matches `API_CONTRACT.md`,
+  so the Android client needs no changes.
 
-## Extractor hotfix (when YouTube breaks)
+## Extractor hotfix
 
-YouTube changing its player is the one failure that recurs; the fix is
-almost always a newer NewPipeExtractor — and that is one button press:
-**Actions → Extractor Hotfix → Run workflow**
-(`.github/workflows/extractor-hotfix.yml`; it must exist on `main` for
-GitHub to show the button).
+YouTube changing its player is the failure that keeps coming back, and the fix
+is almost always a newer NewPipeExtractor. Run **Actions → Extractor Hotfix →
+Run workflow** (`.github/workflows/extractor-hotfix.yml`; it has to exist on
+`main` for the button to show).
 
-In order, that press:
+That workflow does four things:
 
-1. resolves the target ref — the newest upstream release, or an exact one
-   typed in (`v0.26.5`, a commit, `master-SNAPSHOT` when upstream merged
-   the fix but hasn't released it),
-2. rewrites the pin + versions through `scripts/bump-version.py` — an
-   all-or-nothing, pattern-exact rewrite of the server pin, `ServerVersion`,
-   the app `versionCode`/`versionName`, this file's pin token and the other
-   living doc samples,
-3. runs the gates: `scripts/tests/bump-version-test.sh`, the full server
-   unit suite, and the live dual-path smoke (`LiveExtractorSmokeTest`,
-   `WEARSIC_LIVE_SMOKE=1`) that extracts "Me at the zoo" through both
-   NewPipeExtractor and the production resolver and pulls real bytes from
-   each CDN URL — nothing is pushed when any gate fails,
-4. commits, tags `vX.Y.Z`, pushes and dispatches Android CI on the tag,
-   which publishes the release every installed server auto-installs.
+1. Resolves the target ref: the newest upstream release, or an exact one you
+   type in (`v0.26.5`, a commit, `master-SNAPSHOT` when upstream has the fix
+   but hasn't released it).
+2. Rewrites the pin and versions with `scripts/bump-version.py`. The rewrite is
+   pattern-exact and all-or-nothing: the server pin, `ServerVersion`, the app's
+   `versionCode`/`versionName`, this file's pin token, and the living doc
+   samples.
+3. Runs the gates: `scripts/tests/bump-version-test.sh`, the full server unit
+   suite, and the live dual-path smoke (`LiveExtractorSmokeTest`,
+   `WEARSIC_LIVE_SMOKE=1`). The smoke extracts "Me at the zoo" through both
+   NewPipeExtractor and the production resolver, then pulls real bytes from
+   each CDN URL. If any gate fails, nothing is pushed.
+4. Commits, tags `vX.Y.Z`, pushes, and dispatches Android CI on the tag. That
+   publishes the release installed servers pick up automatically.
 
-`dry_run` runs every gate and pushes nothing; `emergency_override` ships
-despite a failing live smoke (CI datacenter IPs can hit YouTube bot-walls);
-set the optional `YT_COOKIE` repo secret (same cookie string as
-`wearsic cookies`) to make the smoke cookie-backed instead; `mode=branch`
-releases the current tip as-is for fixes to our own resolver code. The offline suite `scripts/tests/bump-version-test.sh` runs on every
-push in CI, so pattern drift fails a normal build — not a release.
+`dry_run` runs every gate and pushes nothing. `emergency_override` ships even
+when the live smoke fails, which can happen because CI datacenter IPs hit
+YouTube bot-walls; set the optional `YT_COOKIE` repo secret (the same cookie
+string as `wearsic cookies`) to make the smoke cookie-backed. `mode=branch`
+releases the current tip as-is, for fixes to our own resolver code. The offline
+`scripts/tests/bump-version-test.sh` runs on every push, so pattern drift fails
+a normal build instead of a release.
 
-## Verified
+## Tests
 
-`./gradlew :wearsic-server:test` runs offline unit/integration tests
-(YTM parsing/durations, search fallback, SingleFlight dedup, database CRUD
-incl. wildcard playlist deletion, JSON contract, Ktor routes/auth/errors/
-rate limit, transcoder plumbing). CI runs them on every push, and the
-release pipeline boots the packaged server and asserts `/health` reports
-the source version before publishing.
+```bash
+./gradlew :wearsic-server:test
+```
+
+The suite runs offline and covers YTM parsing and durations, search fallback,
+SingleFlight dedup, database CRUD (including wildcard playlist deletion), the
+JSON contract, Ktor routes/auth/errors/rate limits, and transcoder plumbing.
+CI runs it on every push. The release pipeline also boots the packaged server
+and checks that `/health` reports the source version before publishing.

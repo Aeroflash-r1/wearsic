@@ -1,30 +1,31 @@
 # Wearsic Server
 
-The self-hosted backend for the Wearsic watch app. A small Ktor
-(HTTP/2) service that bridges the watch to YouTube — search, metadata,
-streaming, favorites, playlists, lyrics and recommendations.
+The backend for the watch app. It handles YouTube search, metadata,
+streaming, favorites, playlists, lyrics and recommendations, and serves them
+over the JSON API described in [API_CONTRACT.md](../API_CONTRACT.md). Licensed
+GPL-3.0-only; see `LICENSE`.
 
-- License: GPL-3.0-only (see `LICENSE`)
+## Running it
 
-## Run
-
-Build and run from source:
+From the repository root:
 
 ```bash
 ./gradlew :wearsic-server:installDist
-./run-termux.sh          # auto-heal supervisor (Termux)
+./run-termux.sh
 ```
 
-Or run the dist directly:
+`run-termux.sh` is the supervisor used on Termux. It looks for the installed
+distribution, so run `installDist` first if you built from source. You can
+also start the binary directly:
 
 ```bash
 build/install/wearsic-server/bin/wearsic-server
 ```
 
-Default port `8080` (override `PORT`). See
-[TERMUX_SERVER_GUIDE.md](../TERMUX_SERVER_GUIDE.md) for phone setup.
+The default port is `8080`; set `PORT` to change it. Phone setup lives in
+[TERMUX_SERVER_GUIDE.md](../TERMUX_SERVER_GUIDE.md).
 
-## Configuration (env)
+## Configuration
 
 | Variable | Meaning | Default |
 |---|---|---|
@@ -40,53 +41,52 @@ Default port `8080` (override `PORT`). See
 | `WEARSIC_AI_BASE_URL` | AI provider base URL | `https://api.openai.com/v1` |
 | `WEARSIC_AI_MODEL` | AI model | `gpt-4o-mini` |
 
-## Audio pipeline
+## Audio
 
-- `/stream/{videoId}` resolves a playable URL (lean InnerTube clients
-  first, then NewPipeExtractor fallback), then proxies it to the watch.
-- Streams are relayed, not stored. Downloads happen on the watch.
-- ffmpeg (if present) transcodes Opus/WebM-only tracks. A whole-song
-  background transcode warm is CANCELLED (not waited on) by the tap it was
-  warming up for, so playback starts from byte 0 instead of queueing behind
-  a song-long conversion.
+`/api/stream/{videoId}` resolves a playable URL and proxies the bytes to the
+watch. Resolution tries the lean InnerTube clients first and falls back to
+NewPipeExtractor. Nothing is stored on the server; downloads happen on the
+watch.
 
-## Search order
+If ffmpeg is installed, tracks that YouTube only offers as Opus/WebM are
+transcoded to AAC. A whole-song transcode warm is cancelled by the tap that
+was waiting for it, so playback starts from byte 0 rather than sitting behind
+a minute of conversion.
 
-`/search` builds a page in the cheapest order that answers the query, and
-stops as soon as the answer is on the page:
+## Search
 
-1. YouTube Music Songs shelf (one InnerTube POST, ~0.5 s).
-2. YouTube Music Videos shelf (~0.5 s) — same index, but it still holds
-   unreleased uploads/leaks/rips the catalog omits.
-3. NewPipeExtractor's general YouTube search (2–4 s) — only when the video
-   shelf is unavailable/empty.
-4. Relaxed query variants (stripped parentheticals, dropped "official
-   video" suffix, …).
+`/api/search` tries the cheapest source first and stops as soon as the page
+can answer the query:
 
-A page is answerable as soon as it has a handful of rows and one of them is
-clearly the queried song, so a full page behind it is never bought with a
-rescue the user did not need.
+1. the YouTube Music Songs shelf (one InnerTube POST, about 0.5 s);
+2. the YouTube Music Videos shelf (same index, but it still has unreleased
+   uploads and rips the catalog leaves out);
+3. NewPipeExtractor's general YouTube search (2–4 s), only when the video
+   shelf is empty or unavailable;
+4. relaxed query variants, with parentheticals and "official video" suffixes
+   removed.
 
-## Reliability notes
+A page counts as answerable when it has a few rows and one of them is clearly
+the song that was asked for. That way a full page behind it doesn't cost a
+rescue the user didn't need.
 
-- **Single-flight** stream resolution keyed by `(videoId, allowExtraction)`
-  so a background prewarm never 404s a foreground tap.
-- `NOT_PLAYABLE` markers are short-lived (1 min) and never served from
-  cache hits.
-- YTMusic/InnerTube POSTs retry with exponential backoff + jitter.
-- The visitor ID is fetched at boot, and a CANCELLED fetch (a cancelled
-  prefetch) never arms the failure backoff — arming it used to pin lean
-  resolves to `c=IOS` URLs, which YouTube answers with 403 at exactly 1 MB,
-  i.e. a stall in the middle of the song.
-- The optional AI re-ranker is bounded (4 s), cached (15 min), and never
-  expands the candidate pool.
+## Reliability
 
-## Tests
+- Stream resolution is single-flight, keyed by `(videoId, allowExtraction)`,
+  so a background prewarm can't 404 a foreground tap.
+- `NOT_PLAYABLE` markers last one minute and are never served from cache.
+- YTMusic and InnerTube POSTs retry with exponential backoff and jitter.
+- The visitor ID is fetched at boot. A cancelled fetch doesn't arm the
+  failure backoff; arming it used to pin lean resolves to `c=IOS` URLs, which
+  YouTube cuts off at exactly 1 MB, or mid-song.
+- The AI re-ranker has a 4-second budget, caches for 15 minutes, and only
+  reorders the candidate pool.
+
+## Tests and API
 
 ```bash
 ./gradlew :wearsic-server:test
 ```
 
-## API
-
-See [API_CONTRACT.md](../API_CONTRACT.md).
+Routes, payloads and error shapes are in
+[API_CONTRACT.md](../API_CONTRACT.md).

@@ -8,7 +8,7 @@ it, either as `X-Wearsic-Key: <key>` or `Authorization: Bearer <key>`.
 release tooling, so don't edit them by hand:
 
 ```json
-{ "status": "ok", "version": "1.0.2", "engineVersion": "1.0.2" }
+{ "status": "ok", "version": "1.0.3", "engineVersion": "1.0.3" }
 ```
 
 Tracks use the same shape everywhere:

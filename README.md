@@ -26,7 +26,7 @@ wearsic url
 
 That prints the LAN address and API key for the watch.
 
-Grab `Wearsic-v1.0.2.apk` from the
+Grab `Wearsic-v1.0.3.apk` from the
 [latest release](https://github.com/Aeroflash-r1/wearsic/releases/latest) and
 install it with `wearsic sideload v1.0.2` or `adb install -r`. Then open the
 app, go to Settings → Server URL / API key, and enter both values.
@@ -36,7 +36,7 @@ file over adb instead. The app reads it on the next launch and deletes it.
 Watch pairing was added in v1.0.0.
 
 If you'd rather not pipe a script into bash, download
-`wearsic-server-v1.0.2.sh` from the same release and run
+`wearsic-server-v1.0.3.sh` from the same release and run
 `./wearsic-server.sh install`. It does the same thing.
 
 To check that the server is alive:
@@ -48,7 +48,7 @@ curl http://localhost:8080/health
 ```json
 {
   "status": "ok",
-  "version": "1.0.2",
+  "version": "1.0.3",
   "serverName": "Wearsic Engine"
 }
 ```
@@ -107,13 +107,13 @@ OpenAI-compatible provider; it's off unless you configure it.
 Pushing a tag runs the release workflow:
 
 ```bash
-git tag v1.0.2 && git push origin v1.0.2
+git tag v1.0.3 && git push origin v1.0.3
 ```
 
 The server archive is published as:
 
 ```
-WEARSIC_ZIP_URL=https://github.com/Aeroflash-r1/wearsic/releases/download/v1.0.2/wearsic-server-termux-v1.0.2.zip
+WEARSIC_ZIP_URL=https://github.com/Aeroflash-r1/wearsic/releases/download/v1.0.3/wearsic-server-termux-v1.0.3.zip
 ```
 
 The updater and these docs refer to that exact asset name, so don't rename it.

@@ -65,13 +65,13 @@ app applies the file on its next launch and deletes it.
 To install a release APK over adb:
 
 ```bash
-wearsic sideload v1.0.2
+wearsic sideload v1.0.3
 ```
 
 `wearsic status` shows the running version, so you can confirm the update:
 
 ```
-│   version     v1.0.2   │
+│   version     v1.0.3   │
 ```
 
 ## Reaching it from outside the LAN

@@ -47,7 +47,9 @@ import kotlinx.serialization.json.Json
 import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.SupervisorJob
+import kotlinx.coroutines.cancel
 import kotlinx.coroutines.delay
+import kotlinx.coroutines.isActive
 import kotlinx.coroutines.launch
 import kotlinx.coroutines.withContext
 import org.slf4j.LoggerFactory
@@ -330,6 +332,22 @@ fun main() {
     // budget — its 60s socket-inactivity watchdog still fails fast on truly
     // dead links while slow-but-alive transfers complete.
     val engineUpdater = EngineUpdater(streamClient, stateDir)
+    // App self-update source: serves the newest Wear OS APK (a locally placed
+    // build, or the newest GitHub release) so the watch can install without
+    // adb. Best-effort and independent of the engine updater: a failure only
+    // makes /api/app/version report "unavailable".
+    val appUpdates = AppUpdateService(streamClient, stateDir)
+    val appUpdateScope = CoroutineScope(SupervisorJob() + Dispatchers.IO)
+    if (System.getenv("WEARSIC_APP_AUTO_FETCH") != "0") {
+        appUpdateScope.launch {
+            while (isActive) {
+                // Download once per release, before a watch asks, so the
+                // wrist only pays the LAN/Tailscale transfer.
+                runCatching { appUpdates.prefetch() }
+                delay(6 * 60 * 60 * 1000L)
+            }
+        }
+    }
     val selfHeal = SelfHealOrchestrator(
         healthMeter = healthMeter,
         canary = canary,
@@ -421,6 +439,7 @@ fun main() {
             healthMeter = healthMeter,
             canary = canary,
             engineUpdater = engineUpdater,
+            appUpdates = appUpdates,
             crashReporter = crashReporter,
             lyricsService = lyricsService,
         )
@@ -451,6 +470,7 @@ fun main() {
         Runtime.getRuntime().addShutdownHook(Thread({
             runCatching { stop(5_000, 10_000) }
             runCatching { selfHeal.stop() }
+            runCatching { appUpdateScope.cancel() }
             runCatching { searchOrchestrator.shutdown() }
             runCatching { ytmusic.close() }
             runCatching { proxyClient.close() }
@@ -473,6 +493,7 @@ fun Application.module(
     healthMeter: ExtractionHealthMeter? = null,
     canary: ExtractionCanary? = null,
     engineUpdater: EngineUpdater? = null,
+    appUpdates: AppUpdateService? = null,
     crashReporter: CrashReporter? = null,
     lyricsService: LyricsService = LyricsService(LrclibProvider(HttpClient(CIO))),
     aiReRankerOverride: AiReRanker? = null,
@@ -846,6 +867,80 @@ fun Application.module(
             val suggestionsCache = TtlLoaderCache<String, List<String>>(128)
             val relatedCache = TtlLoaderCache<String, List<TrackDto>>(64)
             val albumSearchCache = TtlLoaderCache<String, List<AlbumDto>>(64)
+
+            // --- Wear OS app self-update -----------------------------------
+            // The watch asks what build this server can offer, then downloads
+            // `/api/app/download` and hands the file to the system package
+            // installer. Both routes sit behind the normal /api key check and
+            // serve only files chosen by AppUpdateService — never a path from
+            // the request.
+            get("/app/version") {
+                val service = appUpdates
+                if (service == null) {
+                    call.respond(
+                        AppUpdateResponse(
+                            available = false,
+                            error = "This server build has no app-update endpoint",
+                        )
+                    )
+                    return@get
+                }
+                val release = service.latest()
+                if (release == null) {
+                    call.respond(
+                        AppUpdateResponse(
+                            available = false,
+                            error = service.lastError ?: "No app update is available yet",
+                        )
+                    )
+                    return@get
+                }
+                // Warm the phone's copy while the user reads the size and
+                // decides: the watch's own download then comes straight off
+                // this machine instead of waiting on GitHub. Serialized by
+                // AppUpdateService.downloadLock, so repeated checks coalesce.
+                if (release.remoteUrl != null && !release.file.isFile) {
+                    call.application.launch { runCatching { service.resolve() } }
+                }
+                call.respond(
+                    AppUpdateResponse(
+                        available = true,
+                        versionName = release.versionName,
+                        versionCode = release.versionCode,
+                        sizeBytes = release.sizeBytes,
+                        sha256 = release.sha256,
+                        notes = release.notes,
+                    )
+                )
+            }
+
+            get("/app/download") {
+                val service = appUpdates
+                if (service == null) {
+                    call.respond(HttpStatusCode.NotFound, ErrorResponse("App updates are not available in this build"))
+                    return@get
+                }
+                val release = service.resolve()
+                if (release == null) {
+                    call.respond(
+                        HttpStatusCode.NotFound,
+                        ErrorResponse(service.lastError ?: "No app update is available yet"),
+                    )
+                    return@get
+                }
+                call.response.header(
+                    HttpHeaders.ContentDisposition,
+                    "attachment; filename=\"Wearsic-v${release.versionName}.apk\"",
+                )
+                call.response.header("X-Wearsic-Sha256", release.sha256)
+                call.response.header(HttpHeaders.CacheControl, "no-store")
+                call.respond(
+                    io.ktor.server.http.content.LocalFileContent(
+                        release.file,
+                        ContentType("application", "vnd.android.package-archive"),
+                    )
+                )
+            }
 
             get("/stream/{videoId}") {
                 val requestedId = call.parameters["videoId"]!!

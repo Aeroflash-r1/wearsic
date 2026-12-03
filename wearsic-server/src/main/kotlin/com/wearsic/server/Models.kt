@@ -236,3 +236,25 @@ data class MoodResponse(
     val mood: String,
     val results: List<TrackDto>,
 )
+
+/**
+ * `/api/app/version` — the latest Wear OS APK this server can offer.
+ *
+ * `available` is about the ARTIFACT, not freshness: the watch compares
+ * [versionName] (and [versionCode] when non-zero) with its own build. A
+ * server that has not cached an APK yet (and cannot reach GitHub) answers
+ * with `available=false` plus a short [error], which the watch renders as a
+ * non-fatal "update check failed" row.
+ */
+@Serializable
+data class AppUpdateResponse(
+    val available: Boolean = false,
+    val versionName: String? = null,
+    val versionCode: Int = 0,
+    val sizeBytes: Long = 0,
+    /** Lowercase SHA-256 of the exact APK `/api/app/download` serves. */
+    val sha256: String? = null,
+    /** Release notes preview (plain text, already clamped server-side). */
+    val notes: String? = null,
+    val error: String? = null,
+)

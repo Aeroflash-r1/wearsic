@@ -6279,6 +6279,15 @@ cmd_sideload() {
   onwatch="$(adb -s "$serial" shell dumpsys package com.wearsic.app 2>/dev/null \
     | awk -F= '/versionName=/ { print $2; exit }' | tr -d '\r')"
   [ -n "$onwatch" ] && kv "on watch" "$onwatch"
+  # Wear OS never surfaces the "Install unknown apps" toggle, so an app that
+  # creates its own PackageInstaller session is blocked until this app-op is
+  # granted. Do it during the one adb install; every later update can then be
+  # installed from the watch (Settings > App Update) with no adb at all.
+  if adb -s "$serial" shell appops set com.wearsic.app REQUEST_INSTALL_PACKAGES allow >/dev/null 2>&1; then
+    kv "self-update" "in-app installs allowed"
+  else
+    note "in-app updates need (one time): adb shell appops set com.wearsic.app REQUEST_INSTALL_PACKAGES allow"
+  fi
   return 0
 }
 

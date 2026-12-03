@@ -47,6 +47,7 @@ class SettingsViewModel(application: Application) : AndroidViewModel(application
         ?: com.wearsic.app.di.AppContainer(application)
     private val preferencesRepository = container.preferencesRepository
     private val musicRepository = container.musicRepository
+    private val appUpdateManager = container.appUpdateManager
 
     val serverUrl: StateFlow<String> = preferencesRepository.serverUrlFlow
         .stateIn(viewModelScope, SharingStarted.WhileSubscribed(5000), WearsicPreferencesRepository.DEFAULT_SERVER_URL)
@@ -375,6 +376,33 @@ class SettingsViewModel(application: Application) : AndroidViewModel(application
                 }
             )
         }
+    }
+
+    // ============================================================================
+    // In-app APK updates
+    // ============================================================================
+
+    /**
+     * State of the watch-app self-update row in Settings. The manager keeps
+     * downloading even if the user leaves the screen; this flow is simply a
+     * view of it.
+     */
+    val appUpdateState = appUpdateManager.state
+
+    fun checkForAppUpdate() {
+        viewModelScope.launch {
+            appUpdateManager.check(musicRepository.getServerUrl())
+        }
+    }
+
+    fun downloadAppUpdate() {
+        viewModelScope.launch {
+            appUpdateManager.download(musicRepository.getServerUrl())
+        }
+    }
+
+    fun installAppUpdate() {
+        appUpdateManager.install()
     }
 
     // ============================================================================

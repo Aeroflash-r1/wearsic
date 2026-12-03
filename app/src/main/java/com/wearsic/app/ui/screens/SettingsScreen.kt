@@ -41,6 +41,7 @@ import androidx.compose.material.icons.rounded.Palette
 import androidx.compose.material.icons.rounded.SdStorage
 import androidx.compose.material.icons.rounded.Settings
 import androidx.compose.material.icons.rounded.SwapVert
+import androidx.compose.material.icons.rounded.SystemUpdate
 import androidx.compose.material.icons.rounded.Warning
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.DisposableEffect
@@ -79,6 +80,7 @@ import androidx.compose.ui.tooling.preview.Preview
 import com.wearsic.app.BuildConfig
 import com.wearsic.app.model.WearsicError
 import com.wearsic.app.network.model.ConnectionTestState
+import com.wearsic.app.update.AppUpdateState
 import com.wearsic.app.util.Validation
 import kotlinx.coroutines.delay
 import com.wearsic.app.ui.components.WearsicScreenHeader
@@ -144,6 +146,11 @@ fun SettingsScreen(
     offlineLimitSongs: Int = 15,
     onOfflineLimitChanged: (Int) -> Unit = {},
     onClearDownloads: () -> Unit = {},
+    /** Watch-app self-update row (server-served APK, no adb). */
+    appUpdateState: AppUpdateState = AppUpdateState.Idle,
+    onCheckAppUpdate: () -> Unit = {},
+    onDownloadAppUpdate: () -> Unit = {},
+    onInstallAppUpdate: () -> Unit = {},
     /** One-line startup health summary (recovery mode / last phase / crash). */
     startupHealth: String = "",
     modifier: Modifier = Modifier
@@ -949,6 +956,85 @@ fun SettingsScreen(
                 }
             }
 
+            // Watch-app self-update: the APK comes from the Wearsic server the
+            // watch already uses, then the watch's own package installer asks
+            // for confirmation. No adb, no browser, no second address.
+            item {
+                val accent = LocalWearsicAccent.current
+                val muted = LocalFlagshipColors.current.textMuted
+                val updateTitle: String
+                val updateSubtitle: String
+                val updateTint: Color
+                val updateAction: () -> Unit
+                when (val update = appUpdateState) {
+                    is AppUpdateState.Idle -> {
+                        updateTitle = "App Update"
+                        updateSubtitle = "Tap to check for updates"
+                        updateTint = muted
+                        updateAction = onCheckAppUpdate
+                    }
+                    is AppUpdateState.Checking -> {
+                        updateTitle = "App Update"
+                        updateSubtitle = "Checking for updates…"
+                        updateTint = muted
+                        updateAction = {}
+                    }
+                    is AppUpdateState.UpToDate -> {
+                        updateTitle = "App Update"
+                        updateSubtitle = "Up to date · v${BuildConfig.VERSION_NAME}"
+                        updateTint = WearsicSuccess
+                        updateAction = onCheckAppUpdate
+                    }
+                    is AppUpdateState.Available -> {
+                        updateTitle = "Update v${update.versionName}"
+                        updateSubtitle = if (update.sizeBytes > 0) {
+                            "Tap to download · ${update.sizeBytes / (1024 * 1024)} MB"
+                        } else {
+                            "Tap to download"
+                        }
+                        updateTint = accent
+                        updateAction = onDownloadAppUpdate
+                    }
+                    is AppUpdateState.Downloading -> {
+                        updateTitle = "Downloading v${update.versionName}"
+                        updateSubtitle = if (update.progress >= 0) {
+                            "${update.progress}% · keep the watch nearby"
+                        } else {
+                            "Downloading…"
+                        }
+                        updateTint = accent
+                        updateAction = {}
+                    }
+                    is AppUpdateState.ReadyToInstall -> {
+                        updateTitle = "Update v${update.versionName}"
+                        updateSubtitle = "Tap to install"
+                        updateTint = WearsicSuccess
+                        updateAction = onInstallAppUpdate
+                    }
+                    is AppUpdateState.Installing -> {
+                        updateTitle = "Update v${update.versionName}"
+                        updateSubtitle = "Confirm in the installer…"
+                        updateTint = accent
+                        updateAction = {}
+                    }
+                    is AppUpdateState.Error -> {
+                        updateTitle = "App Update"
+                        updateSubtitle = update.message
+                        updateTint = WearsicError
+                        updateAction = onCheckAppUpdate
+                    }
+                }
+                SettingsPillItem(
+                    title = updateTitle,
+                    subtitle = updateSubtitle,
+                    icon = Icons.Rounded.SystemUpdate,
+                    iconTint = updateTint,
+                    onClick = updateAction,
+                    testTag = "settings_app_update",
+                    subtitleMaxLines = 2
+                )
+            }
+
             // Build Info Footer
             item {
                 Column(
@@ -1240,6 +1326,7 @@ private fun SettingsPillItem(
     modifier: Modifier = Modifier,
     iconTint: androidx.compose.ui.graphics.Color = LocalWearsicAccent.current,
     showChevron: Boolean = false,
+    subtitleMaxLines: Int = 1,
     testTag: String = "settings_pill"
 ) {
     val cardShape = RoundedCornerShape(WearsicDimens.CardRadius)
@@ -1290,7 +1377,7 @@ private fun SettingsPillItem(
                     fontFamily = FlagshipBodyFont,
                     fontSize = 11.sp,
                     fontWeight = FontWeight.SemiBold,
-                    maxLines = 1,
+                    maxLines = subtitleMaxLines,
                     overflow = TextOverflow.Ellipsis
                 )
             }

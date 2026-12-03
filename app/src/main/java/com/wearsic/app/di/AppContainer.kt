@@ -36,6 +36,12 @@ class AppContainer(private val context: Context) {
     val lyricsStore by lazy { LyricsStore(context) }
 
     /**
+     * In-app APK updater. One instance for the process so a download keeps
+     * running while the user leaves Settings (the manager owns its scope).
+     */
+    val appUpdateManager by lazy { com.wearsic.app.update.AppUpdateManager(context) }
+
+    /**
      * Automatic server-profile failover: when the active server is confirmed
      * unreachable, every other saved profile is probed and the first healthy
      * one is activated — the same switch Settings performs by hand.

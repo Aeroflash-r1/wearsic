@@ -530,6 +530,14 @@ fun WearsicApp(
                                 val searchSuggestionsEnabled by settingsVM.searchSuggestionsEnabled.collectAsStateWithLifecycle()
                                 val serverProfiles by settingsVM.serverProfiles.collectAsStateWithLifecycle()
                                 val startupHealth by settingsVM.startupHealth.collectAsStateWithLifecycle()
+                                val appUpdateState by settingsVM.appUpdateState.collectAsStateWithLifecycle()
+
+                                // Check once per Settings visit. The server
+                                // caches its GitHub lookup; a download that is
+                                // already running is left alone.
+                                LaunchedEffect(Unit) {
+                                    settingsVM.checkForAppUpdate()
+                                }
 
                                 SettingsScreen(
                                     serverUrl = serverUrl,
@@ -592,6 +600,10 @@ fun WearsicApp(
                                     onClearDownloads = {
                                         downloadsVM.clearAllDownloads()
                                     },
+                                    appUpdateState = appUpdateState,
+                                    onCheckAppUpdate = { settingsVM.checkForAppUpdate() },
+                                    onDownloadAppUpdate = { settingsVM.downloadAppUpdate() },
+                                    onInstallAppUpdate = { settingsVM.installAppUpdate() },
                                     startupHealth = startupHealth
                                 )
                             }

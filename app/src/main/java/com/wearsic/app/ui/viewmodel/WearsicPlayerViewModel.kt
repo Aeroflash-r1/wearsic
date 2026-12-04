@@ -21,6 +21,7 @@ import kotlinx.coroutines.flow.asStateFlow
 import kotlinx.coroutines.flow.first
 import kotlinx.coroutines.flow.stateIn
 import kotlinx.coroutines.flow.update
+import kotlinx.coroutines.flow.distinctUntilChanged
 import kotlinx.coroutines.launch
 import kotlinx.coroutines.withContext
 
@@ -105,15 +106,17 @@ class WearsicPlayerViewModel(
 
         // Auto-eviction setup
         viewModelScope.launch {
-            playbackViewModel.uiState.collect { state ->
-                val protectedLocalId = state.currentTrack.id.takeIf {
-                    it.isNotBlank() && state.currentTrack.mediaUri.startsWith("/")
+            playbackViewModel.uiState
+                .distinctUntilChanged { old, next -> old.sameExceptPosition(next) }
+                .collect { state ->
+                    val protectedLocalId = state.currentTrack.id.takeIf {
+                        it.isNotBlank() && state.currentTrack.mediaUri.startsWith("/")
+                    }
+                    downloadsViewModel.setCurrentLocalTrackId(protectedLocalId)
+                    if (protectedLocalId != null) {
+                        downloadsViewModel.flushPendingDeletions()
+                    }
                 }
-                downloadsViewModel.setCurrentLocalTrackId(protectedLocalId)
-                if (protectedLocalId != null) {
-                    downloadsViewModel.flushPendingDeletions()
-                }
-            }
         }
 
         // Auto-cache on listen
@@ -124,60 +127,62 @@ class WearsicPlayerViewModel(
             var lastLocalProtectedId: String? = null
             var lastPlayingState: Boolean = false
 
-            playbackViewModel.uiState.collect { state ->
-                try {
-                    val track = state.currentTrack
-                    val protectedLocalId = track.id.takeIf {
-                        it.isNotBlank() && track.mediaUri.startsWith("/")
-                    }
-                    if (protectedLocalId != lastLocalProtectedId) {
-                        lastLocalProtectedId = protectedLocalId
-                        downloadsViewModel.setCurrentLocalTrackId(protectedLocalId)
-                        downloadsViewModel.flushPendingDeletions()
-                    }
-                    if (track.id.isNotBlank()) {
-                        val now = SystemClock.elapsedRealtime()
-                        // Auto-cache a song AFTER it stops being the one the
-                        // user is listening to — never while it is CURRENT.
-                        //
-                        // The old trigger fired 45s into the song and started a
-                        // second full download of the exact bytes the app was
-                        // already streaming through the radio. On a weak link
-                        // that doubled playback traffic mid-song and the buffer
-                        // starved. Now the song is cached when it ends (track
-                        // change) or when playback pauses, which is when the
-                        // stream is idle — the same listen threshold, none of
-                        // the contention.
-                        val listenedForMs = now - trackBecameCurrentAtMs
-                        val wasPlaying = lastPlayingState
-                        lastPlayingState = state.isPlaying
-                        if (track.id != lastTrack?.id) {
-                            lastTrack?.takeIf { it.id.isNotBlank() }?.let { ended ->
-                                if (listenedForMs >= AUTO_CACHE_LISTEN_MS) {
-                                    maybeAutoCacheTrack(ended, autoCachedTrackIds)
+            playbackViewModel.uiState
+                .distinctUntilChanged { old, next -> old.sameExceptPosition(next) }
+                .collect { state ->
+                    try {
+                        val track = state.currentTrack
+                        val protectedLocalId = track.id.takeIf {
+                            it.isNotBlank() && track.mediaUri.startsWith("/")
+                        }
+                        if (protectedLocalId != lastLocalProtectedId) {
+                            lastLocalProtectedId = protectedLocalId
+                            downloadsViewModel.setCurrentLocalTrackId(protectedLocalId)
+                            downloadsViewModel.flushPendingDeletions()
+                        }
+                        if (track.id.isNotBlank()) {
+                            val now = SystemClock.elapsedRealtime()
+                            // Auto-cache a song AFTER it stops being the one the
+                            // user is listening to — never while it is CURRENT.
+                            //
+                            // The old trigger fired 45s into the song and started a
+                            // second full download of the exact bytes the app was
+                            // already streaming through the radio. On a weak link
+                            // that doubled playback traffic mid-song and the buffer
+                            // starved. Now the song is cached when it ends (track
+                            // change) or when playback pauses, which is when the
+                            // stream is idle — the same listen threshold, none of
+                            // the contention.
+                            val listenedForMs = now - trackBecameCurrentAtMs
+                            val wasPlaying = lastPlayingState
+                            lastPlayingState = state.isPlaying
+                            if (track.id != lastTrack?.id) {
+                                lastTrack?.takeIf { it.id.isNotBlank() }?.let { ended ->
+                                    if (listenedForMs >= AUTO_CACHE_LISTEN_MS) {
+                                        maybeAutoCacheTrack(ended, autoCachedTrackIds)
+                                    }
                                 }
+                                lastTrack = track
+                                recordPlayed(track)
+                                trackBecameCurrentAtMs = now
+                            } else if (
+                                wasPlaying && !state.isPlaying && !state.isBuffering &&
+                                listenedForMs >= AUTO_CACHE_LISTEN_MS
+                            ) {
+                                // Paused (not buffering) — the stream is idle, so
+                                // the copy costs nothing the listener can hear.
+                                maybeAutoCacheTrack(track, autoCachedTrackIds)
                             }
-                            lastTrack = track
-                            recordPlayed(track)
-                            trackBecameCurrentAtMs = now
-                        } else if (
-                            wasPlaying && !state.isPlaying && !state.isBuffering &&
-                            listenedForMs >= AUTO_CACHE_LISTEN_MS
-                        ) {
-                            // Paused (not buffering) — the stream is idle, so
-                            // the copy costs nothing the listener can hear.
-                            maybeAutoCacheTrack(track, autoCachedTrackIds)
-                        }
 
-                        val nextTrack = state.playlist.getOrNull(state.currentTrackIndex + 1)
-                        if (nextTrack != null) {
-                            warmUpTrack(nextTrack)
+                            val nextTrack = state.playlist.getOrNull(state.currentTrackIndex + 1)
+                            if (nextTrack != null) {
+                                warmUpTrack(nextTrack)
+                            }
                         }
+                    } catch (e: Exception) {
+                        android.util.Log.w("WearsicVM", "playback-state handling failed", e)
                     }
-                } catch (e: Exception) {
-                    android.util.Log.w("WearsicVM", "playback-state handling failed", e)
                 }
-            }
         }
 
         // Hot-swap: the moment any download/AutoCache completes, rewrite queued

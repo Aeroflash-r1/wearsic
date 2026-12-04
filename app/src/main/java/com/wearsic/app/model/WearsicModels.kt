@@ -66,4 +66,33 @@ data class PlaybackUiState(
     val currentTrackIndex: Int = 0,
     val shuffleEnabled: Boolean = false,
     val repeatMode: Int = 0
-)
+) {
+    /**
+     * True when two consecutive states differ ONLY in [currentPositionMs].
+     *
+     * The controller re-emits every 2 s while playing to advance the progress
+     * ring. Every one of those emissions woke the ViewModel-level collectors
+     * (which read from a scope that outlives the screen), so with nothing on
+     * screen — watch dark, music playing, the common case — the process still
+     * woke twice a second for state that only a visible ring reads.
+     *
+     * Collectors that do NOT need position use
+     * `distinctUntilChanged { old, next -> old.sameExceptPosition(next) }`
+     * and then only fire on a real change: a new track, play/pause, a queue
+     * edit. The Player screen keeps the full flow, so its ring is unaffected.
+     */
+    fun sameExceptPosition(other: PlaybackUiState): Boolean =
+        currentTrack == other.currentTrack &&
+            isPlaying == other.isPlaying &&
+            isBuffering == other.isBuffering &&
+            durationMs == other.durationMs &&
+            playbackError == other.playbackError &&
+            outputDeviceName == other.outputDeviceName &&
+            isBluetoothConnected == other.isBluetoothConnected &&
+            hasNext == other.hasNext &&
+            hasPrevious == other.hasPrevious &&
+            playlist == other.playlist &&
+            currentTrackIndex == other.currentTrackIndex &&
+            shuffleEnabled == other.shuffleEnabled &&
+            repeatMode == other.repeatMode
+}

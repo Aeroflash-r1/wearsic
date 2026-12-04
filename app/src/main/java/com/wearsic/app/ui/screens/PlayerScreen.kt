@@ -156,6 +156,7 @@ import com.wearsic.app.ui.util.ArtworkColors
 import com.wearsic.app.ui.util.LocalRotaryDirectionInverted
 import com.wearsic.app.ui.util.RotaryVolumeAccumulator
 import com.wearsic.app.ui.util.extractArtworkColors
+import com.wearsic.app.ui.util.rememberCompositionActive
 import com.wearsic.app.ui.util.rememberSystemVolumeState
 import com.wearsic.app.ui.util.wearsicClickable
 import com.wearsic.app.ui.util.wearsicEntrance
@@ -252,10 +253,27 @@ fun PlayerScreen(
     // the disc turns ~1 revolution per song, so 20 fps is visually
     // indistinguishable, but continuous layer work drops by ~3x.
     // State is read only in the draw/layer phase, so no recomposition per tick.
+    //
+    // RESUMED gate: the interpolation loop lived in a LaunchedEffect, and a
+    // LaunchedEffect keeps running while the composition exists — which on a
+    // watch is the whole time the window is alive: ambient (always-on) layer
+    // and screen-off included, re-armed every 2 s by the position tick. So the
+    // disc kept turning at 20 fps all night with nobody looking. Stopping the
+    // loop also settles the ring on the exact position, so returning to the
+    // player re-anchors instead of jumping.
+    val playerActive by rememberCompositionActive()
     val animatedProgress = remember(track.id) { mutableStateOf(progressTarget) }
-    LaunchedEffect(track.id, progressTarget, playbackState.isPlaying, playbackState.isBuffering) {
-        if (!playbackState.isPlaying || playbackState.isBuffering) {
-            animatedProgress.value = progressTarget
+    LaunchedEffect(
+        track.id,
+        progressTarget,
+        playbackState.isPlaying,
+        playbackState.isBuffering,
+        playerActive,
+    ) {
+        val target = progressTarget
+        if (!playerActive || !playbackState.isPlaying || playbackState.isBuffering) {
+            // Settled: show the true position with no interpolation running.
+            animatedProgress.value = target
             return@LaunchedEffect
         }
         val from = animatedProgress.value
@@ -263,7 +281,7 @@ fun PlayerScreen(
         while (isActive) {
             kotlinx.coroutines.delay(50L)
             val t = ((SystemClock.elapsedRealtime() - start) / 2000f).coerceIn(0f, 1f)
-            animatedProgress.value = from + (progressTarget - from) * t
+            animatedProgress.value = from + (target - from) * t
             if (t >= 1f) break
         }
     }
@@ -331,8 +349,8 @@ fun PlayerScreen(
         var lyricsMode by remember(track.id) { mutableStateOf(false) }
 
         val nowPlayingRotaryActive = pageIndex == 0 && !lyricsMode
-        LaunchedEffect(volumeHudVisible, volumeHudPulseToken, nowPlayingRotaryActive) {
-            if (!nowPlayingRotaryActive) {
+        LaunchedEffect(volumeHudVisible, volumeHudPulseToken, nowPlayingRotaryActive, playerActive) {
+            if (!nowPlayingRotaryActive || !playerActive) {
                 if (volumeHudVisible) volumeHudVisible = false
                 volumeAccumulator.reset()
                 return@LaunchedEffect
@@ -363,9 +381,12 @@ fun PlayerScreen(
         var lyricPrevPlaying by remember(track.id) { mutableStateOf(false) }
         val lyricLinesSynced = lyricsState.mode == LyricsMode.Synced &&
             lyricsState.lines.isNotEmpty()
-        LaunchedEffect(lyricsMode, track.id, lyricLinesSynced) {
-            if (!lyricsMode || !lyricLinesSynced) {
-                lyricsActiveIndex = -1
+        LaunchedEffect(lyricsMode, track.id, lyricLinesSynced, playerActive) {
+            if (!lyricsMode || !lyricLinesSynced || !playerActive) {
+                // Keep the last highlighted line: with the sheet closed or the
+                // watch asleep there is nothing to highlight, and re-opening
+                // re-anchors from the fresh position anyway.
+                if (!lyricsMode || !lyricLinesSynced) lyricsActiveIndex = -1
                 return@LaunchedEffect
             }
             // Position is emitted only every ~1-2s; interpolate between

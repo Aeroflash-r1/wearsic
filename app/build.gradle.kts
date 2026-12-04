@@ -60,6 +60,11 @@ signingConfigs {
       signingConfig = signingConfigs.getByName("debug")
       applicationIdSuffix = ".minified"
       versionNameSuffix = "-minified"
+      // Profiling: `dumpsys gfxinfo` (per-frame jank reporting) is refused for
+      // non-debuggable apps, so without this the one build meant to be measured
+      // on a watch could not be measured at all. Play Store / sideloaded release
+      // builds stay unaffected — only this side-car diagnostic build is open.
+      isDebuggable = true
     }
   }
   compileOptions {

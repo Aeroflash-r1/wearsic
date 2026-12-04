@@ -51,7 +51,17 @@ import com.wearsic.app.ui.theme.WearsicTheme
 import com.wearsic.app.ui.theme.WearsicSolarCoral
 import com.wearsic.app.ui.util.ArtworkColors
 import com.wearsic.app.ui.util.LocalRotaryDirectionInverted
+import com.wearsic.app.ui.util.rememberCompositionActive
 import com.wearsic.app.ui.viewmodel.WearsicPlayerViewModel
+
+/**
+ * How often the Hub re-checks the self-hosted server while it is actually on
+ * screen, and how much longer it waits after an unreachable answer. The old
+ * hardcoded 20s also ran while the watch screen was off (see
+ * [WearsicApp]'s Hub composable).
+ */
+private const val SERVER_PROBE_INTERVAL_MS = 20_000L
+private const val SERVER_PROBE_BACKOFF_MS = 60_000L
 
 @Composable
 fun WearsicApp(
@@ -188,14 +198,34 @@ fun WearsicApp(
                                 val hasInternet by offlineState.hasInternet.collectAsStateWithLifecycle()
                                 val serverUrl by settingsVM.serverUrl.collectAsStateWithLifecycle()
                                 var serverUp by remember { mutableStateOf(true) }
-                                LaunchedEffect(hasInternet, serverUrl) {
+                                // Probe ONLY while the Hub is actually resumed. This loop used to run
+                                // whenever the Hub was merely COMPOSED — which
+                                // on a watch means ambient mode and screen-off,
+                                // i.e. for hours of every session, waking the
+                                // WiFi radio every 20s for a status nobody was
+                                // looking at. `collectAsStateWithLifecycle`
+                                // covers the flow reads above; this covers the
+                                // manual delay loop, which nothing else guards.
+                                val hubActive by rememberCompositionActive()
+                                LaunchedEffect(hubActive, hasInternet, serverUrl) {
                                     if (hasInternet == false) {
                                         serverUp = false
                                         return@LaunchedEffect
                                     }
+                                    if (hubActive == false) {
+                                        return@LaunchedEffect
+                                    }
                                     while (true) {
-                                        serverUp = libraryVM.isServerHealthy()
-                                        delay(20_000)
+                                        val healthy = libraryVM.isServerHealthy()
+                                        serverUp = healthy
+                                        // Back off on an unreachable server: a
+                                        // switched-off phone must not have the
+                                        // watch re-probe it every 20s forever on
+                                        // a dead link.
+                                        delay(
+                                            if (healthy) SERVER_PROBE_INTERVAL_MS
+                                            else SERVER_PROBE_BACKOFF_MS
+                                        )
                                     }
                                 }
                                 val offlineReason = when {

@@ -19,6 +19,13 @@ import org.slf4j.LoggerFactory
 
 private val log = LoggerFactory.getLogger("app-update")
 
+/** True when [signature] verifies against ANY of [publicKeysBase64]. */
+internal fun verifyApkSignature(
+    apk: File,
+    signature: ByteArray,
+    publicKeysBase64: List<String>,
+): Boolean = publicKeysBase64.any { ReleaseSigner.verify(apk, signature, it) }
+
 /**
  * Serves the Wear OS app's own APK to watches so a new build can be installed
  * from the wrist instead of over adb (`adb install` / `wearsic sideload`).
@@ -59,6 +66,14 @@ class AppUpdateService(
         ?.takeIf { it.isNotEmpty() }
         ?.let(::File),
     private val runningVersion: String = ServerVersion.VERSION,
+    /**
+     * Ed25519 public keys trusted for APK signatures (base64, raw 32-byte or
+     * X.509 DER). Empty by default: SHA-256-only releases keep working, but a
+     * release that publishes a `.apk.sig` is then refused (nothing to verify
+     * it with), and once a key is pinned every remote APK must be signed.
+     * Configure with WEARSIC_APP_SIGN_PUBLIC_KEY (comma-separated).
+     */
+    private val releasePublicKeysBase64: List<String> = DEFAULT_PUBLIC_KEYS_BASE64,
 ) {
     /** One installable APK: metadata + the file that will be served. */
     data class Release(
@@ -72,6 +87,8 @@ class AppUpdateService(
         val file: File,
         /** Where the published SHA-256 lives (GitHub releases only). */
         internal val checksumUrl: String? = null,
+        /** Detached Ed25519 signature over the APK, when the release ships one. */
+        internal val signatureUrl: String? = null,
     )
 
     @Serializable
@@ -229,6 +246,20 @@ class AppUpdateService(
         val versionName = meta?.versionName?.trim()?.takeIf { it.isNotEmpty() }
             ?: versionFromFileName(file.name)
             ?: error("cannot infer a version from ${file.name} (add ${file.name}.json)")
+        // Optional detached signature next to the APK: a sidecar is always
+        // verified (and needs a pinned key); a bad signature makes this
+        // candidate unusable (latest() skips it through its runCatching).
+        val sigFile = File(file.path + ".sig")
+        if (sigFile.isFile) {
+            require(releasePublicKeysBase64.isNotEmpty()) {
+                "APK signature present for ${file.name} but no signing key is configured"
+            }
+            val sig = sigFile.readBytes()
+            require(sig.size == 64) { "malformed APK signature for ${file.name}" }
+            require(verifyApkSignature(file, sig, releasePublicKeysBase64)) {
+                "APK signature verification failed for ${file.name}"
+            }
+        }
         return Release(
             versionName = versionName.removePrefix("v"),
             versionCode = meta?.versionCode ?: 0,
@@ -283,6 +314,13 @@ class AppUpdateService(
                 it.name.equals(apk.name + ".sha256", ignoreCase = true)
             } ?: continue
             val shaUrl = shaAsset.browser_download_url ?: continue
+            // Optional detached Ed25519 signature over the APK. When present
+            // (or when a key is pinned) download() verifies it in addition to
+            // the checksum; a release can never satisfy a pinned key with a
+            // checksum it published itself.
+            val sigUrl = rel.assets
+                .firstOrNull { it.name.equals(apk.name + ".sig", ignoreCase = true) }
+                ?.browser_download_url
 
             if (best == null || EngineUpdater.isNewerVersion(tag, best.versionName)) {
                 best = Release(
@@ -296,6 +334,7 @@ class AppUpdateService(
                     remoteUrl = apkUrl,
                     file = File(appDir, "Wearsic-v$tag.apk"),
                     checksumUrl = shaUrl,
+                    signatureUrl = sigUrl,
                 )
             }
         }
@@ -312,6 +351,46 @@ class AppUpdateService(
         }.bodyAsText()
         return EngineUpdater.parseSha256(text)
             ?: error("checksum asset is malformed (no SHA-256 found)")
+    }
+
+    /**
+     * Ed25519 authenticity gate for a downloaded APK.
+     *
+     * - No signature asset and no pinned key: legacy SHA-256-only release.
+     * - Signature asset but no pinned key: refused (cannot verify it).
+     * - Pinned key but no signature asset: refused (unsigned release).
+     * - Otherwise the signature must verify against ANY pinned key.
+     */
+    private suspend fun verifyApkSignatureIfRequired(release: Release, apk: File) {
+        val sigUrl = release.signatureUrl
+        val keys = releasePublicKeysBase64
+        if (sigUrl == null && keys.isEmpty()) return
+        if (sigUrl == null) {
+            error("release v${release.versionName} publishes no .apk.sig signature")
+        }
+        if (keys.isEmpty()) {
+            error("APK signature is published but no signing key is configured")
+        }
+        val sigBytes = client.prepareGet(sigUrl) {
+            header(HttpHeaders.UserAgent, "wearsic-server/$runningVersion")
+        }.execute { resp ->
+            if (resp.status.value != 200) error("HTTP ${resp.status.value} downloading APK signature")
+            val channel = resp.bodyAsChannel()
+            val out = java.io.ByteArrayOutputStream()
+            val buffer = ByteArray(8 * 1024)
+            while (true) {
+                val n = channel.readAvailable(buffer, 0, buffer.size)
+                if (n == -1) break
+                if (n > 0) out.write(buffer, 0, n)
+            }
+            out.toByteArray()
+        }
+        if (sigBytes.size != 64) {
+            error("APK signature asset is malformed (expected 64 bytes, got ${sigBytes.size})")
+        }
+        if (!verifyApkSignature(apk, sigBytes, keys)) {
+            error("APK signature verification failed against all trusted keys")
+        }
     }
 
     private suspend fun download(release: Release, url: String): Release {
@@ -351,6 +430,11 @@ class AppUpdateService(
             if (!actual.equals(expected, ignoreCase = true)) {
                 error("APK checksum mismatch: published ${expected.take(12)}…, got ${actual.take(12)}…")
             }
+            // Authenticity: a checksum published by the same (possibly
+            // compromised) release cannot prove WHO built the APK. When a
+            // signature asset exists or a key is pinned, the Ed25519
+            // signature must verify too.
+            verifyApkSignatureIfRequired(release, tmp)
             // Atomic swap only after the bytes are proven correct: a killed
             // download or a corrupted transfer can never be served.
             try {
@@ -388,6 +472,19 @@ class AppUpdateService(
         /** A real APK is ~25-40 MB. Reject obvious truncations and bombs. */
         internal const val MIN_APK_BYTES = 1_000_000L
         internal const val MAX_APK_BYTES = 300L * 1024L * 1024L
+
+        /**
+         * Ed25519 keys trusted for APK signatures, base64. Empty by default
+         * (no APK signing key is pinned in this build), so SHA-256-only
+         * releases keep working; operators who sign their APKs set
+         * WEARSIC_APP_SIGN_PUBLIC_KEY (comma-separated) to require it.
+         */
+        val DEFAULT_PUBLIC_KEYS_BASE64: List<String> =
+            System.getenv("WEARSIC_APP_SIGN_PUBLIC_KEY")
+                ?.split(',')
+                ?.map { it.trim() }
+                ?.filter { it.isNotEmpty() }
+                ?: emptyList()
 
         /**
          * `Wearsic-v1.2.3.apk` / `Wearsic-1.2.3.apk` -> `1.2.3`. Returns null

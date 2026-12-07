@@ -27,6 +27,22 @@ class AiReRanker(
     private val logger = LoggerFactory.getLogger(AiReRanker::class.java)
     private val json = Json { ignoreUnknownKeys = true }
 
+    /**
+     * The provider URL must never leak the Bearer token over cleartext to a
+     * remote host. https is always fine; plain http is only allowed for a
+     * loopback endpoint (local Ollama/vLLM).
+     */
+    private val baseUrlAllowed: Boolean = isAllowedAiBaseUrl(baseUrl)
+
+    init {
+        if (!baseUrlAllowed) {
+            logger.warn(
+                "AI re-ranker disabled: {} is not https (plain http is only allowed for localhost/127.0.0.1)",
+                baseUrl,
+            )
+        }
+    }
+
     @Serializable
     private data class ChatMessage(val role: String, val content: String)
 
@@ -78,7 +94,7 @@ class AiReRanker(
             .build()
     }
 
-    val isConfigured: Boolean get() = !apiKey.isNullOrBlank()
+    val isConfigured: Boolean get() = !apiKey.isNullOrBlank() && baseUrlAllowed
 
     /** Re-order [tracks], preserving the original List-based API. */
     suspend fun rerank(
@@ -194,4 +210,18 @@ class AiReRanker(
         val known = tracks.map { it.videoId }.toSet()
         return ids.filter { it in known }.distinct().takeIf { it.isNotEmpty() }
     }
+}
+
+/**
+ * True when an AI provider base URL is safe to send a Bearer token to:
+ * https anywhere, or http only to a loopback host (local Ollama/vLLM).
+ */
+internal fun isAllowedAiBaseUrl(baseUrl: String): Boolean {
+    val uri = runCatching { java.net.URI(baseUrl.trim()) }.getOrNull() ?: return false
+    val scheme = uri.scheme?.lowercase() ?: return false
+    val host = uri.host?.lowercase() ?: return false
+    if (scheme == "https") return true
+    if (scheme != "http") return false
+    return host == "localhost" || host == "127.0.0.1" || host == "::1" ||
+        host == "0:0:0:0:0:0:0:1"
 }

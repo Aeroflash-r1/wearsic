@@ -1,0 +1,18 @@
+<?xml version="1.0" encoding="utf-8"?>
+<!--
+    Cleartext stays permitted at the platform level because a self-hosted
+    Wearsic server on the LAN is a supported deployment (`http://192.168.x.x:8080`,
+    `http://wearsic.local:8080`, ...) and this file cannot express RFC1918
+    CIDR ranges. The actual restriction is enforced in code by the
+    LAN-only interceptor in com.wearsic.app.network.WearsicHttp: plain
+    http:// is allowed only for localhost/.local/single-label/RFC1918/
+    link-local targets; every public domain or public IP must use https://.
+    HTTPS traffic is validated against the system trust anchors below.
+-->
+<network-security-config>
+    <base-config cleartextTrafficPermitted="true">
+        <trust-anchors>
+            <certificates src="system" />
+        </trust-anchors>
+    </base-config>
+</network-security-config>

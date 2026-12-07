@@ -32,6 +32,7 @@ import androidx.compose.material.icons.rounded.Album
 import androidx.compose.material.icons.rounded.History
 import androidx.compose.material.icons.rounded.Whatshot
 import androidx.compose.material.icons.rounded.Favorite
+import androidx.compose.material.icons.rounded.FavoriteBorder
 import androidx.compose.material.icons.rounded.Star
 import com.wearsic.app.ui.theme.WearsicAccentAmber
 import com.wearsic.app.ui.theme.WearsicSolarAmber
@@ -106,6 +107,8 @@ fun LibraryScreen(
     onNavigateToPlaylists: () -> Unit,
     onNavigateToAlbums: () -> Unit = {},
     onNavigateToFavorites: (() -> Unit)? = null,
+    /** Account liked songs (YouTube Music); null hides the entry. */
+    onNavigateToLikedSongs: (() -> Unit)? = null,
     onShuffleFavorites: (() -> Unit)? = null,
     onNavigateToArtists: () -> Unit,
     onNavigateToRecommendations: () -> Unit = {},
@@ -307,6 +310,17 @@ fun LibraryScreen(
                 }
             }
 
+            if (onNavigateToLikedSongs != null) {
+                item {
+                    WearsicSecondaryPillButton(
+                        label = "Liked songs",
+                        icon = Icons.Rounded.FavoriteBorder,
+                        onClick = onNavigateToLikedSongs!!,
+                        modifier = Modifier.fillMaxWidth(),
+                        testTag = "library_liked_songs_button"
+                    )
+                }
+            }
             if (onNavigateToFavorites != null || onShuffleFavorites != null) {
                 item {
                     Row(

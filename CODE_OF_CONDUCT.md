@@ -60,9 +60,11 @@ an appointed representative at an online or offline event.
 ## Enforcement
 
 Instances of abusive, harassing, or otherwise unacceptable behavior may be
-reported to the community leaders responsible for enforcement by opening a
-private issue labeled `security`/`conduct` or by contacting the maintainers
-through the repository's GitHub profile.
+reported to the community leaders responsible for enforcement by contacting
+the maintainers privately through the repository's GitHub profile
+(Aeroflash-r1). For security vulnerabilities, use GitHub's private
+vulnerability reporting on the Security tab when available rather than a
+public issue.
 
 All complaints will be reviewed and investigated promptly and fairly.
 

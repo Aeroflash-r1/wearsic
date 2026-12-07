@@ -49,6 +49,8 @@ class WearsicPreferencesRepository(private val context: Context) {
         val KEY_DYNAMIC_COLOR = booleanPreferencesKey("dynamic_color_enabled")
         /** User-picked app accent (ARGB int), from the Settings catalog or saved from artwork. */
         val KEY_USER_ACCENT_ARGB = intPreferencesKey("user_accent_argb")
+        /** User-picked text colour (ARGB int); null keeps the default off-white. */
+        val KEY_TEXT_COLOR_ARGB = intPreferencesKey("text_color_argb")
         /** "dark" (default) or "light" — the flagship theme's surface palette. */
 
         /**
@@ -57,6 +59,20 @@ class WearsicPreferencesRepository(private val context: Context) {
          * default — users who don't want the pop-up can turn it off here.
          */
         val KEY_SEARCH_SUGGESTIONS_ENABLED = booleanPreferencesKey("search_suggestions_enabled")
+        /**
+         * 8D audio: rotate the stereo image around the listener. Off by
+         * default - it is continuous per-sample work on a watch, and only
+         * audible on stereo headphones.
+         */
+        val KEY_EIGHTD_ENABLED = booleanPreferencesKey("eightd_enabled")
+        /** Milliseconds per full turn (2000..30000). */
+        val KEY_EIGHTD_ROTATION_MS = intPreferencesKey("eightd_rotation_ms")
+        /**
+         * Optional: report songs you actually listen to as YouTube Music
+         * likes, so the account's recommendations learn from Wearsic plays.
+         * Off by default - it writes to the account's Liked Music.
+         */
+        val KEY_SHARE_LISTENING = booleanPreferencesKey("share_listening_with_account")
         /**
          * Whether the player's album-art disc rotates slowly with the song.
          * The motion is free (drawn in the layer phase), but some users find
@@ -214,6 +230,20 @@ class WearsicPreferencesRepository(private val context: Context) {
         }
     }
 
+    /** User-chosen text colour, or null for the default off-white. */
+    val textColorFlow: Flow<Int?> = context.dataStore.data
+        .catch { emit(emptyPreferences()) }
+        .map { preferences ->
+            preferences[KEY_TEXT_COLOR_ARGB]
+        }
+
+    suspend fun setTextColor(argb: Int?) {
+        editPreferences { preferences ->
+            if (argb == null) preferences.remove(KEY_TEXT_COLOR_ARGB)
+            else preferences[KEY_TEXT_COLOR_ARGB] = argb
+        }
+    }
+
     val rotaryDirectionInvertedFlow: Flow<Boolean> = context.dataStore.data
         .catch { emit(emptyPreferences()) }
         .map { preferences ->
@@ -251,6 +281,30 @@ class WearsicPreferencesRepository(private val context: Context) {
         editPreferences { preferences ->
             preferences[KEY_SEARCH_SUGGESTIONS_ENABLED] = enabled
         }
+    }
+
+    val eightDEnabledFlow: Flow<Boolean> = context.dataStore.data
+        .catch { emit(emptyPreferences()) }
+        .map { preferences -> preferences[KEY_EIGHTD_ENABLED] ?: false }
+
+    suspend fun setEightDEnabled(enabled: Boolean) {
+        editPreferences { preferences -> preferences[KEY_EIGHTD_ENABLED] = enabled }
+    }
+
+    val eightDRotationMsFlow: Flow<Int> = context.dataStore.data
+        .catch { emit(emptyPreferences()) }
+        .map { preferences -> preferences[KEY_EIGHTD_ROTATION_MS] ?: 8000 }
+
+    val shareListeningFlow: Flow<Boolean> = context.dataStore.data
+        .catch { emit(emptyPreferences()) }
+        .map { preferences -> preferences[KEY_SHARE_LISTENING] ?: false }
+
+    suspend fun setShareListening(enabled: Boolean) {
+        editPreferences { preferences -> preferences[KEY_SHARE_LISTENING] = enabled }
+    }
+
+    suspend fun setEightDRotationMs(ms: Int) {
+        editPreferences { preferences -> preferences[KEY_EIGHTD_ROTATION_MS] = ms.coerceIn(2000, 30000) }
     }
 
     // ============================================================================

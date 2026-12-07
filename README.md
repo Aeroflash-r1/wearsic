@@ -26,18 +26,19 @@ wearsic url
 
 That prints the LAN address and API key for the watch.
 
-Grab `Wearsic-v1.0.4.apk` from the
+Grab `Wearsic-v1.0.5.apk` from the
 [latest release](https://github.com/Aeroflash-r1/wearsic/releases/latest) and
-install it with `wearsic sideload v1.0.2` or `adb install -r`. Then open the
+install it with `wearsic sideload v1.0.5` or `adb install -r`. Then open the
 app, go to Settings → Server URL / API key, and enter both values.
 
 Typing all that on a watch is no fun, so `wearsic pair` can push a pairing
-file over adb instead. The app reads it on the next launch and deletes it.
-Watch pairing was added in v1.0.0.
+file over adb instead (or `wearsic connect` finds the watch over wireless
+debugging first). The app reads it on the next launch and deletes it. Watch
+pairing was added in v1.0.0.
 
-If you'd rather not pipe a script into bash, download
-`wearsic-server-v1.0.4.sh` from the same release and run
-`./wearsic-server.sh install`. It does the same thing.
+If you'd rather not pipe a script into bash, download the single-file bundle
+`wearsic-server-v1.0.5.sh` from the same release, make it executable, and run
+it with the `install` argument. It does the same thing.
 
 To check that the server is alive:
 
@@ -46,24 +47,29 @@ curl http://localhost:8080/health
 ```
 
 ```json
-{
-  "status": "ok",
-  "version": "1.0.4",
-  "serverName": "Wearsic Engine"
-}
+{ "status": "ok", "version": "1.0.5", "serverName": "Wearsic Engine" }
 ```
+
+The real response carries more fields (extraction health, update state,
+latency); the snippet above is trimmed. When `WEARSIC_API_KEY` is set, an
+unauthenticated caller only gets `{"status":"ok"}`.
 
 ## Features
 
 - **Home** — a hero card that turns into the current track, shortcuts to
   downloads/playlists/albums/artists, and shuffle over your favorites.
+- **Search** — tracks, suggestions and album search against the server.
 - **Mix** — picks based on what you've been playing. Refresh gives you a
   different set, and Show more pages through the results.
-- **Albums** — search, plus an "Albums for you" shelf.
+- **Albums & Artists** — search, plus an "Albums for you" shelf and artist
+  pages with their catalog.
+- **Library** — playlists, favorites and downloads in one place.
 - **Queue** — drag to reorder, clear without losing the current song, radio
   appends instead of replacing.
 - **Now Playing** — progress ring around the play button, plain prev/next, a
   volume bar on the bottom edge, synced lyrics you can tap to seek.
+- **Account** — optional YouTube Music sign-in for liked songs, the home
+  feed, mixes and playlists.
 - **Themes** — dark OLED by default ("Aurora Nocturne"), optional white theme
   in Settings. Type is set in Plus Jakarta Sans, Outfit and JetBrains Mono.
 - **Offline** — downloaded tracks play without a connection.
@@ -104,19 +110,23 @@ OpenAI-compatible provider; it's off unless you configure it.
 
 ## Releases
 
-Pushing a tag runs the release workflow:
+The repository currently carries the tags `v1.0.0` through `v1.0.5`.
+Pushing a new tag runs the release workflow:
 
 ```bash
-git tag v1.0.4 && git push origin v1.0.4
+git tag v1.0.5 && git push origin v1.0.5
 ```
 
-The server archive is published as:
+A release publishes `Wearsic-v<tag>.apk` (plus `.sha256`) and the server
+archive:
 
 ```
-WEARSIC_ZIP_URL=https://github.com/Aeroflash-r1/wearsic/releases/download/v1.0.4/wearsic-server-termux-v1.0.4.zip
+WEARSIC_ZIP_URL=https://github.com/Aeroflash-r1/wearsic/releases/download/v1.0.5/wearsic-server-termux-v1.0.5.zip
 ```
 
-The updater and these docs refer to that exact asset name, so don't rename it.
+There is also a single-file server bundle with the same version in its name.
+The updater and these docs refer to those exact asset names, so don't rename
+them.
 
 ## Docs
 

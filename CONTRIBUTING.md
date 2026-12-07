@@ -3,6 +3,11 @@
 Bug reports, doc fixes, translations and code are all welcome. Wearsic is a
 Wear OS app plus a self-hosted server, both in this repository.
 
+Licensing is split: `app/` is **Apache-2.0**, while `wearsic-server/` is
+**GPL-3.0-only**. By contributing you agree that your changes can be
+distributed under the license of the directory they touch (see `LICENSE`,
+`wearsic-server/LICENSE` and `NOTICE`).
+
 By taking part you agree to follow the
 [Code of Conduct](CODE_OF_CONDUCT.md).
 
@@ -20,13 +25,14 @@ on the approach before you spend a weekend on it.
 
 ## Development setup
 
-For the app you'll want Android Studio and JDK 21 or newer. Build it with:
+For the app you'll want Android Studio and JDK 21 (the app's Gradle toolchain is
+Java 21; the bytecode still targets Java 11). Build it with:
 
 ```bash
 ./gradlew :app:assembleDebug
 ```
 
-For the server:
+For the server (Java 17 or newer at runtime):
 
 ```bash
 ./gradlew :wearsic-server:installDist
@@ -46,6 +52,16 @@ Running it on a phone is covered in
 
 A PR should leave the suite green. If something fails for reasons unrelated
 to your change, mention it in the description.
+
+Robolectric has no linux-aarch64 runtime, so `app/build.gradle.kts` excludes
+the Robolectric-only classes on ARM Linux; they run on x86_64 CI and Macs.
+
+UI screenshots are regenerated with Roborazzi (writes PNGs under
+`app/src/test/screenshots/`):
+
+```bash
+./gradlew :app:testDebugUnitTest --tests "com.wearsic.app.ScreenGalleryTest" -Proborazzi.test.record=true
+```
 
 ## Style
 

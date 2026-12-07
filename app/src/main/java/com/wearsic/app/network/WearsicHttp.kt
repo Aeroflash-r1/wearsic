@@ -1,6 +1,7 @@
 package com.wearsic.app.network
 
 import android.content.Context
+import com.wearsic.app.util.ServerUrlPolicy
 import java.io.File
 import java.io.IOException
 import java.net.ConnectException
@@ -89,6 +90,28 @@ object WearsicHttp {
                 .build()
         }
         chain.proceed(request)
+    }
+
+    /**
+     * LAN-only cleartext guard.
+     *
+     * `network_security_config.xml` keeps cleartext enabled because a
+     * self-hosted server on the LAN is a supported mode, but Android cannot
+     * express RFC1918 CIDR ranges there. This interceptor is the real
+     * boundary: plain `http://` is allowed only to localhost/.local/private
+     * addresses; every public domain or public IP must use https, so the API
+     * key, audio and update traffic can never be sent in the clear over the
+     * internet. It runs BEFORE the auth interceptor, so a rejected request
+     * never even gets the key attached.
+     */
+    private val cleartextGuardInterceptor = Interceptor { chain ->
+        val url = chain.request().url
+        if (url.scheme == "http" && !ServerUrlPolicy.isLocalNetworkHost(url.host)) {
+            throw IOException(
+                "Refusing cleartext http:// to ${url.host}: use https:// for non-local servers"
+            )
+        }
+        chain.proceed(chain.request())
     }
 
     private val mutationFreshnessInterceptor = Interceptor { chain ->
@@ -202,6 +225,7 @@ object WearsicHttp {
         // streams override with their own longer timeout where needed.
         .readTimeout(30, TimeUnit.SECONDS)
         .callTimeout(45, TimeUnit.SECONDS)
+        .addInterceptor(cleartextGuardInterceptor)
         .addInterceptor(authInterceptor)
         .addInterceptor(mutationFreshnessInterceptor)
         .addInterceptor(retryInterceptor)

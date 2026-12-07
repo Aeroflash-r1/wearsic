@@ -20,8 +20,8 @@ What should have happened instead.
 
 **Setup**
 - Watch model and size:
-- App version (Settings → About):
-- Server version (Server Dashboard or `/health`):
+- App version (Settings → the update row shows `vX.Y.Z`):
+- Server version (Settings → Engine, or `/health`):
 - Phone/Termux setup, if relevant:
 
 **Logs or screenshots**

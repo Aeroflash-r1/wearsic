@@ -103,7 +103,6 @@ fun AlbumsScreen(
     albumsState: AlbumsUiState,
     onQueryChanged: (String) -> Unit,
     onOpenAlbum: (Album) -> Unit,
-    onRefreshRecommended: () -> Unit = {},
     modifier: Modifier = Modifier
 ) {
     val listState = rememberScalingLazyListState(initialCenterItemIndex = 0)
@@ -242,37 +241,6 @@ fun AlbumsScreen(
                             )
                         }
                     }
-                }
-            }
-
-            // Personalized recommendation shelf — shown whenever the album
-            // results are not dominating the screen (empty query).
-            if (albumsState.query.isBlank() && albumsState.recommendedAlbums.isNotEmpty()) {
-                item {
-                    WearsicSectionTitle(
-                        label = "Albums for you",
-                        icon = Icons.Rounded.AutoAwesome,
-                        trailing = {
-                            Box(
-                                modifier = Modifier
-                                    .clip(CircleShape)
-                                    .background(LocalFlagshipColors.current.glassFill)
-                                    .wearsicClickable(onClick = onRefreshRecommended)
-                                    .padding(6.dp),
-                                contentAlignment = Alignment.Center
-                            ) {
-                                Icon(
-                                    imageVector = Icons.Rounded.Refresh,
-                                    contentDescription = "Refresh album picks",
-                                    tint = LocalWearsicAccent.current,
-                                    modifier = Modifier.size(14.dp)
-                                )
-                            }
-                        }
-                    )
-                }
-                items(albumsState.recommendedAlbums.take(10), key = { "rec_${it.id}" }) { album ->
-                    AlbumCard(album = album, onClick = { onOpenAlbum(album) })
                 }
             }
 

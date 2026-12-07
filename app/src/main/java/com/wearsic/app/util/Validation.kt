@@ -39,17 +39,29 @@ object Validation {
         
         val host = uri.host
         if (host.isNullOrBlank()) return Result.failure(InvalidUrlError(sanitized))
-        
+
         val port = uri.port
         if (port != -1 && (port < 1 || port > 65535)) return Result.failure(InvalidUrlError(sanitized))
-        
+
+        // Cleartext is only acceptable when the traffic never leaves the
+        // local network. A public domain/IP over http would send the API
+        // key, audio and update downloads in the clear.
+        if (!ServerUrlPolicy.isCleartextAllowed(scheme, host)) {
+            return Result.failure(
+                InvalidConfigError("server URL", "HTTPS is required for non-local host $host")
+            )
+        }
+
         return Result.success(sanitized)
     }
 
     fun hasValidScheme(url: String): Boolean {
         if (url.isBlank()) return false
-        val trimmed = url.trim().lowercase()
-        return trimmed.startsWith("http://") || trimmed.startsWith("https://")
+        val uri = try { URI(url.trim()) } catch (e: URISyntaxException) { return false }
+        val scheme = uri.scheme?.lowercase() ?: return false
+        if (scheme !in ALLOWED_SCHEMES) return false
+        val host = uri.host ?: return false
+        return ServerUrlPolicy.isCleartextAllowed(scheme, host)
     }
 
     fun validateTrackId(trackId: String): Result<String> {

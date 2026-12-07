@@ -2,6 +2,12 @@ package com.wearsic.app.data
 
 import android.content.Context
 import com.wearsic.app.model.Album
+import com.wearsic.app.model.AccountStatus
+import com.wearsic.app.model.AccountArtist
+import com.wearsic.app.model.AccountArtistDetail
+import com.wearsic.app.model.AccountMix
+import com.wearsic.app.model.AccountPlaylist
+import com.wearsic.app.model.AccountShelf
 import com.wearsic.app.model.DnsError
 import com.wearsic.app.model.Lyrics
 import com.wearsic.app.model.EmptyInputError
@@ -166,6 +172,95 @@ class WearsicMusicRepository(
         val currentUrl = getServerUrl()
         val httpResult = httpApiClient.getFavorites(currentUrl)
         return httpResult.map { dtoList -> dtoList.map { it.toDomainTrack() } }
+    }
+
+    // ---- YouTube Music account (cookie lives on the server) ----
+
+    suspend fun getAccountStatus(): Result<AccountStatus> {
+        val currentUrl = getServerUrl()
+        return httpApiClient.getAccountStatus(currentUrl).map { it.toDomainAccount() }
+    }
+
+    suspend fun getAccountLiked(limit: Int = 50): Result<List<Track>> {
+        val currentUrl = getServerUrl()
+        return httpApiClient.getAccountLiked(currentUrl, limit)
+            .map { dtoList -> dtoList.map { it.toDomainTrack() } }
+    }
+
+    suspend fun getAccountHome(limit: Int = 25): Result<List<Track>> {
+        val currentUrl = getServerUrl()
+        return httpApiClient.getAccountHome(currentUrl, limit)
+            .map { dtoList -> dtoList.map { it.toDomainTrack() } }
+    }
+
+    suspend fun getAccountMixes(limit: Int = 10): Result<List<AccountMix>> {
+        val currentUrl = getServerUrl()
+        return httpApiClient.getAccountMixes(currentUrl, limit)
+            .map { dtoList -> dtoList.map { it.toDomainMix() } }
+    }
+
+    suspend fun getAccountHomeFeed(): Result<List<AccountShelf>> {
+        val currentUrl = getServerUrl()
+        return httpApiClient.getAccountHomeFeed(currentUrl)
+            .map { dtoList -> dtoList.map { it.toDomainShelf() } }
+    }
+
+    /** Writes a rating to the YouTube account; true when YouTube accepted it. */
+    suspend fun rateTrack(videoId: String, rating: String): Result<Boolean> {
+        val currentUrl = getServerUrl()
+        return httpApiClient.rateTrack(currentUrl, videoId, rating).map { it.ok }
+    }
+
+    suspend fun getAccountMixTracks(mixId: String, limit: Int = 50): Result<List<Track>> {
+        val currentUrl = getServerUrl()
+        return httpApiClient.getAccountMixTracks(currentUrl, mixId, limit)
+            .map { dtoList -> dtoList.map { it.toDomainTrack() } }
+    }
+
+    suspend fun getAccountPlaylists(limit: Int = 25): Result<List<AccountPlaylist>> {
+        val currentUrl = getServerUrl()
+        return httpApiClient.getAccountPlaylists(currentUrl, limit)
+            .map { dtoList -> dtoList.map { it.toDomainPlaylist() } }
+    }
+
+    suspend fun getAccountRecommendedPlaylists(limit: Int = 10): Result<List<AccountPlaylist>> {
+        val currentUrl = getServerUrl()
+        return httpApiClient.getAccountRecommendedPlaylists(currentUrl, limit)
+            .map { dtoList -> dtoList.map { it.toDomainPlaylist() } }
+    }
+
+    suspend fun getAccountArtists(limit: Int = 25): Result<List<AccountArtist>> {
+        val currentUrl = getServerUrl()
+        return httpApiClient.getAccountArtists(currentUrl, limit)
+            .map { dtoList -> dtoList.map { it.toDomainArtist() } }
+    }
+
+    suspend fun getAccountArtist(artistId: String, limit: Int = 100): Result<AccountArtistDetail> {
+        val currentUrl = getServerUrl()
+        return httpApiClient.getAccountArtist(currentUrl, artistId, limit)
+            .map { it.toDomainDetail() }
+    }
+
+    /** Adds/removes songs on an account playlist; true when YouTube accepted it. */
+    suspend fun editAccountPlaylist(playlistId: String, action: String, videoIds: List<String>): Result<Boolean> {
+        val currentUrl = getServerUrl()
+        return httpApiClient.editAccountPlaylist(currentUrl, playlistId, action, videoIds)
+    }
+
+    /** Saves/removes an item in the account library; true when YouTube accepted it. */
+    suspend fun setAccountLibrary(action: String, type: String, id: String): Result<Boolean> {
+        val currentUrl = getServerUrl()
+        return httpApiClient.setAccountLibrary(currentUrl, action, type, id)
+    }
+
+    suspend fun saveAccountCookie(cookie: String): Result<AccountStatus> {
+        val currentUrl = getServerUrl()
+        return httpApiClient.saveAccountCookie(currentUrl, cookie).map { it.toDomainAccount() }
+    }
+
+    suspend fun clearAccountCookie(): Result<AccountStatus> {
+        val currentUrl = getServerUrl()
+        return httpApiClient.clearAccountCookie(currentUrl).map { it.toDomainAccount() }
     }
 
     suspend fun addFavorite(track: Track): Result<Unit> {

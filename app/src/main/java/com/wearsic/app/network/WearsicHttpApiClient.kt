@@ -11,6 +11,19 @@ import com.wearsic.app.network.model.AiPlaylistRequestDto
 import com.wearsic.app.network.model.AiPlaylistResponseDto
 import com.wearsic.app.network.model.AlbumDto
 import com.wearsic.app.network.model.AlbumResolveDto
+import com.wearsic.app.network.model.AccountCookieRequestDto
+import com.wearsic.app.network.model.AccountArtistDetailDto
+import com.wearsic.app.network.model.AccountArtistDto
+import com.wearsic.app.network.model.AccountLibraryRequestDto
+import com.wearsic.app.network.model.AccountLibraryResponseDto
+import com.wearsic.app.network.model.AccountMixDto
+import com.wearsic.app.network.model.AccountPlaylistDto
+import com.wearsic.app.network.model.AccountPlaylistEditRequestDto
+import com.wearsic.app.network.model.AccountPlaylistEditResponseDto
+import com.wearsic.app.network.model.AccountRateRequestDto
+import com.wearsic.app.network.model.AccountRateResponseDto
+import com.wearsic.app.network.model.AccountShelfDto
+import com.wearsic.app.network.model.AccountStatusDto
 import com.wearsic.app.network.model.FavoritesResponseDto
 import com.wearsic.app.network.model.LyricsResponseDto
 import com.wearsic.app.network.model.MoodRequestDto
@@ -682,6 +695,259 @@ class WearsicHttpApiClient(
                 Result.failure(UnknownError(e.message ?: "Could not load related songs", e))
             }
         }
+
+    // ---- YouTube Music account (cookie-backed, read-only) --------------
+
+    override suspend fun getAccountStatus(baseUrl: String): Result<AccountStatusDto> =
+        accountCall(baseUrl, "/api/account/status") { body ->
+            json.decodeFromString<AccountStatusDto>(body)
+        }
+
+    override suspend fun getAccountLiked(baseUrl: String, limit: Int): Result<List<TrackDto>> =
+        accountTracks(baseUrl, "/api/account/liked?limit=${limit.coerceIn(1, 100)}")
+
+    override suspend fun getAccountHome(baseUrl: String, limit: Int): Result<List<TrackDto>> =
+        accountTracks(baseUrl, "/api/account/home?limit=${limit.coerceIn(1, 100)}")
+
+    override suspend fun getAccountMixes(baseUrl: String, limit: Int): Result<List<AccountMixDto>> =
+        accountCall(baseUrl, "/api/account/mixes?limit=${limit.coerceIn(1, 30)}") { body ->
+            json.decodeFromString<List<AccountMixDto>>(body)
+        }
+
+    override suspend fun getAccountHomeFeed(baseUrl: String): Result<List<AccountShelfDto>> =
+        withContext(Dispatchers.IO) {
+            val urlValidation = validateBaseUrl(baseUrl)
+            if (urlValidation.isFailure) {
+                val error = urlValidation.exceptionOrNull() as? WearsicError
+                return@withContext Result.failure(error ?: InvalidUrlError(baseUrl))
+            }
+            val sanitizedUrl = urlValidation.getOrThrow()
+            val url = "$sanitizedUrl/api/account/home-feed"
+            try {
+                val request = Request.Builder().url(url).get().build()
+                runInterruptible { client.newCall(request).execute() }.use { response ->
+                    val bodyString = response.body?.string().orEmpty()
+                    if (!response.isSuccessful) {
+                        return@withContext Result.failure(
+                            HttpError(url, response.code, accountErrorMessage(bodyString, response.code))
+                        )
+                    }
+                    val shelves = try {
+                        json.decodeFromString<List<AccountShelfDto>>(bodyString)
+                    } catch (e: Exception) {
+                        logDecodeFailure(e)
+                        emptyList()
+                    }
+                    // Stream URLs are synthesized from the base URL, shelf by shelf.
+                    Result.success(
+                        shelves.map { shelf ->
+                            shelf.copy(tracks = shelf.tracks.withStreamUrls(sanitizedUrl))
+                        }
+                    )
+                }
+            } catch (e: Exception) {
+                Result.failure(UnknownError(e.message ?: "Could not load your account home", e))
+            }
+        }
+
+    override suspend fun rateTrack(
+        baseUrl: String,
+        videoId: String,
+        rating: String,
+    ): Result<AccountRateResponseDto> =
+        accountCall(
+            baseUrl,
+            "/api/account/rate",
+            request = { url ->
+                Request.Builder()
+                    .url(url)
+                    .post(
+                        json.encodeToString(
+                            AccountRateRequestDto(videoId, rating)
+                        ).toRequestBody(JSON_MEDIA_TYPE)
+                    )
+                    .build()
+            },
+        ) { body -> json.decodeFromString<AccountRateResponseDto>(body) }
+
+    override suspend fun getAccountMixTracks(
+        baseUrl: String,
+        mixId: String,
+        limit: Int,
+    ): Result<List<TrackDto>> =
+        accountTracks(
+            baseUrl,
+            "/api/account/mix?id=${java.net.URLEncoder.encode(mixId, "UTF-8")}&limit=${limit.coerceIn(1, 100)}",
+        )
+
+    override suspend fun getAccountPlaylists(baseUrl: String, limit: Int): Result<List<AccountPlaylistDto>> =
+        accountCall(baseUrl, "/api/account/playlists?limit=${limit.coerceIn(1, 100)}") { body ->
+            json.decodeFromString<List<AccountPlaylistDto>>(body)
+        }
+
+    override suspend fun getAccountRecommendedPlaylists(
+        baseUrl: String,
+        limit: Int,
+    ): Result<List<AccountPlaylistDto>> =
+        accountCall(baseUrl, "/api/account/recommended-playlists?limit=${limit.coerceIn(1, 30)}") { body ->
+            json.decodeFromString<List<AccountPlaylistDto>>(body)
+        }
+
+    override suspend fun getAccountArtists(
+        baseUrl: String,
+        limit: Int,
+    ): Result<List<AccountArtistDto>> =
+        accountCall(baseUrl, "/api/account/artists?limit=${limit.coerceIn(1, 100)}") { body ->
+            json.decodeFromString<List<AccountArtistDto>>(body)
+        }
+
+    override suspend fun getAccountArtist(
+        baseUrl: String,
+        artistId: String,
+        limit: Int,
+    ): Result<AccountArtistDetailDto> =
+        accountCall(
+            baseUrl,
+            "/api/account/artist?id=${java.net.URLEncoder.encode(artistId, "UTF-8")}&limit=${limit.coerceIn(1, 200)}",
+        ) { body -> json.decodeFromString<AccountArtistDetailDto>(body) }
+
+    override suspend fun editAccountPlaylist(
+        baseUrl: String,
+        playlistId: String,
+        action: String,
+        videoIds: List<String>,
+    ): Result<Boolean> =
+        accountCall(
+            baseUrl,
+            "/api/account/playlist/edit",
+            request = { url ->
+                Request.Builder()
+                    .url(url)
+                    .post(
+                        json.encodeToString(
+                            AccountPlaylistEditRequestDto(playlistId, action, videoIds)
+                        ).toRequestBody(JSON_MEDIA_TYPE)
+                    )
+                    .build()
+            },
+        ) { body -> json.decodeFromString<AccountPlaylistEditResponseDto>(body).ok }
+
+    override suspend fun setAccountLibrary(
+        baseUrl: String,
+        action: String,
+        type: String,
+        id: String,
+    ): Result<Boolean> =
+        accountCall(
+            baseUrl,
+            "/api/account/library",
+            request = { url ->
+                Request.Builder()
+                    .url(url)
+                    .post(
+                        json.encodeToString(
+                            AccountLibraryRequestDto(action, type, id)
+                        ).toRequestBody(JSON_MEDIA_TYPE)
+                    )
+                    .build()
+            },
+        ) { body -> json.decodeFromString<AccountLibraryResponseDto>(body).ok }
+
+    override suspend fun saveAccountCookie(baseUrl: String, cookie: String): Result<AccountStatusDto> =
+        accountCall(
+            baseUrl,
+            "/api/account/cookie",
+            request = { url ->
+                Request.Builder()
+                    .url(url)
+                    .post(
+                        json.encodeToString(AccountCookieRequestDto(cookie))
+                            .toRequestBody(JSON_MEDIA_TYPE)
+                    )
+                    .build()
+            },
+        ) { body -> json.decodeFromString<AccountStatusDto>(body) }
+
+    override suspend fun clearAccountCookie(baseUrl: String): Result<AccountStatusDto> =
+        accountCall(
+            baseUrl,
+            "/api/account/cookie",
+            request = { url -> Request.Builder().url(url).delete().build() },
+        ) { body -> json.decodeFromString<AccountStatusDto>(body) }
+
+    /**
+     * Shared GET/POST/DELETE plumbing for the account endpoints. The server
+     * answers failures with either {error} or a full AccountStatus carrying
+     * the error, so both shapes are unwrapped into the message.
+     */
+    private suspend fun <T> accountCall(
+        baseUrl: String,
+        path: String,
+        request: (url: String) -> Request =
+            { url -> Request.Builder().url(url).get().build() },
+        parse: (String) -> T,
+    ): Result<T> = withContext(Dispatchers.IO) {
+        val urlValidation = validateBaseUrl(baseUrl)
+        if (urlValidation.isFailure) {
+            val error = urlValidation.exceptionOrNull() as? WearsicError
+            return@withContext Result.failure(error ?: InvalidUrlError(baseUrl))
+        }
+        val sanitizedUrl = urlValidation.getOrThrow()
+        val url = "$sanitizedUrl$path"
+        try {
+            runInterruptible { client.newCall(request(url)).execute() }.use { response ->
+                val bodyString = response.body?.string().orEmpty()
+                if (!response.isSuccessful) {
+                    return@withContext Result.failure(
+                        HttpError(url, response.code, accountErrorMessage(bodyString, response.code))
+                    )
+                }
+                Result.success(parse(bodyString))
+            }
+        } catch (e: Exception) {
+            Result.failure(UnknownError(e.message ?: "Could not reach the account service", e))
+        }
+    }
+
+    private suspend fun accountTracks(baseUrl: String, path: String): Result<List<TrackDto>> =
+        withContext(Dispatchers.IO) {
+            val urlValidation = validateBaseUrl(baseUrl)
+            if (urlValidation.isFailure) {
+                val error = urlValidation.exceptionOrNull() as? WearsicError
+                return@withContext Result.failure(error ?: InvalidUrlError(baseUrl))
+            }
+            val sanitizedUrl = urlValidation.getOrThrow()
+            val url = "$sanitizedUrl$path"
+            try {
+                val request = Request.Builder().url(url).get().build()
+                runInterruptible { client.newCall(request).execute() }.use { response ->
+                    val bodyString = response.body?.string().orEmpty()
+                    if (!response.isSuccessful) {
+                        return@withContext Result.failure(
+                            HttpError(url, response.code, accountErrorMessage(bodyString, response.code))
+                        )
+                    }
+                    val dto = try {
+                        json.decodeFromString<List<TrackDto>>(bodyString)
+                    } catch (e: Exception) {
+                        logDecodeFailure(e)
+                        emptyList()
+                    }
+                    Result.success(dto.withStreamUrls(sanitizedUrl))
+                }
+            } catch (e: Exception) {
+                Result.failure(UnknownError(e.message ?: "Could not load account music", e))
+            }
+        }
+
+    private fun accountErrorMessage(body: String, code: Int): String =
+        runCatching {
+            json.parseToJsonElement(body).jsonObject["error"]?.jsonPrimitive?.content
+        }.getOrNull()?.takeIf { it.isNotBlank() }
+            ?: runCatching {
+                json.decodeFromString<AccountStatusDto>(body).error
+            }.getOrNull()?.takeIf { it.isNotBlank() }
+            ?: "Server error: HTTP $code"
 
     override suspend fun searchAlbums(baseUrl: String, query: String): Result<List<AlbumDto>> =
         withContext(Dispatchers.IO) {

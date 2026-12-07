@@ -83,6 +83,9 @@ fun PlaylistDetailScreen(
     onAddToPlaylist: (String, Track) -> Unit = { _, _ -> },
     downloadedTrackIds: Set<String> = emptySet(),
     onDownloadAllTracks: (List<Track>) -> Unit = {},
+    /** Two-way library action for account playlists/albums (null hides it). */
+    libraryActionLabel: String? = null,
+    onLibraryAction: (() -> Unit)? = null,
     modifier: Modifier = Modifier
 ) {
     val listState = rememberScalingLazyListState(initialCenterItemIndex = 0)
@@ -142,6 +145,35 @@ fun PlaylistDetailScreen(
                         message = "Add tracks to this playlist on your server.",
                         icon = Icons.AutoMirrored.Rounded.QueueMusic
                     )
+                }
+            }
+
+            if (libraryActionLabel != null && onLibraryAction != null) {
+                item {
+                    Box(
+                        modifier = Modifier
+                            .fillMaxWidth()
+                            .clip(CircleShape)
+                            .background(LocalFlagshipColors.current.surface)
+                            .border(1.dp, LocalFlagshipColors.current.hairline, CircleShape)
+                            .wearsicClickable { onLibraryAction() }
+                            .heightIn(min = WearsicDimens.TouchTarget)
+                            .padding(horizontal = WearsicDimens.ScreenPaddingH, vertical = 9.dp)
+                            .testTag("playlist_library_action"),
+                        contentAlignment = Alignment.Center
+                    ) {
+                        Text(
+                            text = libraryActionLabel,
+                            color = LocalFlagshipColors.current.textPrimary,
+                            style = TextStyle(
+                                fontFamily = FlagshipBodyFont,
+                                fontSize = 12.sp,
+                                fontWeight = FontWeight.SemiBold
+                            ),
+                            maxLines = 1,
+                            overflow = TextOverflow.Ellipsis
+                        )
+                    }
                 }
             }
 
@@ -228,7 +260,13 @@ fun PlaylistDetailScreen(
                 onDownload = { onDownloadTrack(t) },
                 onAddToPlaylist = { pid -> onAddToPlaylist(pid, t) },
                 onCreatePlaylistAndAdd = { name -> onCreatePlaylistAndAdd(name, t) },
-                onRemove = { onRemoveTrack(playlistId, t.id) },
+                onRemove = if (playlistId.startsWith("account-album:")) {
+                    // An album is a read-only YouTube page: there is nothing
+                    // of the user's to remove from it.
+                    null
+                } else {
+                    { onRemoveTrack(playlistId, t.id) }
+                },
                 removeLabel = "Remove from playlist",
                 onToggleFavorite = { onToggleFavorite(t) },
                 isFavorite = t.id in favoriteTrackIds

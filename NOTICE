@@ -1,8 +1,8 @@
 Wearsic
 Copyright 2026 Aeroflash-r1
 
-Wearsic is distributed under the Apache License, Version 2.0.
-See the LICENSE file for the full license text.
+The Wearsic Wear OS application is distributed under the Apache License,
+Version 2.0. See the LICENSE file for the full license text.
 
 Scope
 -----
@@ -18,10 +18,14 @@ Wearsic depends on third-party open-source libraries and tools. Those
 components remain under their respective licenses; this NOTICE file does
 not replace or modify any third-party license terms.
 
-The Wear OS application uses libraries including AndroidX, Jetpack Compose,
-Kotlin, Kotlin Coroutines, Kotlin Serialization, Media3/ExoPlayer, OkHttp,
-Coil, Room and Roborazzi. The server additionally uses Ktor, SQLite JDBC
-and Logback.
+The Wear OS application uses libraries including AndroidX (Core, Lifecycle,
+Activity, Wear Compose, DataStore), Jetpack Compose, Kotlin, Kotlin
+Coroutines, Kotlin Serialization, Media3/ExoPlayer, OkHttp, Coil, Room and
+Roborazzi. The server uses Ktor, SQLite JDBC, Logback, Kotlin Coroutines and
+Kotlin Serialization, in addition to NewPipeExtractor (below).
+
+The application also bundles the typefaces Plus Jakarta Sans, Outfit and
+JetBrains Mono; they remain under their own licenses.
 
 The Wearsic server depends on:
 

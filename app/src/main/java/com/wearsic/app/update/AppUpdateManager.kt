@@ -11,6 +11,7 @@ import android.os.SystemClock
 import android.provider.Settings
 import com.wearsic.app.BuildConfig
 import com.wearsic.app.network.WearsicHttp
+import com.wearsic.app.util.ServerUrlPolicy
 import java.io.File
 import java.security.MessageDigest
 import java.util.concurrent.TimeUnit
@@ -170,6 +171,10 @@ class AppUpdateManager(context: Context) {
                 target.delete()
             }
 
+            if (available.sizeBytes > MAX_APK_BYTES) {
+                _state.value = AppUpdateState.Error("Update is larger than the supported maximum")
+                return@launch
+            }
             if (available.sizeBytes > 0 &&
                 dir.usableSpace < available.sizeBytes + 5L * 1024 * 1024
             ) {
@@ -186,14 +191,27 @@ class AppUpdateManager(context: Context) {
                     temp.copyTo(target, overwrite = true)
                     temp.delete()
                 }
+                // Keep only the current APK: old versions in the cache are
+                // dead weight on a watch with a few GB of storage.
+                dir.listFiles()
+                    ?.filter { it.name != target.name }
+                    ?.forEach { runCatching { it.delete() } }
                 downloadedFile = target
                 downloadedVersion = available.versionName
                 _state.value = AppUpdateState.ReadyToInstall(available.versionName)
             } catch (e: CancellationException) {
-                runCatching { temp.delete() }
+                // Keep the .part: a cancelled download resumes next time.
                 throw e
             } catch (e: Exception) {
-                runCatching { temp.delete() }
+                // Keep the .part on a network failure too (resume), drop it on
+                // a checksum mismatch or an oversized body so a corrupt/absurd
+                // prefix never poisons the next attempt.
+                val fatal = e.message?.let {
+                    it.contains("checksum", true) || it.contains("maximum APK size", true)
+                } == true
+                if (e is UpdateHttpException && fatal) {
+                    runCatching { temp.delete() }
+                }
                 _state.value = AppUpdateState.Error(
                     e.message?.take(160) ?: "Download failed — tap to retry"
                 )
@@ -271,38 +289,81 @@ class AppUpdateManager(context: Context) {
         available: AppUpdateState.Available,
         expectedSha: String?,
     ) {
+        // Resume: the watch's WiFi drops often, and throwing away 3 MB of a
+        // nearly-complete APK turns one dropped packet into a full restart.
+        // The .part prefix is hashed first so the final checksum still covers
+        // the WHOLE file, then the rest is fetched with a Range request.
+        var resumeFrom = if (temp.isFile) temp.length() else 0L
+        if (available.sizeBytes > 0 && resumeFrom >= available.sizeBytes) {
+            temp.delete()
+            resumeFrom = 0L
+        }
+        val digest = MessageDigest.getInstance("SHA-256")
+        if (resumeFrom > 0) {
+            temp.inputStream().use { input ->
+                val buf = ByteArray(64 * 1024)
+                while (true) {
+                    val n = input.read(buf)
+                    if (n < 0) break
+                    if (n > 0) digest.update(buf, 0, n)
+                }
+            }
+        }
+
         val request = Request.Builder()
             .url("$base/api/app/download")
             .get()
+            // Byte-identical body for Range resume + checksum: never let the
+            // server gzip the APK.
+            .header("Accept-Encoding", "identity")
+            .apply { if (resumeFrom > 0) header("Range", "bytes=$resumeFrom-") }
             .build()
         downloadClient.newCall(request).execute().use { response ->
-            if (!response.isSuccessful) {
+            if (response.code == 416) {
+                // The cached .part no longer matches the file on the server
+                // (a new release was published). Drop it; the retry starts
+                // from zero.
+                temp.delete()
+                throw UpdateHttpException("Update changed on the server — tap to retry")
+            }
+            if (response.code != 200 && response.code != 206) {
                 throw UpdateHttpException("Server returned HTTP ${response.code} for the update")
             }
             val body = response.body ?: throw UpdateHttpException("Update download had no body")
-            val sha = (response.header("X-Wearsic-Sha256") ?: expectedSha)
-                ?.lowercase()
-                ?.takeIf { it.isNotBlank() }
-                ?: throw UpdateHttpException("Server did not publish an update checksum")
+            // The checksum advertised by /api/app/version (expectedSha) is
+            // authoritative. The response header may only CONFIRM it: a
+            // server/proxy header must never be able to override the pinned
+            // value, and with no advertised checksum we fail closed instead
+            // of trusting an unverified header alone.
+            val sha = updateChecksum(expectedSha, response.header("X-Wearsic-Sha256"))
 
-            val total = body.contentLength().takeIf { it > 0 } ?: available.sizeBytes
-            val digest = MessageDigest.getInstance("SHA-256")
-            var written = 0L
+            // The server ignored the Range and sent the whole file: restart
+            // cleanly instead of appending a duplicate prefix.
+            var written = resumeFrom
+            if (resumeFrom > 0 && response.code == 200) {
+                temp.delete()
+                digest.reset()
+                written = 0L
+            }
+
+            val total = when {
+                body.contentLength() > 0 -> written + body.contentLength()
+                available.sizeBytes > 0 -> available.sizeBytes
+                else -> 0L
+            }
             var lastPercent = -1
             var lastEmitAt = 0L
 
             body.byteStream().use { input ->
-                temp.outputStream().use { output ->
-                    val buffer = ByteArray(64 * 1024)
-                    while (true) {
-                        kotlinx.coroutines.currentCoroutineContext().ensureActive()
-                        val read = input.read(buffer)
-                        if (read < 0) break
-                        output.write(buffer, 0, read)
-                        digest.update(buffer, 0, read)
-                        written += read
+                java.io.FileOutputStream(temp, written > 0).use { output ->
+                    copyApkStreaming(
+                        input = input,
+                        output = output,
+                        digest = digest,
+                        alreadyWritten = written,
+                    ) { nowWritten ->
                         val percent = if (total > 0) {
-                            ((written * 100) / total).toInt().coerceIn(0, 100)
+                            ((nowWritten * 100) / total).toInt().coerceIn(0, 100)
                         } else {
                             -1
                         }
@@ -312,7 +373,7 @@ class AppUpdateManager(context: Context) {
                             lastEmitAt = now
                             _state.value = AppUpdateState.Downloading(available.versionName, percent)
                         }
-                    }
+                    }.also { written = it }
                 }
             }
 
@@ -392,7 +453,9 @@ class AppUpdateManager(context: Context) {
 
     private fun normalize(baseUrl: String): String? =
         baseUrl.trim().trimEnd('/').takeIf { it.isNotEmpty() }
-            ?.toHttpUrlOrNull()?.toString()?.trimEnd('/')
+            ?.toHttpUrlOrNull()
+            ?.takeIf { ServerUrlPolicy.isCleartextAllowed(it.scheme, it.host) }
+            ?.toString()?.trimEnd('/')
 
     /** Version names become file names; never trust them as paths. */
     private fun safeToken(version: String): String =
@@ -412,5 +475,63 @@ class AppUpdateManager(context: Context) {
     }
 }
 
+/**
+ * Hard ceiling for one APK download, matching the server's
+ * `AppUpdateService.MAX_APK_BYTES`. Enforced while streaming so a hostile or
+ * broken server cannot fill the watch's disk before the checksum runs.
+ */
+internal const val MAX_APK_BYTES = 300L * 1024L * 1024L
+
+/**
+ * Resolves the checksum a download must match.
+ *
+ * [expectedSha] (from the authenticated `/api/app/version` metadata) is
+ * authoritative. [headerSha] may only CONFIRM it; a header can never replace
+ * it, and a missing expected checksum fails closed instead of trusting an
+ * unverified header alone.
+ */
+internal fun updateChecksum(expectedSha: String?, headerSha: String?): String {
+    val expected = expectedSha?.lowercase()?.takeIf { it.isNotBlank() }
+        ?: throw UpdateHttpException("Server did not publish an update checksum")
+    val header = headerSha?.lowercase()?.takeIf { it.isNotBlank() }
+    if (header != null && header != expected) {
+        throw UpdateHttpException("Server checksum header does not match the advertised update")
+    }
+    return expected
+}
+
+/**
+ * Streams an APK body into [output] while hashing it, enforcing
+ * [MAX_APK_BYTES] (including an already-downloaded resume prefix).
+ * Returns the total bytes written.
+ */
+internal suspend fun copyApkStreaming(
+    input: java.io.InputStream,
+    output: java.io.OutputStream,
+    digest: MessageDigest,
+    alreadyWritten: Long = 0L,
+    maxBytes: Long = MAX_APK_BYTES,
+    onProgress: (Long) -> Unit = {},
+): Long {
+    var written = alreadyWritten
+    val buffer = ByteArray(64 * 1024)
+    while (true) {
+        kotlinx.coroutines.currentCoroutineContext().ensureActive()
+        val read = input.read(buffer)
+        if (read < 0) break
+        if (read == 0) continue
+        written += read
+        if (written > maxBytes) {
+            throw UpdateHttpException(
+                "Update exceeds the maximum APK size (${maxBytes / (1024 * 1024)} MB)"
+            )
+        }
+        output.write(buffer, 0, read)
+        digest.update(buffer, 0, read)
+        onProgress(written)
+    }
+    return written
+}
+
 /** A failure with a message intended for the Settings row. */
-private class UpdateHttpException(message: String) : Exception(message)
+internal class UpdateHttpException(message: String) : Exception(message)

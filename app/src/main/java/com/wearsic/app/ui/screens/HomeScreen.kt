@@ -51,6 +51,7 @@ import androidx.compose.material.icons.rounded.Download
 import androidx.compose.material.icons.rounded.Celebration
 import androidx.compose.material.icons.rounded.CloudOff
 import androidx.compose.material.icons.rounded.Favorite
+import androidx.compose.material.icons.rounded.FavoriteBorder
 import androidx.compose.material.icons.rounded.FitnessCenter
 import androidx.compose.material.icons.rounded.GraphicEq
 import androidx.compose.material.icons.rounded.Headphones
@@ -61,6 +62,7 @@ import androidx.compose.material.icons.rounded.DarkMode
 import androidx.compose.material.icons.rounded.MusicNote
 import androidx.compose.material.icons.rounded.Person
 import androidx.compose.material.icons.rounded.PlayArrow
+import androidx.compose.material.icons.rounded.Refresh
 import androidx.compose.material.icons.rounded.Search
 import androidx.compose.material.icons.rounded.Settings
 import androidx.compose.material.icons.rounded.Shuffle
@@ -76,6 +78,7 @@ import com.wearsic.app.ui.components.WearsicActionTile
 import com.wearsic.app.ui.components.WearsicMoodChip
 import com.wearsic.app.ui.components.WearsicScreenHeader
 import com.wearsic.app.ui.components.WearsicSectionTitle
+import com.wearsic.app.ui.components.WearsicSecondaryPillButton
 import com.wearsic.app.ui.components.WearsicSongRow
 import com.wearsic.app.ui.components.WearsicSongRowArtwork
 import com.wearsic.app.ui.components.WearsicTrackShelf
@@ -144,6 +147,9 @@ fun HomeScreen(
     onOpenAlbums: () -> Unit = {},
     onOpenArtists: () -> Unit = {},
     onOpenFavorites: () -> Unit = {},
+    /** Refreshes whichever source feeds "New for you" (account picks when
+     *  connected, the engine picks otherwise). */
+    onRefreshPicks: (() -> Unit)? = null,
     offlineDownloads: List<Track> = emptyList(),
     modifier: Modifier = Modifier
 ) {
@@ -281,7 +287,7 @@ fun HomeScreen(
             if (currentTrack.id.isNotBlank()) {
                 item {
                     WearsicActionCard(
-                        label = "Made for this moment",
+                        label = "Made for you",
                         icon = Icons.Rounded.AutoAwesome,
                         onClick = onOpenMix,
                         testTag = "home_made_for_you"
@@ -374,7 +380,27 @@ fun HomeScreen(
                     WearsicSectionTitle(
                         label = "New for you",
                         icon = Icons.Rounded.AutoAwesome,
-                        iconContentDescription = "New songs picked for you"
+                        iconContentDescription = "New songs picked for you",
+                        trailing = {
+                            Box(
+                                modifier = Modifier
+                                    .clip(CircleShape)
+                                    .background(LocalFlagshipColors.current.glassFill)
+                                    .wearsicClickable {
+                                        (onRefreshPicks ?: onRefreshRecommendations)()
+                                    }
+                                    .padding(6.dp)
+                                    .testTag("home_refresh_picks"),
+                                contentAlignment = Alignment.Center
+                            ) {
+                                Icon(
+                                    imageVector = Icons.Rounded.Refresh,
+                                    contentDescription = "Refresh picks",
+                                    tint = LocalWearsicAccent.current,
+                                    modifier = Modifier.size(14.dp)
+                                )
+                            }
+                        }
                     )
                 }
                 item {
@@ -549,8 +575,8 @@ private fun WearsicActionCard(
         modifier = modifier
             .fillMaxWidth()
             .clip(RoundedCornerShape(radius))
-            .background(LocalFlagshipColors.current.canvas) // OLED black — battery friendly
-            .border(1.dp, accent.copy(alpha = 0.22f), RoundedCornerShape(radius))
+            .background(LocalFlagshipColors.current.surfaceHigh)
+            .border(1.dp, LocalFlagshipColors.current.glassBorder.copy(alpha = 0.5f), RoundedCornerShape(radius))
             .wearsicClickable(pressedScale = 0.97f, onClick = onClick)
             .padding(horizontal = watchScaled(14.dp), vertical = watchScaled(12.dp))
             .then(if (testTag != null) Modifier.testTag(testTag) else Modifier),

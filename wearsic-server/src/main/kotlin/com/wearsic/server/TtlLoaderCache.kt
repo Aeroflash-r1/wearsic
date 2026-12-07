@@ -1,5 +1,9 @@
 package com.wearsic.server
 
+import java.util.Collections
+import java.util.concurrent.ConcurrentHashMap
+import kotlinx.coroutines.CoroutineScope
+import kotlinx.coroutines.launch
 import kotlinx.coroutines.sync.Mutex
 import kotlinx.coroutines.sync.withLock
 
@@ -64,6 +68,48 @@ class TtlLoaderCache<K : Any, V : Any>(private val maxSize: Int) {
             entries.put(key, Entry(value, System.currentTimeMillis() + ttlMs))
             value
         }
+    }
+
+    /**
+     * Keys with a background refresh already running (SWR only). Prevents a
+     * burst of stale reads from launching a burst of refreshes.
+     */
+    private val refreshing: MutableSet<K> =
+        Collections.newSetFromMap(ConcurrentHashMap<K, Boolean>())
+
+    /**
+     * Stale-while-revalidate read: a FRESH entry is served as usual, an
+     * EXPIRED entry is served IMMEDIATELY while one background refresh runs
+     * on [scope]. Re-opening a cached artist/album therefore costs no
+     * upstream round trip, and the next open sees refreshed data.
+     *
+     * A missing entry still loads in the foreground (nothing to serve).
+     * Refresh failures are swallowed: the stale value stays available and
+     * the next read retries.
+     */
+    suspend fun getOrLoadStale(
+        key: K,
+        ttlMs: Long,
+        scope: CoroutineScope,
+        loader: suspend () -> V,
+    ): V {
+        val cached = entries.get(key) ?: return getOrLoad(key, ttlMs, loader)
+        if (System.currentTimeMillis() < cached.expiresAt) return cached.value
+        if (refreshing.add(key)) {
+            scope.launch {
+                try {
+                    // getOrLoad re-checks freshness under the per-key lock, so
+                    // a foreground caller racing this refresh still loads once.
+                    getOrLoad(key, ttlMs, loader)
+                } catch (e: Exception) {
+                    if (e is kotlinx.coroutines.CancellationException) throw e
+                    // Keep serving the stale value; the next read retries.
+                } finally {
+                    refreshing.remove(key)
+                }
+            }
+        }
+        return cached.value
     }
 
     /** Test and monitor hook: how many live entries are cached. */

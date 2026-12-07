@@ -86,30 +86,14 @@ fun PlaylistsScreen(
     onOpenPlaylist: (Playlist) -> Unit,
     onCreatePlaylist: (String) -> Unit = {},
     onRemovePlaylist: (String) -> Unit = {},
-    aiCreateState: com.wearsic.app.ui.viewmodel.LibraryViewModel.AiCreateUiState =
-        com.wearsic.app.ui.viewmodel.LibraryViewModel.AiCreateUiState(),
-    onCreateAiPlaylist: (String, String?) -> Unit = { _, _ -> },
-    onClearAiCreate: () -> Unit = {},
     modifier: Modifier = Modifier
 ) {
     val listState = rememberScalingLazyListState(initialCenterItemIndex = 0)
     var hideCandidate by remember { mutableStateOf<Playlist?>(null) }
     var showCreateDialog by remember { mutableStateOf(false) }
     var newPlaylistName by remember { mutableStateOf("") }
-    var showAiDialog by remember { mutableStateOf(false) }
-    var aiName by remember { mutableStateOf("") }
-    var aiGenre by remember { mutableStateOf<String?>(null) }
 
     // Close the AI dialog when creation completes.
-    LaunchedEffect(aiCreateState.createdName) {
-        if (aiCreateState.createdName != null) {
-            showAiDialog = false
-            aiName = ""
-            aiGenre = null
-            onClearAiCreate()
-        }
-    }
-
     LaunchedEffect(Unit) {
         onRefresh()
     }
@@ -139,17 +123,6 @@ fun PlaylistsScreen(
                 WearsicScreenHeader(
                     title = "Playlists",
                     subtitle = "Your Library"
-                )
-            }
-
-            // AI Playlist entry — taste-built by the server (15 songs)
-            item {
-                WearsicSecondaryPillButton(
-                    label = "AI Playlist",
-                    icon = Icons.Rounded.AutoAwesome,
-                    onClick = { showAiDialog = true },
-                    modifier = Modifier.fillMaxWidth(),
-                    testTag = "ai_playlist_button",
                 )
             }
 
@@ -267,153 +240,6 @@ fun PlaylistsScreen(
                             }
                             innerTextField()
                         },
-                    )
-                }
-            }
-        }
-
-        // AI Playlist creation dialog (full-screen page).
-        if (showAiDialog) {
-            com.wearsic.app.ui.components.WearsicDialogPanel(
-                onDismiss = { showAiDialog = false; onClearAiCreate() },
-                title = "AI Playlist",
-                footer = {
-                    WearsicDialogButton(
-                        label = if (aiCreateState.isLoading) "Creating…" else "Create AI Playlist",
-                        filled = true,
-                        enabled = !aiCreateState.isLoading && aiName.isNotBlank(),
-                        onClick = {
-                            val n = aiName.trim()
-                            if (n.isNotEmpty()) onCreateAiPlaylist(n, aiGenre)
-                        },
-                    )
-                },
-            ) {
-                Text(
-                    text = "15 songs from your taste",
-                    color = LocalFlagshipColors.current.textPrimary,
-                    fontFamily = FlagshipDisplayFont,
-                    fontSize = 12.sp,
-                    fontWeight = FontWeight.SemiBold,
-                    textAlign = TextAlign.Center,
-                )
-                Text(
-                    text = if (aiCreateState.aiUsed) {
-                        "Personalized with your AI provider."
-                    } else {
-                        "AI optional — taste-based without a key."
-                    },
-                    color = wearsicSecondaryText(),
-                    fontSize = 9.sp,
-                    textAlign = TextAlign.Center,
-                )
-                Spacer(modifier = Modifier.height(8.dp))
-                Box(
-                    modifier = Modifier
-                        .fillMaxWidth()
-                        .heightIn(min = 44.dp)
-                        .clip(CircleShape)
-                        .background(Color.Black.copy(alpha = 0.35f))
-                        .border(1.dp, LocalWearsicAccent.current.copy(alpha = 0.4f), CircleShape)
-                        .padding(horizontal = 12.dp, vertical = 6.dp),
-                    contentAlignment = Alignment.CenterStart,
-                ) {
-                    androidx.compose.foundation.text.BasicTextField(
-                        value = aiName,
-                        onValueChange = { aiName = it },
-                        singleLine = true,
-                        textStyle = androidx.compose.ui.text.TextStyle(
-                            color = LocalFlagshipColors.current.textPrimary,
-                            fontFamily = FlagshipBodyFont,
-                            fontSize = 12.sp,
-                        ),
-                        cursorBrush = androidx.compose.ui.graphics.SolidColor(LocalWearsicAccent.current),
-                        modifier = Modifier.fillMaxWidth(),
-                        decorationBox = { inner ->
-                            if (aiName.isEmpty()) {
-                                Text(
-                                    "Playlist name...",
-                                    color = LocalFlagshipColors.current.textMuted,
-                                    fontFamily = FlagshipBodyFont,
-                                    fontSize = 12.sp,
-                                )
-                            }
-                            inner()
-                        },
-                    )
-                }
-                Spacer(modifier = Modifier.height(10.dp))
-                Text(
-                    text = "VIBE",
-                    color = LocalFlagshipColors.current.textMuted,
-                    fontFamily = FlagshipDisplayFont,
-                    fontSize = 9.sp,
-                    fontWeight = FontWeight.Bold,
-                    letterSpacing = 1.sp,
-                )
-                Spacer(modifier = Modifier.height(6.dp))
-                // Short labels keep three chips per row legible inside the
-                // round-safe column; the full vibe is still sent to the server.
-                val vibes = listOf(
-                    "Chill" to "chill",
-                    "Focus" to "focus",
-                    "Gym" to "workout",
-                    "Love" to "love",
-                    "Party" to "party",
-                    "Retro" to "throwback",
-                    "Sad" to "sad",
-                    "Happy" to "happy",
-                    "Jazz" to "jazz",
-                )
-                vibes.chunked(3).forEach { rowVibes ->
-                    Row(
-                        modifier = Modifier.fillMaxWidth(),
-                        horizontalArrangement = Arrangement.spacedBy(6.dp),
-                    ) {
-                        rowVibes.forEach { (label, vibe) ->
-                            val selected = aiGenre == vibe
-                            Box(
-                                modifier = Modifier
-                                    .weight(1f)
-                                    .heightIn(min = 30.dp)
-                                    .clip(CircleShape)
-                                    .background(
-                                        if (selected) LocalWearsicAccent.current
-                                        else LocalFlagshipColors.current.surface
-                                    )
-                                    .border(
-                                        1.dp,
-                                        if (selected) Color.Transparent
-                                        else LocalFlagshipColors.current.hairline,
-                                        CircleShape,
-                                    )
-                                    .wearsicClickable(pressedScale = 0.94f) {
-                                        aiGenre = if (selected) null else vibe
-                                    },
-                                contentAlignment = Alignment.Center,
-                            ) {
-                                Text(
-                                    text = label,
-                                    color = if (selected) {
-                                        LocalFlagshipColors.current.textOnAccent
-                                    } else {
-                                        LocalFlagshipColors.current.textPrimary
-                                    },
-                                    fontSize = 9.sp,
-                                    fontWeight = FontWeight.SemiBold,
-                                    maxLines = 1,
-                                )
-                            }
-                        }
-                    }
-                    Spacer(modifier = Modifier.height(6.dp))
-                }
-                if (aiCreateState.errorMessage != null) {
-                    Text(
-                        text = aiCreateState.errorMessage!!,
-                        color = WearsicError,
-                        fontSize = 10.sp,
-                        textAlign = TextAlign.Center,
                     )
                 }
             }

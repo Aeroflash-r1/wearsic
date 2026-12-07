@@ -30,26 +30,55 @@ import java.util.Base64
  */
 object ReleaseSigner {
 
-    /** True when [signature] is a valid Ed25519 signature of [data] by the
-     *  public key encoded in base64 (raw 32-byte or X.509 DER). */
-    fun verify(data: ByteArray, signature: ByteArray, publicKeyBase64: String): Boolean = try {
+    private val ED25519_X509_HEADER = byteArrayOf(
+        0x30, 0x2a, 0x30, 0x05, 0x06, 0x03, 0x2b, 0x65, 0x70,
+        0x03, 0x21, 0x00,
+    )
+
+    private fun publicKey(publicKeyBase64: String): java.security.PublicKey {
         val raw = Base64.getDecoder().decode(publicKeyBase64)
         val encodedKey = if (raw.size == 32) {
             // Raw 32-byte Ed25519 public key -> wrap in X.509 SubjectPublicKeyInfo.
-            X509EncodedKeySpec(
-                byteArrayOf(
-                    0x30, 0x2a, 0x30, 0x05, 0x06, 0x03, 0x2b, 0x65, 0x70,
-                    0x03, 0x21, 0x00,
-                ) + raw
-            )
+            X509EncodedKeySpec(ED25519_X509_HEADER + raw)
         } else {
             X509EncodedKeySpec(raw)
         }
-        val publicKey = KeyFactory.getInstance("Ed25519").generatePublic(encodedKey)
+        return KeyFactory.getInstance("Ed25519").generatePublic(encodedKey)
+    }
+
+    /** True when [signature] is a valid Ed25519 signature of [data] by the
+     *  public key encoded in base64 (raw 32-byte or X.509 DER). */
+    fun verify(data: ByteArray, signature: ByteArray, publicKeyBase64: String): Boolean = try {
         val verifier = Signature.getInstance("Ed25519")
-        verifier.initVerify(publicKey)
+        verifier.initVerify(publicKey(publicKeyBase64))
         verifier.update(data)
         verifier.verify(signature)
+    } catch (_: Exception) {
+        false
+    }
+
+    /**
+     * Streaming variant for large artifacts (APKs, release ZIPs): the data is
+     * fed to the verifier in bounded chunks instead of being loaded fully
+     * into memory as a ByteArray. Does NOT close [input] (the caller owns it).
+     */
+    fun verify(input: java.io.InputStream, signature: ByteArray, publicKeyBase64: String): Boolean = try {
+        val verifier = Signature.getInstance("Ed25519")
+        verifier.initVerify(publicKey(publicKeyBase64))
+        val buffer = ByteArray(64 * 1024)
+        while (true) {
+            val n = input.read(buffer)
+            if (n < 0) break
+            if (n > 0) verifier.update(buffer, 0, n)
+        }
+        verifier.verify(signature)
+    } catch (_: Exception) {
+        false
+    }
+
+    /** File overload of the streaming [verify]. */
+    fun verify(file: java.io.File, signature: ByteArray, publicKeyBase64: String): Boolean = try {
+        file.inputStream().use { verify(it, signature, publicKeyBase64) }
     } catch (_: Exception) {
         false
     }

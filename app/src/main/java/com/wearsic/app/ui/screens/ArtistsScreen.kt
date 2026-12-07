@@ -1,5 +1,6 @@
 package com.wearsic.app.ui.screens
 import com.wearsic.app.ui.theme.LocalFlagshipColors
+import com.wearsic.app.ui.theme.LocalWearsicAccent
 import com.wearsic.app.ui.theme.FlagshipColors
 import com.wearsic.app.ui.theme.FlagshipDisplayFont
 import com.wearsic.app.ui.theme.FlagshipBodyFont
@@ -28,6 +29,7 @@ import com.wearsic.app.ui.theme.WearsicDimens
 import com.wearsic.app.ui.theme.WearsicSurfaceBorderSubtle
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.rounded.Person
+import androidx.compose.material.icons.rounded.Search
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.getValue
@@ -56,6 +58,7 @@ import com.wearsic.app.ui.components.WearsicEmptyState
 import com.wearsic.app.ui.components.WearsicLibraryTrackRow
 import com.wearsic.app.ui.components.WearsicLoadingState
 import com.wearsic.app.ui.components.WearsicScreenHeader
+import com.wearsic.app.ui.components.WearsicSongRow
 import androidx.compose.ui.graphics.Brush
 import com.wearsic.app.ui.theme.WearsicAppBackground
 import com.wearsic.app.ui.theme.WearsicBodyFont
@@ -75,10 +78,21 @@ fun ArtistsScreen(
     artistsState: ArtistsUiState,
     onRefresh: () -> Unit,
     onPlayArtistSongs: (ArtistGroup, Int) -> Unit,
+    /** Artists from the connected YouTube Music account (empty when off). */
+    accountArtists: List<com.wearsic.app.model.AccountArtist> = emptyList(),
+    onOpenAccountArtist: (com.wearsic.app.model.AccountArtist) -> Unit = {},
+    /**
+     * When connected, a saved-songs artist opens their REAL YouTube Music
+     * catalog (portrait + every song) instead of the local download grouping.
+     */
+    onOpenRealArtist: ((String) -> Unit)? = null,
+    /** Searches YouTube Music for a new artist (null hides the search bar). */
+    onSearchArtist: ((String) -> Unit)? = null,
     modifier: Modifier = Modifier
 ) {
     val listState = rememberScalingLazyListState(initialCenterItemIndex = 0)
     var selected by remember { mutableStateOf<ArtistGroup?>(null) }
+    var artistQuery by remember { mutableStateOf("") }
     val distinctSongs = remember(selected) { selected?.songs?.distinctBy { it.id }.orEmpty() }
 
     LaunchedEffect(Unit) { onRefresh() }
@@ -118,6 +132,69 @@ fun ArtistsScreen(
                 }
             }
 
+            // Search a new artist by name: opens their real YouTube Music
+            // catalog even when they are not in the library yet.
+            if (onSearchArtist != null) {
+                item {
+                    Box(
+                        modifier = Modifier
+                            .fillMaxWidth()
+                            .clip(CircleShape)
+                            .background(LocalFlagshipColors.current.surface)
+                            .border(1.dp, LocalFlagshipColors.current.hairline, CircleShape)
+                            .padding(horizontal = 12.dp, vertical = 6.dp)
+                            .testTag("artist_search_bar"),
+                        contentAlignment = Alignment.CenterStart,
+                    ) {
+                        Row(verticalAlignment = Alignment.CenterVertically) {
+                            Icon(
+                                imageVector = Icons.Rounded.Search,
+                                contentDescription = null,
+                                tint = wearsicSecondaryText(),
+                                modifier = Modifier.size(16.dp),
+                            )
+                            Spacer(modifier = Modifier.width(8.dp))
+                            Box(modifier = Modifier.weight(1f)) {
+                                if (artistQuery.isEmpty()) {
+                                    Text(
+                                        text = "Search artist…",
+                                        color = LocalFlagshipColors.current.textMuted,
+                                        fontSize = 11.sp,
+                                    )
+                                }
+                                androidx.compose.foundation.text.BasicTextField(
+                                    value = artistQuery,
+                                    onValueChange = { artistQuery = it },
+                                    singleLine = true,
+                                    textStyle = androidx.compose.ui.text.TextStyle(
+                                        color = LocalFlagshipColors.current.textPrimary,
+                                        fontFamily = FlagshipBodyFont,
+                                        fontSize = 12.sp,
+                                        fontWeight = FontWeight.SemiBold,
+                                    ),
+                                    cursorBrush = androidx.compose.ui.graphics.SolidColor(
+                                        LocalWearsicAccent.current
+                                    ),
+                                    keyboardOptions = androidx.compose.foundation.text.KeyboardOptions(
+                                        imeAction = androidx.compose.ui.text.input.ImeAction.Search
+                                    ),
+                                    keyboardActions = androidx.compose.foundation.text.KeyboardActions(
+                                        onSearch = {
+                                            val q = artistQuery.trim()
+                                            if (q.isNotEmpty()) {
+                                                onSearchArtist(q)
+                                                artistQuery = ""
+                                            }
+                                        }
+                                    ),
+                                    modifier = Modifier.fillMaxWidth(),
+                                )
+                            }
+                        }
+                    }
+                }
+            }
+
             if (artistsState.isLoading && artistsState.artists.isEmpty()) {
                 item {
                     WearsicLoadingState(label = "Loading artists…")
@@ -142,6 +219,31 @@ fun ArtistsScreen(
                     )
                 }
             } else {
+                if (accountArtists.isNotEmpty()) {
+                    item {
+                        com.wearsic.app.ui.components.WearsicSectionTitle(
+                            label = "YouTube Music",
+                            icon = Icons.Rounded.Person,
+                            iconContentDescription = "Artists from your account"
+                        )
+                    }
+                    items(accountArtists, key = { "acct_artist_${it.id}" }) { artist ->
+                        WearsicSongRow(
+                            title = artist.name,
+                            artist = artist.subtitle ?: "Artist",
+                            artworkUrl = artist.thumbnailUrl,
+                            onClick = { onOpenAccountArtist(artist) },
+                            testTag = "account_artist_${artist.id}"
+                        )
+                    }
+                    item {
+                        com.wearsic.app.ui.components.WearsicSectionTitle(
+                            label = "From your saved songs",
+                            icon = Icons.Rounded.Person,
+                            iconContentDescription = "Artists from saved songs"
+                        )
+                    }
+                }
                 items(artistsState.artists, key = { it.name }) { artist ->
                     val cardShape = RoundedCornerShape(WearsicDimens.CardRadius)
                     Box(
@@ -150,7 +252,10 @@ fun ArtistsScreen(
                             .clip(cardShape)
                             .background(LocalFlagshipColors.current.canvas) // OLED black — battery friendly
                             .border(1.dp, LocalFlagshipColors.current.hairline, cardShape)
-                            .wearsicClickable { selected = artist }
+                            .wearsicClickable {
+                                val openReal = onOpenRealArtist
+                                if (openReal != null) openReal(artist.name) else selected = artist
+                            }
                             .padding(horizontal = 12.dp, vertical = 10.dp)
                             .testTag("artist_${artist.name}")
                     ) {

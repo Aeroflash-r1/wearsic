@@ -22,5 +22,10 @@ sealed class Screen(val route: String) {
             "playlist/${Uri.encode(id)}/${Uri.encode(name)}"
     }
     data object Artists : Screen("artists")
+    data object ArtistDetail : Screen("artist/{id}/{name}") {
+        fun createRoute(id: String, name: String): String =
+            "artist/${Uri.encode(id)}/${Uri.encode(name)}"
+    }
     data object MadeForYou : Screen("made-for-you")
+    data object Account : Screen("account")
 }

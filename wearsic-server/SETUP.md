@@ -60,24 +60,26 @@ additive.
 
 - **Search.** YouTube Music comes first because it has official titles,
   artists, durations and directly playable video ids. NewPipeExtractor's
-  general search only runs if YouTube Music is unreachable. Streams for the
-  top results are resolved in the background so taps start fast.
-- **Stream resolution.** The iOS-spoofed client is tried first, with the
-  default client as fallback. A client that returns nothing playable also
-  falls through, since the two parse stream tables differently.
-  `setFetchIosClient` is process-global, so it's treated as a per-process
-  epoch: set once, never reset per call, and flipped only when a resolve comes
-  back empty (with a 30-second cooldown). There's no global mutex, so
-  extractions run concurrently. Background warms are lean-only and never enter
-  the extractor.
+  general search runs only as the slow rescue when the YouTube Music shelves
+  produced nothing usable. Streams for the top results are resolved in the
+  background so taps start fast.
+- **Stream resolution.** The lean VISIONOS client is the wall-safe primary
+  (it needs the session visitor id); IOS and ANDROID_VR are queried in
+  parallel as independent rotation sources, and a configured cookie unlocks
+  the rest. `setFetchIosClient` is process-global, so it's treated as a
+  per-process epoch: set once, never reset per call, and flipped only when a
+  resolve comes back empty (with a 30-second cooldown). There's no global
+  mutex, so extractions run concurrently. Background warms are lean-only and
+  never enter the extractor.
 - **Audio.** AAC-LC around 128 kbps is preferred because the watch's SoC
   decodes it in hardware. The rare Opus/WebM-only track is transcoded by
   ffmpeg on the server. If ffmpeg is missing, the response is a 503 that says
   to run `pkg install ffmpeg`; availability is re-probed while the server
   runs, so installing it later heals without a restart.
 - **HTTP.** NewPipeExtractor's `Downloader` and every other outbound call
-  share one tuned Ktor CIO client (12 s request timeout, 20 s socket timeout,
-  20 connections). The stock CIO client has no timeouts at all.
+  share one tuned Ktor CIO client (12 s connect timeout, 20 s request and
+  socket timeouts, 20 connections). The stock CIO client has no timeouts at
+  all.
 - **Compression and caching.** JSON responses are gzipped when the content
   type is on the allow-list and the body is at least 512 bytes; audio is never
   recompressed. GET read paths send `Cache-Control: private, max-age=300` for
@@ -105,9 +107,11 @@ additive.
   120/min with a burst of 60, sized for playback rather than browsing. Warmups
   and metadata have their own buckets, so an open server isn't a free YouTube
   proxy.
-- Everything else (routes, response shapes, `TrackDto` fields, the
-  `videoId == "*"` delete-whole-playlist behaviour) matches `API_CONTRACT.md`,
-  so the Android client needs no changes.
+- Everything else (routes, response shapes, `TrackDto` fields) matches
+  `API_CONTRACT.md`, so the Android client needs no changes. The
+  delete-whole-playlist `videoId == "*"` sentinel still exists inside
+  `Database.deletePlaylistTrack` for internal callers, but the HTTP route
+  rejects `*` with `400`.
 
 ## Extractor hotfix
 

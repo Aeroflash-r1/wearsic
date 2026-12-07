@@ -7,8 +7,8 @@ works the same on any Linux machine.
 ## What you need
 
 Termux, preferably the F-Droid build, and about 200 MB of free space. The
-installer brings in Java, curl, unzip and openssl, plus ffmpeg when a track
-needs transcoding. You don't have to install those yourself.
+installer brings in Java, curl, unzip and openssl. ffmpeg is optional: install
+it (`pkg install ffmpeg`) only if a track needs transcoding to AAC.
 
 ## Install
 
@@ -29,8 +29,8 @@ wearsic url
 That prints the LAN address and API key to use on the watch.
 
 If you don't want to pipe a script into bash, download
-`wearsic-server-v1.0.2.sh` from the releases page and run it with
-`./wearsic-server.sh install`.
+`wearsic-server-v1.0.5.sh` from the releases page, make it executable and run
+`./wearsic-server-v1.0.5.sh install`.
 
 ## Everyday commands
 
@@ -44,9 +44,16 @@ wearsic logs     # follow the log
 wearsic update   # latest release, verified, with rollback
 ```
 
-The server listens on `0.0.0.0:8080` by default. `PORT=9000 wearsic start`
-changes it for one run, and `wearsic port 9000` saves it to `.env` for next
-time. The tunnel commands and `wearsic url` read the same setting.
+The installer generates an API key, so the server listens on `0.0.0.0:8080`
+and the watch on your Wi-Fi can reach it. An OPEN server (no key) binds
+`127.0.0.1` only unless you opt in with
+`WEARSIC_ALLOW_UNAUTHENTICATED_LAN=1`. `PORT=9000 wearsic start` changes the
+port for one run, and `wearsic port 9000` saves it to `.env` for next time.
+The tunnel commands and `wearsic url` read the same setting.
+
+If `wearsic url` can't detect your address (Android hides network interfaces
+from apps), read it from Settings → Wi-Fi and save it with
+`wearsic ip 192.168.x.y`.
 
 ## Pairing the watch
 
@@ -59,32 +66,41 @@ To skip the typing, connect adb and run:
 wearsic pair
 ```
 
+If no watch is connected yet, `wearsic connect` finds it over wireless
+debugging first (asking for the on-watch pairing code when needed).
+
 It writes `wearsic-pairing.env` into the app's external files directory. The
 app applies the file on its next launch and deletes it.
 
 To install a release APK over adb:
 
 ```bash
-wearsic sideload v1.0.4
+wearsic sideload v1.0.5
 ```
 
 `wearsic status` shows the running version, so you can confirm the update:
 
 ```
-│   version     v1.0.4   │
+│   version     v1.0.5   │
 ```
 
 ## Reaching it from outside the LAN
 
-A Cloudflare tunnel gives you a public HTTPS URL:
+A Cloudflare front door gives you a permanent public HTTPS URL: a Worker
+(`wearsic-cloudflare-worker.js`) sits in front of a Quick Tunnel and proxies to
+the engine.
 
 ```bash
 wearsic cloudflare
 ```
 
+It deploys the Worker, points it at the current tunnel, and prints the
+permanent address plus the API key for the watch. Because the tunnel connects
+from the phone itself, set `WEARSIC_TRUST_PROXY=1` in `.env` if you want rate
+limits bucketed by the real client address rather than the loopback peer.
+
 Tailscale is the quieter option. Install it on the phone, then use the
-Tailscale IP (or the `--ts` flag) in the watch settings. The server stays on
-the private mesh.
+Tailscale IP in the watch settings. The server stays on the private mesh.
 
 ## When YouTube asks for a cookie
 

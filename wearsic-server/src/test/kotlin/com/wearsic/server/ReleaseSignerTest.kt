@@ -52,6 +52,44 @@ class ReleaseSignerTest {
     }
 
     @Test
+    fun `streaming verification matches the byte-array variant`() {
+        val pair = ReleaseSigner.generateKeyPair()
+        val pubB64 = ReleaseSigner.publicKeyBase64(pair)
+        val data = ByteArray(200_000) { (it * 31).toByte() }
+        val pem = "-----BEGIN PRIVATE KEY-----\n" +
+            Base64.getEncoder().encodeToString(pair.private.encoded) +
+            "\n-----END PRIVATE KEY-----"
+        val sig = ReleaseSigner.sign(data, pem)
+
+        assertTrue(ReleaseSigner.verify(java.io.ByteArrayInputStream(data), sig, pubB64))
+        assertFalse(
+            ReleaseSigner.verify(
+                java.io.ByteArrayInputStream(data.copyOf().apply { this[100] = 0 }),
+                sig,
+                pubB64,
+            )
+        )
+        // The streaming overload must not close a caller-owned stream.
+        var closed = false
+        val stream = object : java.io.ByteArrayInputStream(data) {
+            override fun close() {
+                closed = true
+                super.close()
+            }
+        }
+        ReleaseSigner.verify(stream, sig, pubB64)
+        assertFalse(closed, "caller-owned stream must stay open")
+
+        val file = java.nio.file.Files.createTempFile("wearsic-signer", ".bin").toFile()
+        try {
+            file.writeBytes(data)
+            assertTrue(ReleaseSigner.verify(file, sig, pubB64))
+        } finally {
+            file.delete()
+        }
+    }
+
+    @Test
     fun `embedded production public key is a well-formed raw Ed25519 key`() {
         val raw = Base64.getDecoder().decode(EngineUpdater.PUBLIC_KEY_BASE64)
         assertTrue(raw.size == 32, "pinned public key must be raw 32 bytes")

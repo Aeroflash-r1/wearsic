@@ -60,6 +60,11 @@ fun WearsicHubScreen(
     failoverServerName: String?,
     offlineReason: String? = null,
     offlineDownloads: List<Track>,
+    /** YouTube Music home picks: when non-empty they replace the engine
+     *  recommendations inside the EXISTING "New for you" section. */
+    accountRecommendations: List<Track> = emptyList(),
+    /** Refresh for the "New for you" shelf (account or engine). */
+    onRefreshPicks: (() -> Unit)? = null,
     favoriteTrackIds: Set<String>,
     onPlay: (List<Track>, Int) -> Unit,
     onPlayFavorites: () -> Unit,
@@ -120,7 +125,11 @@ fun WearsicHubScreen(
                 when (page) {
                     0 -> HomeScreen(
                         recentTracks = recentTracks,
-                        recommendationsState = recommendationsState,
+                        recommendationsState = if (accountRecommendations.isNotEmpty()) {
+                            recommendationsState.copy(tracks = accountRecommendations)
+                        } else {
+                            recommendationsState
+                        },
                         favorites = favoritesState.tracks,
                         isServerReachable = serverReachable,
                         offlineReason = offlineReason,
@@ -141,7 +150,8 @@ fun WearsicHubScreen(
                         onOpenAlbums = onOpenAlbums,
                         onOpenArtists = onOpenArtists,
                         onOpenFavorites = onOpenFavorites,
-                        offlineDownloads = offlineDownloads
+                        onRefreshPicks = onRefreshPicks,
+                        offlineDownloads = offlineDownloads,
                     )
 
                     1 -> SearchScreen(

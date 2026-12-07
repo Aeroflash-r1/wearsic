@@ -258,6 +258,16 @@ class LibraryViewModel(application: Application) : AndroidViewModel(application)
         }
     }
 
+    /** Explicit write used when the heart's truth is the union of local
+     *  favorites and YouTube likes: toggle would flip the wrong way for a
+     *  song that is only liked on YouTube. */
+    fun setFavorite(track: Track, favorite: Boolean) {
+        viewModelScope.launch {
+            if (favorite) favoriteRepository.addFavorite(track)
+            else favoriteRepository.removeFavorite(track.id)
+        }
+    }
+
     fun removeFavorite(trackId: String) {
         viewModelScope.launch {
             favoriteRepository.removeFavorite(trackId)
@@ -392,9 +402,29 @@ class LibraryViewModel(application: Application) : AndroidViewModel(application)
 
     private var detailJob: Job? = null
 
-    fun loadPlaylistTracks(playlistId: String) {
+    // Playlist id -> tracks. An album opened from an artist used to re-hit
+    // YouTube every single time it was re-opened; this makes a repeat open
+    // instant. Cleared per playlist whenever its contents change.
+    private val playlistTrackCache = mutableMapOf<String, List<Track>>()
+
+    fun loadPlaylistTracks(playlistId: String, forceRefresh: Boolean = false) {
         val current = _playlistDetailState.value
         if (current.playlistId == playlistId && (current.isLoading || current.errorMessage == null)) return
+
+        if (!forceRefresh) {
+            val cached = playlistTrackCache[playlistId]
+            if (cached != null) {
+                detailJob?.cancel()
+                _playlistDetailState.value = PlaylistDetailUiState(
+                    playlistId = playlistId,
+                    tracks = cached,
+                    isLoading = false
+                )
+                return
+            }
+        } else {
+            playlistTrackCache.remove(playlistId)
+        }
 
         detailJob?.cancel()
         detailJob = viewModelScope.launch {
@@ -411,6 +441,7 @@ class LibraryViewModel(application: Application) : AndroidViewModel(application)
             }
             result.onSuccess { tracks ->
                 if (_playlistDetailState.value.playlistId != playlistId) return@onSuccess
+                playlistTrackCache[playlistId] = tracks
                 _playlistDetailState.update {
                     it.copy(playlistId = playlistId, tracks = tracks, isLoading = false, errorMessage = null)
                 }
@@ -427,6 +458,7 @@ class LibraryViewModel(application: Application) : AndroidViewModel(application)
         viewModelScope.launch {
             val result = musicRepository.removeTrackFromPlaylist(playlistId, trackId)
             result.onSuccess {
+                playlistTrackCache.remove(playlistId)
                 _playlistDetailState.update { current ->
                     current.copy(
                         tracks = current.tracks.filterNot { it.id == trackId },
@@ -482,6 +514,8 @@ class LibraryViewModel(application: Application) : AndroidViewModel(application)
     fun addToPlaylist(playlistId: String, track: Track) {
         viewModelScope.launch {
             musicRepository.addTrackToPlaylist(playlistId, track)
+            // The playlist now has a new row: don't serve the old cache.
+            playlistTrackCache.remove(playlistId)
         }
     }
 

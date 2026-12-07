@@ -88,7 +88,7 @@ class AudioProxyLengthProbeTest {
         val dbFile = Files.createTempFile("wearsic-probe", ".db").toFile().apply { deleteOnExit() }
         val client = HttpClient(CIO)
         val transcoder = Transcoder(client, availability = false)
-        val audioProxy = AudioProxy(gateway, client, transcoder)
+        val audioProxy = AudioProxy(gateway, client, transcoder, upstreamGuard = UpstreamUrlGuard(allowPrivateForTests = true))
         val orchestrator = MetadataSearchOrchestrator(
             metadata = object : MetadataSource {
                 override suspend fun searchSongs(query: String, limit: Int) = emptyList<YtmTrack>()

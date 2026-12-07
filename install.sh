@@ -109,25 +109,25 @@ die()  { shim_clear_live; shim_cursor_show; printf "${C_TAG}[wearsic]${C_RESET} 
 # than a blinking highlight. The band leaves the text on the right and
 # re-enters on the left, so the loop is seamless.
 #
-#   base      #8A8A85  (138, 138, 133)
-#   highlight #C9C9C3  (201, 201, 195)
+#   base      #A4A49E  (164, 164, 158)
+#   highlight #FAF9FF  (250, 249, 255)
 #
-# One pass takes ~2.0s; every frame is redrawn in place every ~90ms. More
-# frames per pass (22) and a wider band (40%) make the wave read as a smooth,
+# One pass takes ~1.2s; every frame is redrawn in place every ~60ms. More
+# frames per pass (20) and a wide band (38%) make the wave read as a smooth,
 # continuous glide instead of a stepping/blinking highlight. On a 256-colour
-# terminal the blend is approximated with the gray ramp (245 → 253).
+# terminal the blend is approximated with the gray ramp (247 → 255).
 # NO_COLOR, a non-TTY stdout and TERM=dumb turn it off, and the cursor is
 # always restored (normal exit, error, or Ctrl+C).
 #
 # This block is byte-identical in `wearsic` and `install.sh`: the installer is
 # a standalone bootstrap script that cannot source the CLI.
 # tests/shimmer-test.sh fails when the two copies drift apart.
-SHIM_BASE_R=138; SHIM_BASE_G=138; SHIM_BASE_B=133
-SHIM_HI_R=201;   SHIM_HI_G=201;   SHIM_HI_B=195
-SHIM_256_BASE=245; SHIM_256_HI=253
-SHIM_FRAME_S=0.09
-SHIM_LOOP_FRAMES=22
-SHIM_BAND_PCT=40
+SHIM_BASE_R=164; SHIM_BASE_G=164; SHIM_BASE_B=158
+SHIM_HI_R=250;   SHIM_HI_G=249;   SHIM_HI_B=255
+SHIM_256_BASE=247; SHIM_256_HI=255
+SHIM_FRAME_S=0.06
+SHIM_LOOP_FRAMES=20
+SHIM_BAND_PCT=38
 SHIM_ESC="$(printf '\033')"
 SHIM_DEPTH=0
 SHIM_CURSOR_HIDDEN=0
@@ -205,7 +205,7 @@ shim_blend_rgb() { # $1 = 0..100 → "r g b"
     $(( SHIM_BASE_B + (SHIM_HI_B - SHIM_BASE_B) * t / 100 ))
 }
 
-# The same blend on the 256-colour gray ramp (245 ≈ #8A8A85, 253 ≈ #C9C9C3).
+# The same blend on the 256-colour gray ramp (247 ≈ #A4A49E, 255 ≈ #FAF9FF).
 shim_blend_256() { # $1 = 0..100 → palette index
   printf '%s' $(( SHIM_256_BASE + (SHIM_256_HI - SHIM_256_BASE) * $1 / 100 ))
 }
@@ -248,7 +248,7 @@ shim_width() { # room for the live line
   printf '%s' $(( w - 4 ))
 }
 
-# Draw the live line, replacing whatever is on the current line. The 22
+# Draw the live line, replacing whatever is on the current line. The 20
 # gradient frames are computed ONCE per label (cached) — per-tick work is a
 # single frame print, so the text shimmer stays smooth on a phone even with
 # a long label (previously every frame re-rendered each character).
@@ -797,9 +797,9 @@ shim_stage_end() { # $1 = ok|fail, $2 = detail (optional)
     shim_cursor_show
   fi
   if [ "$kind" = "ok" ]; then
-    printf '  %s✓%s %s%s%s' "$SHIM_OK" "$SHIM_RESET" "$SHIM_DIM" "$SHIM_STAGE_NAME" "$SHIM_RESET"
+    printf '  %s✓%s %s' "$SHIM_OK" "$SHIM_RESET" "$SHIM_STAGE_NAME"
   else
-    printf '  %s✗%s %s%s%s' "$SHIM_ERR" "$SHIM_RESET" "$SHIM_DIM" "$SHIM_STAGE_NAME" "$SHIM_RESET"
+    printf '  %s✗%s %s' "$SHIM_ERR" "$SHIM_RESET" "$SHIM_STAGE_NAME"
   fi
   if [ -n "$detail" ]; then
     printf '  %s%s%s' "$SHIM_DIM" "$detail" "$SHIM_RESET"

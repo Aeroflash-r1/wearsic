@@ -16,6 +16,7 @@ import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.Spacer
+import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.height
 import androidx.compose.foundation.layout.padding
@@ -104,8 +105,10 @@ fun WearsicSongRow(
             .fillMaxWidth()
             // Rows enter with the list, not every time lazy scrolling recycles them.
             .clip(cardShape)
-            .background(LocalFlagshipColors.current.canvas) // OLED black — battery friendly
-            .border(1.dp, LocalFlagshipColors.current.hairline, cardShape)
+            // Grouped-list fill instead of an outlined black box: the Apple
+            // Music-watch rhythm is cards on OLED black, not floating borders.
+            .background(LocalFlagshipColors.current.surfaceHigh)
+            .border(1.dp, LocalFlagshipColors.current.glassBorder.copy(alpha = 0.5f), cardShape)
             .wearsicClickable(pressedScale = 0.975f, onLongClick = onLongClick, onClick = onClick)
             .padding(horizontal = 12.dp, vertical = 12.dp)
             .testTag(testTag)
@@ -173,15 +176,29 @@ fun WearsicSongRowArtwork(
                 .size(requestPx)
                 .build()
         }
-        AsyncImage(
-            model = request,
-            contentDescription = contentDescription,
-            contentScale = ContentScale.Crop,
+        // The note sits BEHIND the image: a failed/slow thumbnail degrades to
+        // the placeholder instead of an empty hole in the row.
+        Box(
             modifier = modifier
                 .size(size)
                 .clip(shape)
-                .then(ring)
-        )
+                .background(LocalFlagshipColors.current.surfaceHigh)
+                .then(ring),
+            contentAlignment = Alignment.Center
+        ) {
+            Icon(
+                imageVector = Icons.Rounded.MusicNote,
+                contentDescription = null,
+                tint = LocalWearsicAccent.current,
+                modifier = Modifier.size(20.dp)
+            )
+            AsyncImage(
+                model = request,
+                contentDescription = contentDescription,
+                contentScale = ContentScale.Crop,
+                modifier = Modifier.fillMaxSize()
+            )
+        }
     } else {
         Box(
             modifier = modifier

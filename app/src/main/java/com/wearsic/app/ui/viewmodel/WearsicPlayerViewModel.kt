@@ -18,6 +18,7 @@ import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.flow.SharingStarted
 import kotlinx.coroutines.flow.StateFlow
 import kotlinx.coroutines.flow.asStateFlow
+import kotlinx.coroutines.flow.collect
 import kotlinx.coroutines.flow.first
 import kotlinx.coroutines.flow.stateIn
 import kotlinx.coroutines.flow.update
@@ -45,6 +46,7 @@ class WearsicPlayerViewModel(
     val downloadsViewModel: DownloadsViewModel
     val settingsViewModel: SettingsViewModel
     val lyricsViewModel: LyricsViewModel
+    val accountViewModel: AccountViewModel
 
     // Legacy properties for backward compatibility
     val uiState: StateFlow<PlaybackUiState> get() = playbackViewModel.uiState
@@ -82,10 +84,23 @@ class WearsicPlayerViewModel(
     private val _sleepSetMinutes = MutableStateFlow(0)
     private var sleepJob: Job? = null
 
-    // Server truth for hearts: refreshed from GET /api/favorites, applied to
-    // every track entering a queue and to the current track on change.
+    // Truth for hearts: local favorites plus the connected account's YouTube
+    // likes. The two are one set in the UI — a song liked anywhere shows a
+    // filled heart, and toggling it writes both sides.
     @Volatile
     private var favoriteIds: Set<String> = emptySet()
+    @Volatile
+    private var localFavoriteIds: Set<String> = emptySet()
+    @Volatile
+    private var accountLikedIds: Set<String> = emptySet()
+
+    private fun rebuildFavoriteIds() {
+        favoriteIds = localFavoriteIds + accountLikedIds
+        val current = playbackViewModel.uiState.value.currentTrack
+        if (current.id.isNotBlank()) {
+            playbackViewModel.setCurrentTrackFavorite(current.id in favoriteIds)
+        }
+    }
 
     init {
         val container = (getApplication<WearsicApp>()).container
@@ -96,11 +111,55 @@ class WearsicPlayerViewModel(
         downloadsViewModel = DownloadsViewModel(application)
         settingsViewModel = SettingsViewModel(application)
         lyricsViewModel = LyricsViewModel(application)
+        accountViewModel = AccountViewModel(application)
 
         // Sync auto-cache limit to download manager
         viewModelScope.launch {
             settingsViewModel.offlineLimit.collect { limit ->
                 downloadsViewModel.setMaxAutoCachedTracks(limit.coerceIn(5, 200))
+            }
+        }
+
+        // Keep the opt-in preference hot: its StateFlow stops collecting when
+        // Settings closes (WhileSubscribed), which would silently reset the
+        // value the playback hook below reads.
+        viewModelScope.launch { settingsViewModel.shareListening.collect { } }
+
+        // Opt-in personalization: YouTube's API accepts no raw play history,
+        // so what we CAN send is a like. After 45 s of real playback (a skip
+        // never counts), the song is liked on the account when the Settings
+        // option is on - YouTube's recommendations learn from that.
+        viewModelScope.launch {
+            val reported = HashSet<String>()
+            var pending: Job? = null
+            var timingTrackId: String? = null
+            playbackViewModel.uiState.collect { state ->
+                val track = state.currentTrack
+                // A pause cancels the timer: only continuous listening counts.
+                if (!state.isPlaying) {
+                    pending?.cancel()
+                    pending = null
+                    timingTrackId = null
+                    return@collect
+                }
+                if (track.id.isBlank() || track.id in reported) return@collect
+                // The player emits on every position/buffer tick: restart the
+                // timer ONLY when the song changes, or it would never elapse.
+                if (track.id == timingTrackId) return@collect
+                pending?.cancel()
+                timingTrackId = track.id
+                pending = launch {
+                    delay(45_000)
+                    val now = playbackViewModel.uiState.value
+                    if (now.currentTrack.id == track.id && now.isPlaying &&
+                        settingsViewModel.shareListening.value &&
+                        accountViewModel.uiState.value.status?.connected == true &&
+                        accountViewModel.rate(track.id, "LIKE")
+                    ) {
+                        reported.add(track.id)
+                    }
+                    timingTrackId = null
+                }
             }
         }
 
@@ -204,11 +263,17 @@ class WearsicPlayerViewModel(
         viewModelScope.launch {
             libraryViewModel.refreshFavorites()
             libraryViewModel.favoritesState.collect { fav ->
-                favoriteIds = fav.tracks.map { it.id }.toSet()
-                val current = playbackViewModel.uiState.value.currentTrack
-                if (current.id.isNotBlank()) {
-                    playbackViewModel.setCurrentTrackFavorite(current.id in favoriteIds)
-                }
+                localFavoriteIds = fav.tracks.map { it.id }.toSet()
+                rebuildFavoriteIds()
+            }
+        }
+
+        // The account's liked songs are the other half of the same heart: a
+        // song liked in YouTube Music (on any device) fills the Wearsic heart.
+        viewModelScope.launch {
+            accountViewModel.uiState.collect { account ->
+                accountLikedIds = account.likedTracks.map { it.id }.toSet()
+                rebuildFavoriteIds()
             }
         }
     }
@@ -494,6 +559,24 @@ class WearsicPlayerViewModel(
         libraryViewModel.removeFavorite(trackId)
     }
 
+    /**
+     * Removes a song from the unified Favorites list: local store first, and
+     * the YouTube like too when an account powers the list. Keeping both in
+     * step means a song removed here stays removed on the next refresh.
+     */
+    fun removeFavoriteEverywhere(trackId: String) {
+        viewModelScope.launch {
+            if (accountViewModel.uiState.value.status?.connected == true) {
+                accountViewModel.editPlaylist(
+                    playlistId = "account:liked",
+                    action = "remove",
+                    videoIds = listOf(trackId),
+                )
+            }
+            libraryViewModel.removeFavorite(trackId)
+        }
+    }
+
     fun refreshLibrary() {
         libraryViewModel.refreshLibrary()
     }
@@ -599,7 +682,11 @@ class WearsicPlayerViewModel(
         // are watched-local by design.
         viewModelScope.launch {
             try {
-                libraryViewModel.toggleFavorite(track)
+                if (!writeAccountRating(track, targetFavorite)) {
+                    playbackViewModel.setCurrentTrackFavorite(!targetFavorite)
+                    return@launch
+                }
+                libraryViewModel.setFavorite(track, targetFavorite)
             } finally {
                 favoriteTogglesInFlight.remove(track.id)
             }
@@ -616,11 +703,25 @@ class WearsicPlayerViewModel(
         if (!favoriteTogglesInFlight.add(track.id)) return // toggle already running
         viewModelScope.launch {
             try {
-                libraryViewModel.toggleFavorite(track)
+                val targetFavorite = track.id !in favoriteIds
+                if (!writeAccountRating(track, targetFavorite)) return@launch
+                libraryViewModel.setFavorite(track, targetFavorite)
             } finally {
                 favoriteTogglesInFlight.remove(track.id)
             }
         }
+    }
+
+    /**
+     * When a YouTube Music account is connected the heart is ALSO the YouTube
+     * like: write it first and report whether YouTube accepted it. Without an
+     * account this is a no-op returning true (pure Wearsic favourite).
+     */
+    private suspend fun writeAccountRating(track: Track, favorite: Boolean): Boolean {
+        if (accountViewModel.uiState.value.status?.connected != true) return true
+        val ok = accountViewModel.rate(track.id, if (favorite) "LIKE" else "INDIFFERENT")
+        if (!ok) accountViewModel.reportError("YouTube did not accept the like")
+        return ok
     }
 
     // ============================================================================

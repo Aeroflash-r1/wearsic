@@ -10,6 +10,7 @@ import androidx.compose.ui.test.onNodeWithTag
 import androidx.compose.ui.test.performClick
 import com.wearsic.app.data.db.DownloadState
 import com.wearsic.app.data.db.WearsicDownloadEntity
+import com.wearsic.app.model.AccountMix
 import com.wearsic.app.model.Album
 import com.wearsic.app.model.ArtistGroup
 import com.wearsic.app.model.PlaybackUiState
@@ -435,6 +436,26 @@ class ScreenGalleryTest {
             onStartRadio = {},
             onShuffleFavorites = {},
             onRefreshRecommendations = {}
+        )
+    }
+
+    @Test
+    fun mix_tab_with_account_mixes() = shoot("23b-mix-account") {
+        MixScreen(
+            recommendationsState = RecommendationsUiState(),
+            favorites = emptyList(),
+            recentTracks = emptyList(),
+            radioState = RadioState.Idle,
+            onPlay = { _, _ -> },
+            onStartRadio = {},
+            onRefreshRecommendations = {},
+            accountMixes = listOf(
+                AccountMix("RDAMVM1", "My Supermix", "All your favorites"),
+                AccountMix("RDAMVM2", "Discover Mix", "New finds for you"),
+                AccountMix("RDAMVM3", "Energy Mix", "Upbeat tracks"),
+                AccountMix("RDAMVM4", "Chill Mix", "Relaxed vibes"),
+                AccountMix("RDAMVM5", "Focus Mix", "Deep work")
+            )
         )
     }
 

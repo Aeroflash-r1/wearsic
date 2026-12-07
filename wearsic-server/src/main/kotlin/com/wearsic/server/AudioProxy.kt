@@ -1,6 +1,7 @@
 package com.wearsic.server
 
 import io.ktor.client.HttpClient
+import io.ktor.client.plugins.HttpRedirect
 import io.ktor.client.request.header
 import io.ktor.client.request.prepareGet
 import io.ktor.client.statement.bodyAsChannel
@@ -51,6 +52,88 @@ private val DEAD_URL_STATUSES = setOf(403, 404, 410)
  */
 internal const val STREAM_CHUNK_BYTES = 64 * 1024
 
+/**
+ * SSRF guard for upstream CDN URLs.
+ *
+ * The audio proxy fetches whatever URL the extractor resolved, and follows
+ * HTTP redirects. Without a check, a malicious/buggy extraction result (or a
+ * redirect) could point the server at `http://127.0.0.1:8080/admin`, a
+ * link-local metadata service or any RFC1918 host and proxy the bytes back
+ * to the caller.
+ *
+ * Policy: https only, and every resolved address must be public. Loopback,
+ * link-local (169.254/16, fe80::/10), RFC1918 and IPv6 ULA are refused.
+ * Host decisions are cached briefly so a per-chunk range request does not
+ * pay a DNS lookup each time.
+ *
+ * [allowPrivateForTests] exists solely for the loopback origins the proxy
+ * tests stream from; production wiring always uses the default.
+ */
+class UpstreamUrlGuard internal constructor(
+    private val allowPrivateForTests: Boolean = false,
+    private val resolve: (String) -> Array<java.net.InetAddress> = {
+        java.net.InetAddress.getAllByName(it)
+    },
+) {
+    private data class Decision(val atMillis: Long, val allowed: Boolean)
+
+    private val decisions = java.util.concurrent.ConcurrentHashMap<String, Decision>()
+
+    fun isAllowed(url: String): Boolean {
+        val uri = runCatching { java.net.URI(url) }.getOrNull() ?: return false
+        val scheme = uri.scheme?.lowercase() ?: return false
+        val host = uri.host?.lowercase() ?: return false
+        if (scheme != "https" && scheme != "http") return false
+        if (allowPrivateForTests) return true
+        // Plain http is never acceptable for a public CDN: the resolved URL
+        // carries session-bound tokens and must not travel in the clear.
+        if (scheme != "https") return false
+        val now = System.currentTimeMillis()
+        decisions[host]?.let { if (now - it.atMillis < DECISION_TTL_MS) return it.allowed }
+        val allowed = try {
+            resolve(host).all { isPublicAddress(it) }
+        } catch (_: Exception) {
+            false
+        }
+        decisions[host] = Decision(now, allowed)
+        return allowed
+    }
+
+    /** Throws when [url] is not a safe upstream target. */
+    fun requireAllowed(url: String) {
+        if (!isAllowed(url)) {
+            throw java.io.IOException("Blocked unsafe upstream URL: ${safeForLog(url)}")
+        }
+    }
+
+    private fun safeForLog(url: String): String =
+        runCatching {
+            val uri = java.net.URI(url)
+            "${uri.scheme}://${uri.host}${uri.path?.take(80) ?: ""}"
+        }.getOrDefault("<unparseable>")
+
+    companion object {
+        private const val DECISION_TTL_MS = 60_000L
+
+        /** Public, routable address (not loopback/link-local/private/ULA). */
+        fun isPublicAddress(address: java.net.InetAddress): Boolean {
+            if (address.isAnyLocalAddress ||
+                address.isLoopbackAddress ||
+                address.isLinkLocalAddress ||
+                address.isSiteLocalAddress ||
+                address.isMulticastAddress
+            ) {
+                return false
+            }
+            // IPv6 unique-local fc00::/7 (isSiteLocalAddress only covers the
+            // deprecated fec0::/10 range).
+            val bytes = address.address
+            if (bytes.size == 16 && (bytes[0].toInt() and 0xfe) == 0xfc) return false
+            return true
+        }
+    }
+}
+
 class AudioProxy(
     private val extractor: YoutubeMetadataClient,
     private val client: HttpClient,
@@ -61,9 +144,27 @@ class AudioProxy(
      * instead of the size being an unverified constant.
      */
     internal val chunkBytes: Int = STREAM_CHUNK_BYTES,
+    /** SSRF guard for every upstream URL this proxy opens. */
+    internal val upstreamGuard: UpstreamUrlGuard = UpstreamUrlGuard(),
 ) {
 
     private val logger = LoggerFactory.getLogger(AudioProxy::class.java)
+
+    init {
+        // Redirects are followed by Ktor's HttpRedirect plugin. Its event is
+        // raised BEFORE the redirect is followed, so throwing here aborts the
+        // hop: a CDN redirect can never silently re-target a private address
+        // (the initial URL was already checked, but the Location was not).
+        client.monitor.subscribe(HttpRedirect.Plugin.HttpResponseRedirect) { response ->
+            val location = response.headers[HttpHeaders.Location] ?: return@subscribe
+            val base = runCatching { java.net.URI(response.call.request.url.toString()) }.getOrNull()
+                ?: return@subscribe
+            val target = runCatching { base.resolve(location) }.getOrNull() ?: return@subscribe
+            if (!upstreamGuard.isAllowed(target.toString())) {
+                throw java.io.IOException("Blocked unsafe upstream redirect")
+            }
+        }
+    }
 
     /** Hosts the fire-and-forget prefetch warm probes (never joined). */
     private val warmScope = CoroutineScope(SupervisorJob() + Dispatchers.IO)
@@ -77,8 +178,9 @@ class AudioProxy(
      * stream path has its own rotation/self-healing).
      */
     fun warmUpstream(videoId: String, url: String) {
-        if (!url.startsWith("https://")) return
         warmScope.launch {
+            // Resolve/validate off the caller's thread: DNS may block.
+            if (!upstreamGuard.isAllowed(url)) return@launch
             val startedAt = System.currentTimeMillis()
             try {
                 withTimeoutOrNull(WARM_UPSTREAM_TIMEOUT_MS) {
@@ -154,6 +256,18 @@ class AudioProxy(
             return
         }
 
+        // SSRF boundary: the resolved CDN URL (and every redirect/refresh it
+        // leads to) must point at a public https host. Loopback, link-local
+        // and RFC1918/ULA targets are refused before any request is opened.
+        if (!upstreamGuard.isAllowed(target.url)) {
+            logger.warn("Blocked unsafe upstream URL for {}", videoId)
+            call.respond(
+                HttpStatusCode.BadGateway,
+                ErrorResponse("Upstream audio URL is not allowed"),
+            )
+            return
+        }
+
         // Extractor rotation tickets are warmed ONLY when the target's client
         // family is wall-prone (not VISIONOS — live-verified wall-free).
         // Warming on every play put a heavy NewPipe extraction right next to
@@ -179,6 +293,7 @@ class AudioProxy(
                 (extractor as? YoutubeGateway)
                     ?.invalidateStreamTarget(videoId, target.itag, target.mimeType, requireCompatible = true)
                     ?.url
+                    ?.takeIf { upstreamGuard.isAllowed(it) }
             }
             when (val result = transcoder.handle(call, target.url, rangeHeader, refreshForTranscode, videoId)) {
                 is Transcoder.TranscodeResult.Streamed,
@@ -283,6 +398,7 @@ class AudioProxy(
                 (extractor as? YoutubeGateway)
                     ?.invalidateStreamTarget(videoId, fresh.itag, fresh.mimeType, requireCompatible = true)
                     ?.url
+                    ?.takeIf { upstreamGuard.isAllowed(it) }
             }
             return when (val r = transcoder.handle(call, fresh.url, rangeHeader, refreshForTranscode, videoId)) {
                 is Transcoder.TranscodeResult.Streamed -> ProxyOutcome.Streamed
@@ -311,6 +427,9 @@ class AudioProxy(
         videoId: String,
         resolveMs: Long = 0L,
     ): ProxyOutcome {
+        // Defensive re-check: every caller (including self-heal paths) must
+        // pass the SSRF guard, not only the initial handle().
+        if (!upstreamGuard.isAllowed(target.url)) return ProxyOutcome.UpstreamError(0)
         val startedAt = System.currentTimeMillis()
         var openMs = 0L
         var firstByteMs = -1L
@@ -429,6 +548,7 @@ class AudioProxy(
                                 (extractor as? YoutubeGateway)
                                     ?.invalidateStreamTarget(videoId, target.itag, target.mimeType, requireCompatible = true)
                                     ?.url
+                                    ?.takeIf { upstreamGuard.isAllowed(it) }
                             },
                         )
                         if (outcome is ChunkedUpstream.Refused) {
@@ -481,6 +601,7 @@ class AudioProxy(
         budgetBytes: Long? = null,
         onBytes: (Int) -> Unit = {},
     ): Pair<Boolean, Long> {
+        if (!upstreamGuard.isAllowed(url)) return false to 0L
         var written = 0L
         return try {
             var ok = false

@@ -252,6 +252,35 @@ async function call(request, { origin = "https://abc.trycloudflare.com", upstrea
   ok("forwards the real client IP and the permanent host");
 }
 
+// ── a spoofed inbound X-Forwarded-For is overwritten, never appended ───────
+{
+  const { seen } = await call(
+    new Request("https://wearsic.testsub.workers.dev/api/search?q=x", {
+      headers: {
+        "CF-Connecting-IP": "203.0.113.9",
+        "X-Forwarded-For": "10.0.0.1, 6.6.6.6",
+      },
+    })
+  );
+  assert.equal(
+    seen.init.headers.get("x-forwarded-for"),
+    "203.0.113.9",
+    "the caller-supplied chain must be discarded"
+  );
+  ok("overwrites a spoofed X-Forwarded-For with the Cloudflare client IP");
+}
+
+// ── without CF-Connecting-IP no untrusted chain is forwarded ───────────────
+{
+  const { seen } = await call(
+    new Request("https://wearsic.testsub.workers.dev/api/search?q=x", {
+      headers: { "X-Forwarded-For": "10.0.0.1" },
+    })
+  );
+  assert.equal(seen.init.headers.get("x-forwarded-for"), null);
+  ok("drops X-Forwarded-For when Cloudflare did not provide a client IP");
+}
+
 // ── multiple Set-Cookie headers survive ────────────────────────────────────
 {
   const h = new Headers();

@@ -181,11 +181,100 @@ data class PrewarmResponse(val ready: Boolean)
 @Serializable
 data class ErrorResponse(val error: String)
 
+/**
+ * Unauthenticated liveness answer from /health when an API key is configured
+ * but the request carries no valid one. Deliberately minimal: extraction
+ * errors, update state, crash counts, transcoder/canary details and latency
+ * stay behind the key.
+ */
+@Serializable
+data class LivenessResponse(val status: String = "ok")
+
+/** Unauthenticated /ready answer: readiness only, no component breakdown. */
+@Serializable
+data class ReadyLivenessResponse(val ready: Boolean)
+
+
 @Serializable
 data class YoutubeCookieRequest(val cookie: String)
 
 @Serializable
 data class YoutubeCookieStatus(val hasCookie: Boolean)
+
+/** Cookie paste from the /setup page (bare cookie or a full header block). */
+@Serializable
+data class AccountCookieRequest(val cookie: String)
+
+/** One titled shelf of the signed-in home feed. */
+@Serializable
+data class AccountShelfDto(val title: String, val tracks: List<TrackDto> = emptyList())
+
+/** POST /api/account/rate: LIKE / DISLIKE / INDIFFERENT for a song. */
+@Serializable
+data class AccountRateRequest(val videoId: String, val rating: String = "LIKE")
+
+@Serializable
+data class AccountRateResponse(val videoId: String, val rating: String, val ok: Boolean)
+
+/** One playlist from the account's YouTube Music library. */
+@Serializable
+data class AccountPlaylistDto(
+    val id: String,
+    val title: String,
+    val subtitle: String? = null,
+    val thumbnailUrl: String? = null,
+)
+
+/**
+ * POST /api/account/playlist/edit: add or remove songs on a playlist.
+ * `playlistId` accepts a raw YouTube playlist id (or `VL…` browse id) or
+ * the app's `account:liked` reference (edits the like feed).
+ */
+@Serializable
+data class AccountPlaylistEditRequest(
+    val playlistId: String,
+    val action: String = "add",
+    val videoIds: List<String> = emptyList(),
+)
+
+@Serializable
+data class AccountPlaylistEditResponse(
+    val playlistId: String,
+    val action: String,
+    val videoIds: List<String>,
+    val ok: Boolean,
+)
+
+/** One artist from the account's YouTube Music library. */
+@Serializable
+data class AccountArtistDto(
+    val id: String,
+    val name: String,
+    val subtitle: String? = null,
+    val thumbnailUrl: String? = null,
+)
+
+/** GET /api/account/artist: the artist's real catalog with their portrait. */
+@Serializable
+data class AccountArtistDetailDto(
+    val id: String,
+    val name: String,
+    val subtitle: String? = null,
+    val thumbnailUrl: String? = null,
+    val tracks: List<TrackDto> = emptyList(),
+    val albums: List<YouTubeAccountService.AccountMix> = emptyList(),
+)
+
+/** POST /api/account/library: save/remove a song, album, playlist or artist. */
+@Serializable
+data class AccountLibraryRequest(
+    val action: String = "add",
+    val type: String = "song",
+    val id: String,
+)
+
+@Serializable
+data class AccountLibraryResponse(val action: String, val type: String, val id: String, val ok: Boolean)
 
 @Serializable
 data class RecommendationsRequest(

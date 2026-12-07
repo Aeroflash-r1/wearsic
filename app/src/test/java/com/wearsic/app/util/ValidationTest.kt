@@ -24,10 +24,17 @@ class ValidationTest {
     // ============================================================================
 
     @Test
-    fun `Valid HTTP URL passes validation`() {
-        val result = Validation.validateServerUrl("http://example.com")
+    fun `LAN HTTP URL passes validation`() {
+        val result = Validation.validateServerUrl("http://192.168.1.10:8080")
         assertTrue(result.isSuccess)
-        assertEquals("http://example.com", result.getOrThrow())
+        assertEquals("http://192.168.1.10:8080", result.getOrThrow())
+    }
+
+    @Test
+    fun `public HTTP URL is rejected - HTTPS is required off-LAN`() {
+        val result = Validation.validateServerUrl("http://example.com")
+        assertTrue(result.isFailure)
+        assertTrue(result.exceptionOrNull() is InvalidConfigError)
     }
 
     @Test
@@ -39,23 +46,23 @@ class ValidationTest {
 
     @Test
     fun `URL with trailing slash is normalized`() {
-        val result = Validation.validateServerUrl("http://example.com/")
+        val result = Validation.validateServerUrl("http://192.168.1.10:8080/")
         assertTrue(result.isSuccess)
-        assertEquals("http://example.com", result.getOrThrow())
+        assertEquals("http://192.168.1.10:8080", result.getOrThrow())
     }
 
     @Test
     fun `URL with port passes validation`() {
-        val result = Validation.validateServerUrl("http://example.com:8080")
+        val result = Validation.validateServerUrl("http://10.0.0.5:8080")
         assertTrue(result.isSuccess)
-        assertEquals("http://example.com:8080", result.getOrThrow())
+        assertEquals("http://10.0.0.5:8080", result.getOrThrow())
     }
 
     @Test
     fun `URL with path passes validation`() {
-        val result = Validation.validateServerUrl("http://example.com/api")
+        val result = Validation.validateServerUrl("http://wearsic.local/api")
         assertTrue(result.isSuccess)
-        assertEquals("http://example.com/api", result.getOrThrow())
+        assertEquals("http://wearsic.local/api", result.getOrThrow())
     }
 
     @Test
@@ -146,8 +153,13 @@ class ValidationTest {
     }
 
     @Test
-    fun `hasValidScheme returns true for HTTP`() {
-        assertTrue(Validation.hasValidScheme("http://example.com"))
+    fun `hasValidScheme returns true for LAN HTTP`() {
+        assertTrue(Validation.hasValidScheme("http://192.168.1.1:8080"))
+    }
+
+    @Test
+    fun `hasValidScheme returns false for public HTTP`() {
+        assertFalse(Validation.hasValidScheme("http://example.com"))
     }
 
     @Test
@@ -467,7 +479,7 @@ class ValidationTest {
 
     @Test
     fun `String validateServerUrl extension works`() {
-        val result = "http://example.com".validateServerUrl()
+        val result = "https://example.com".validateServerUrl()
         assertTrue(result.isSuccess)
     }
 
@@ -509,7 +521,7 @@ class ValidationTest {
 
     @Test
     fun `String hasValidScheme extension works`() {
-        assertTrue("http://example.com".hasValidScheme())
+        assertTrue("http://192.168.1.1".hasValidScheme())
         assertFalse("ftp://example.com".hasValidScheme())
     }
 
@@ -566,20 +578,20 @@ class ValidationTest {
 
     @Test
     fun `URL with query parameters passes validation`() {
-        val result = Validation.validateServerUrl("http://example.com?param=value")
+        val result = Validation.validateServerUrl("https://example.com?param=value")
         assertTrue(result.isSuccess)
     }
 
     @Test
     fun `URL with fragment passes validation`() {
-        val result = Validation.validateServerUrl("http://example.com#fragment")
+        val result = Validation.validateServerUrl("https://example.com#fragment")
         assertTrue(result.isSuccess)
     }
 
     @Test
     fun `URL with user info fails validation`() {
         // URLs with user info are not standard and should be rejected
-        val result = Validation.validateServerUrl("http://user:pass@example.com")
+        val result = Validation.validateServerUrl("https://user:pass@example.com")
         // This might pass or fail depending on URI parsing behavior
         // The test documents the current behavior
     }

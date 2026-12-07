@@ -177,7 +177,16 @@ fun rememberWatchScaledDp(base: Dp): Dp = base * LocalWatchScale.current
  * instead of being laid out under it.
  */
 @Composable
-fun rememberWearsicListContentPadding(scaffoldPadding: PaddingValues): PaddingValues {
+fun rememberWearsicListContentPadding(
+    scaffoldPadding: PaddingValues,
+    /**
+     * Optional override for the top inset. Screens with a full-bleed hero pass
+     * `0.dp` so the artwork starts at the very top of the round display and
+     * the list has no built-in resting offset for Wear's clock scroll-away to
+     * mistake for a scrolled state.
+     */
+    topOverride: Dp? = null,
+): PaddingValues {
     val density = LocalDensity.current
     val scale = rememberWatchScale()
     // The design padding is static for the life of the composition, so it is
@@ -189,13 +198,13 @@ fun rememberWearsicListContentPadding(scaffoldPadding: PaddingValues): PaddingVa
     val topChrome = LocalWearsicTopChromeReserve.current
     val miniPlayer = LocalWearsicMiniPlayerReserve.current
 
-    return remember(scaffoldPadding, density, designH, designV, topChrome, miniPlayer) {
+    return remember(scaffoldPadding, density, designH, designV, topChrome, miniPlayer, topOverride) {
         object : PaddingValues {
             override fun calculateLeftPadding(layoutDirection: LayoutDirection): Dp =
                 maxOf(designH, scaffoldPadding.calculateLeftPadding(layoutDirection))
 
             override fun calculateTopPadding(): Dp =
-                maxOf(designV, topChrome, scaffoldPadding.calculateTopPadding())
+                topOverride ?: maxOf(designV, topChrome, scaffoldPadding.calculateTopPadding())
 
             override fun calculateRightPadding(layoutDirection: LayoutDirection): Dp =
                 maxOf(designH, scaffoldPadding.calculateRightPadding(layoutDirection))

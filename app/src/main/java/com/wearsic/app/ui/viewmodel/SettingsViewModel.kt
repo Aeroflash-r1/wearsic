@@ -14,6 +14,7 @@ import com.wearsic.app.network.model.ServerHealthDto
 import com.wearsic.app.util.Validation
 import kotlinx.coroutines.Job
 import kotlinx.coroutines.flow.MutableStateFlow
+import kotlinx.coroutines.flow.onEach
 import kotlinx.coroutines.flow.SharingStarted
 import kotlinx.coroutines.flow.StateFlow
 import kotlinx.coroutines.flow.asStateFlow
@@ -84,6 +85,33 @@ class SettingsViewModel(application: Application) : AndroidViewModel(application
     /** Live search suggestions while typing (opt-out). */
     val searchSuggestionsEnabled: StateFlow<Boolean> = preferencesRepository.searchSuggestionsEnabledFlow
         .stateIn(viewModelScope, SharingStarted.WhileSubscribed(5000), true)
+
+    /** 8D audio toggle + turn duration (mirrored into the audio thread). */
+    val eightDEnabled: StateFlow<Boolean> = preferencesRepository.eightDEnabledFlow
+        .onEach { com.wearsic.app.media.audio.EightDSettings.enabled = it }
+        .stateIn(viewModelScope, SharingStarted.WhileSubscribed(5000), false)
+
+    val eightDRotationMs: StateFlow<Int> = preferencesRepository.eightDRotationMsFlow
+        .onEach { com.wearsic.app.media.audio.EightDSettings.rotationMs = it.toLong() }
+        .stateIn(viewModelScope, SharingStarted.WhileSubscribed(5000), 8000)
+
+    /** Opt-in: report listened songs to YouTube Music for personalization. */
+    val shareListening: StateFlow<Boolean> = preferencesRepository.shareListeningFlow
+        .stateIn(viewModelScope, SharingStarted.WhileSubscribed(5000), false)
+
+    fun setShareListening(enabled: Boolean) {
+        viewModelScope.launch { preferencesRepository.setShareListening(enabled) }
+    }
+
+    fun setEightDEnabled(enabled: Boolean) {
+        com.wearsic.app.media.audio.EightDSettings.enabled = enabled
+        viewModelScope.launch { preferencesRepository.setEightDEnabled(enabled) }
+    }
+
+    fun setEightDRotationMs(ms: Int) {
+        com.wearsic.app.media.audio.EightDSettings.rotationMs = ms.toLong()
+        viewModelScope.launch { preferencesRepository.setEightDRotationMs(ms) }
+    }
 
     /**
      * Bezel/crown scroll direction. Standard (false) matches every built-in
@@ -200,6 +228,16 @@ class SettingsViewModel(application: Application) : AndroidViewModel(application
     fun setUserAccentColor(argb: Int?) {
         viewModelScope.launch {
             preferencesRepository.setUserAccentColor(argb)
+        }
+    }
+
+    /** User-picked text colour (ARGB) or null for the default off-white. */
+    val textColor: StateFlow<Int?> = preferencesRepository.textColorFlow
+        .stateIn(viewModelScope, SharingStarted.WhileSubscribed(5000), null)
+
+    fun setTextColor(argb: Int?) {
+        viewModelScope.launch {
+            preferencesRepository.setTextColor(argb)
         }
     }
 

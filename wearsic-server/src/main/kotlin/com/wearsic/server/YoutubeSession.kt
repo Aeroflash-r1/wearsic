@@ -43,4 +43,22 @@ object YoutubeSession {
         }
 
     fun hasCookie(): Boolean = cookie != null
+
+    /**
+     * Browser account index (authuser) the cookie belongs to. A browser
+     * signed into several Google accounts needs X-Goog-AuthUser to pick the
+     * right one; 0 is the default and the only value for single-account
+     * users. Discovered when the cookie is validated, persisted here.
+     */
+    @Volatile
+    var authUser: Int = 0
+
+    fun initAuthUser(database: Database) {
+        authUser = database.getSetting("youtube_authuser")?.toIntOrNull()?.coerceIn(0, 9) ?: 0
+    }
+
+    fun persistAuthUser(value: Int) {
+        authUser = value.coerceIn(0, 9)
+        store?.setSetting("youtube_authuser", authUser.toString())
+    }
 }

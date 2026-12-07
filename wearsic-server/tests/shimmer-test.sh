@@ -4,11 +4,11 @@
 #
 # WHAT IS BEING TESTED
 # --------------------
-#   1. The exact colours: base #8A8A85 (138,138,133) and highlight #C9C9C3
-#      (201,201,195), truecolor AND the 256-colour gray ramp fallback.
+#   1. The exact colours: base #A4A49E (164,164,158) and highlight #FAF9FF
+#      (250,249,255), truecolor AND the 256-colour gray ramp fallback.
 #   2. The blend: the band centre is the highlight, the far edge is the base,
 #      and everything in between is a smooth mix of the two.
-#   3. The timing: ~90ms per frame, ~1.7s for one left→right pass, and the
+#   3. The timing: ~60ms per frame, ~1.2s for one left→right pass, and the
 #      band really moves left→right.
 #   4. NO_COLOR, a non-TTY stdout and TERM=dumb turn the animation off.
 #   5. The cursor is hidden while animating and ALWAYS restored: normal
@@ -85,28 +85,28 @@ echo "colours"
 
 CORE_CMD=(shim_render abcdefghij 5 3)
 out="$(run_core TTY_OUT=1 WEARSIC_COLOR_DEPTH=24 TERM=xterm-256color | cat -v)"
-if printf '%s' "$out" | grep -q '38;2;201;201;195'; then
-  pass "the band centre is the highlight gray #C9C9C3"
+if printf '%s' "$out" | grep -q '38;2;250;249;255'; then
+  pass "the band centre is the highlight #FAF9FF"
 else
-  fail "the highlight #C9C9C3 (201,201,195) is missing (got: $out)"
+  fail "the highlight #FAF9FF (250,249,255) is missing (got: $out)"
 fi
-if printf '%s' "$out" | grep -q '38;2;138;138;133'; then
-  pass "the far edge is the base gray #8A8A85"
+if printf '%s' "$out" | grep -q '38;2;164;164;158'; then
+  pass "the far edge is the base #A4A49E"
 else
-  fail "the base #8A8A85 (138,138,133) is missing (got: $out)"
+  fail "the base #A4A49E (164,164,158) is missing (got: $out)"
 fi
 
 CORE_CMD=(shim_render abcdefghij 5 3)
 out="$(run_core TTY_OUT=1 WEARSIC_COLOR_DEPTH=256 TERM=xterm-256color | cat -v)"
-if printf '%s' "$out" | grep -q '38;5;253'; then
-  pass "the 256-colour fallback uses the gray ramp highlight (253)"
+if printf '%s' "$out" | grep -q '38;5;255'; then
+  pass "the 256-colour fallback uses the gray ramp highlight (255)"
 else
   fail "no 256-colour highlight (got: $out)"
 fi
-if printf '%s' "$out" | grep -q '38;5;245'; then
-  pass "the 256-colour fallback uses color 245 as the base"
+if printf '%s' "$out" | grep -q '38;5;247'; then
+  pass "the 256-colour fallback uses color 247 as the base"
 else
-  fail "no 256-colour base 245 (got: $out)"
+  fail "no 256-colour base 247 (got: $out)"
 fi
 
 # ── 3. the blend is smooth ────────────────────────────────────────────────
@@ -120,7 +120,9 @@ smooth=1
 for r in $reds; do
   if [ -n "$prev" ]; then
     d=$(( r - prev )); [ "$d" -lt 0 ] && d=$(( -d ))
-    [ "$d" -gt 40 ] && smooth=0
+    # The palette spans 86 red levels (164→250); a step of more than ~half
+    # the range would mean a hard jump instead of a blend.
+    [ "$d" -gt 50 ] && smooth=0
   fi
   prev="$r"
 done
@@ -131,10 +133,10 @@ else
 fi
 maxr="$(printf '%s' "$reds" | tr ' ' '\n' | sort -n | tail -1)"
 minr="$(printf '%s' "$reds" | tr ' ' '\n' | sort -n | head -1)"
-if [ "$maxr" = "201" ] && [ "$minr" = "138" ]; then
-  pass "the frame spans exactly #8A8A85 → #C9C9C3"
+if [ "$maxr" = "250" ] && [ "$minr" = "164" ]; then
+  pass "the frame spans exactly #A4A49E → #FAF9FF"
 else
-  fail "the frame spans $minr → $maxr (expected 138 → 201)"
+  fail "the frame spans $minr → $maxr (expected 164 → 250)"
 fi
 
 # ── 4. timing ─────────────────────────────────────────────────────────────
@@ -145,15 +147,15 @@ printf '%s %s %s\n' "$SHIM_FRAME_S" "$SHIM_LOOP_FRAMES" "$SHIM_BAND_PCT"
 EOF
 read -r frame_s frames band < <(bash "$WORK/seconds.sh" "$WORK/core-cli.sh")
 loop_s="$(awk "BEGIN{printf \"%.2f\", $frame_s * $frames}")"
-if awk "BEGIN{exit !($loop_s >= 1.5 && $loop_s <= 2.0)}"; then
-  pass "one left→right pass takes ${loop_s}s (1.5–2.0s)"
+if awk "BEGIN{exit !($loop_s >= 1.0 && $loop_s <= 1.5)}"; then
+  pass "one left→right pass takes ${loop_s}s (1.0–1.5s)"
 else
-  fail "one pass takes ${loop_s}s (expected 1.5–2.0s)"
+  fail "one pass takes ${loop_s}s (expected 1.0–1.5s)"
 fi
-if awk "BEGIN{exit !($frame_s >= 0.08 && $frame_s <= 0.10)}"; then
-  pass "frames are redrawn every ${frame_s}s (~90ms)"
+if awk "BEGIN{exit !($frame_s >= 0.05 && $frame_s <= 0.07)}"; then
+  pass "frames are redrawn every ${frame_s}s (~60ms)"
 else
-  fail "the frame interval is ${frame_s}s (expected ~0.09s)"
+  fail "the frame interval is ${frame_s}s (expected ~0.06s)"
 fi
 
 # The band really moves: the first lit column grows with the frame index.

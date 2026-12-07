@@ -6,6 +6,13 @@ import com.wearsic.app.R
 import com.wearsic.app.network.model.AiPlaylistRequestDto
 import com.wearsic.app.network.model.AiPlaylistResponseDto
 import com.wearsic.app.network.model.AlbumDto
+import com.wearsic.app.network.model.AccountArtistDetailDto
+import com.wearsic.app.network.model.AccountArtistDto
+import com.wearsic.app.network.model.AccountMixDto
+import com.wearsic.app.network.model.AccountPlaylistDto
+import com.wearsic.app.network.model.AccountRateResponseDto
+import com.wearsic.app.network.model.AccountShelfDto
+import com.wearsic.app.network.model.AccountStatusDto
 import com.wearsic.app.network.model.LyricsResponseDto
 import com.wearsic.app.network.model.PlaylistDto
 import com.wearsic.app.network.model.PlaylistWithTracksDto
@@ -138,6 +145,74 @@ class WearsicMockApiClient(private val context: Context) : WearsicApiClient {
         val paged = filtered.drop(offset.coerceAtLeast(0)).take(limit.coerceIn(1, 25))
         return Result.success(SearchResponseDto(query = query, tracks = paged))
     }
+
+    // Account endpoints: the mock is a guest (never connected).
+    override suspend fun getAccountStatus(baseUrl: String): Result<AccountStatusDto> =
+        Result.success(AccountStatusDto(hasCookie = false, connected = false))
+
+    override suspend fun getAccountLiked(baseUrl: String, limit: Int): Result<List<TrackDto>> =
+        Result.success(emptyList())
+
+    override suspend fun getAccountHome(baseUrl: String, limit: Int): Result<List<TrackDto>> =
+        Result.success(emptyList())
+
+    override suspend fun getAccountMixes(baseUrl: String, limit: Int): Result<List<AccountMixDto>> =
+        Result.success(emptyList())
+
+    override suspend fun getAccountHomeFeed(baseUrl: String): Result<List<AccountShelfDto>> =
+        Result.success(emptyList())
+
+    override suspend fun rateTrack(
+        baseUrl: String,
+        videoId: String,
+        rating: String,
+    ): Result<AccountRateResponseDto> =
+        Result.success(AccountRateResponseDto(videoId, rating, ok = true))
+
+    override suspend fun getAccountMixTracks(
+        baseUrl: String,
+        mixId: String,
+        limit: Int,
+    ): Result<List<TrackDto>> = Result.success(emptyList())
+
+    override suspend fun getAccountPlaylists(baseUrl: String, limit: Int): Result<List<AccountPlaylistDto>> =
+        Result.success(emptyList())
+
+    override suspend fun getAccountRecommendedPlaylists(
+        baseUrl: String,
+        limit: Int,
+    ): Result<List<AccountPlaylistDto>> = Result.success(emptyList())
+
+    override suspend fun getAccountArtists(
+        baseUrl: String,
+        limit: Int,
+    ): Result<List<AccountArtistDto>> = Result.success(emptyList())
+
+    override suspend fun getAccountArtist(
+        baseUrl: String,
+        artistId: String,
+        limit: Int,
+    ): Result<AccountArtistDetailDto> = Result.success(AccountArtistDetailDto(id = artistId))
+
+    override suspend fun editAccountPlaylist(
+        baseUrl: String,
+        playlistId: String,
+        action: String,
+        videoIds: List<String>,
+    ): Result<Boolean> = Result.success(true)
+
+    override suspend fun setAccountLibrary(
+        baseUrl: String,
+        action: String,
+        type: String,
+        id: String,
+    ): Result<Boolean> = Result.success(true)
+
+    override suspend fun saveAccountCookie(baseUrl: String, cookie: String): Result<AccountStatusDto> =
+        Result.success(AccountStatusDto(hasCookie = true, connected = false, error = "mock"))
+
+    override suspend fun clearAccountCookie(baseUrl: String): Result<AccountStatusDto> =
+        Result.success(AccountStatusDto())
 
     override suspend fun getFavorites(baseUrl: String): Result<List<TrackDto>> {
         delay(300)

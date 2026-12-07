@@ -252,7 +252,11 @@ class WearsicMediaService : MediaSessionService() {
             .setTargetBufferBytes(3 * 1024 * 1024)
             .build()
         // 4. Player
-        return ExoPlayer.Builder(this)
+        // 8D audio rides in the sink's processor chain, so BOTH the active
+        // player and the crossfade standby (same buildPlayer) get it. The
+        // default silence-skipping and sonic processors are preserved: the
+        // chain is replaced, not appended to.
+        return ExoPlayer.Builder(this, EightDRenderersFactory(this))
             .setAudioAttributes(audioAttributes, handleAudioFocus)
             .setHandleAudioBecomingNoisy(true)
             // WAKE_MODE_NETWORK (not LOCAL): streams arrive over WiFi while
@@ -264,6 +268,32 @@ class WearsicMediaService : MediaSessionService() {
             .setWakeMode(C.WAKE_MODE_NETWORK)
             .setLoadControl(loadControl)
             .setMediaSourceFactory(mediaSourceFactory)
+            .build()
+    }
+}
+
+/**
+ * Renderers factory whose audio sink carries the 8D processor. Default
+ * silence-skipping and sonic processors are kept, so playback-speed and
+ * skip-silence behaviour is unchanged when 8D is off.
+ */
+private class EightDRenderersFactory(context: android.content.Context) :
+    androidx.media3.exoplayer.DefaultRenderersFactory(context) {
+
+    override fun buildAudioSink(
+        context: android.content.Context,
+        enableFloatOutput: Boolean,
+        enableAudioTrackPlaybackParams: Boolean,
+    ): androidx.media3.exoplayer.audio.AudioSink {
+        val chain = androidx.media3.exoplayer.audio.DefaultAudioSink.DefaultAudioProcessorChain(
+            arrayOf(com.wearsic.app.media.audio.EightDAudioProcessor()),
+            androidx.media3.exoplayer.audio.SilenceSkippingAudioProcessor(),
+            androidx.media3.exoplayer.audio.SonicAudioProcessor(),
+        )
+        return androidx.media3.exoplayer.audio.DefaultAudioSink.Builder(context)
+            .setAudioProcessorChain(chain)
+            .setEnableFloatOutput(enableFloatOutput)
+            .setEnableAudioTrackPlaybackParams(enableAudioTrackPlaybackParams)
             .build()
     }
 }

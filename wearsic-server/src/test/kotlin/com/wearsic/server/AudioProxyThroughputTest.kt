@@ -74,7 +74,7 @@ class AudioProxyThroughputTest {
                 endpoint.apply { maxConnectionsPerRoute = 8 }
             }
         }
-        val audioProxy = AudioProxy(gateway, client, Transcoder(client, availability = false), chunkBytes)
+        val audioProxy = AudioProxy(gateway, client, Transcoder(client, availability = false), chunkBytes, upstreamGuard = UpstreamUrlGuard(allowPrivateForTests = true))
 
         val server = embeddedServer(ServerCIO, port = 0, host = "127.0.0.1") {
             module(

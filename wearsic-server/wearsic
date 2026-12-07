@@ -12,6 +12,7 @@
 #   wearsic api-key [new]     show / change the API key
 #   wearsic update            update to the latest release (verified + rollback)
 #   wearsic sideload [tag]    install the release watch app onto the watch (adb)
+#   wearsic connect           find + connect the watch (wireless debugging)
 #   wearsic pair [url]        send address + key to the watch (adb, no typing)
 #   wearsic doctor            check the whole setup (exit 0 = READY)
 #
@@ -335,7 +336,7 @@ brand() {
   local tw lp rp gap left right
   tw="$(box_tw)"
   SECTION_FIRST=1
-  left="$(printf '%s▁▃▅▃▁%s %s' "$C_ACC" "$C_RESET" "$(grad_word 'wearsic')")"
+  left="$(printf '%s◉%s %s' "$C_ACC" "$C_RESET" "$(grad_word 'wearsic')")"
   if [ -n "${1:-}" ]; then
     left="$left$(printf ' %s·%s %s%s%s' "$C_DIM" "$C_RESET" "$C_BOLD" "$1" "$C_RESET")"
   fi
@@ -485,25 +486,25 @@ trap 'cli_cleanup; exit 143' TERM
 # than a blinking highlight. The band leaves the text on the right and
 # re-enters on the left, so the loop is seamless.
 #
-#   base      #8A8A85  (138, 138, 133)
-#   highlight #C9C9C3  (201, 201, 195)
+#   base      #A4A49E  (164, 164, 158)
+#   highlight #FAF9FF  (250, 249, 255)
 #
-# One pass takes ~2.0s; every frame is redrawn in place every ~90ms. More
-# frames per pass (22) and a wider band (40%) make the wave read as a smooth,
+# One pass takes ~1.2s; every frame is redrawn in place every ~60ms. More
+# frames per pass (20) and a wide band (38%) make the wave read as a smooth,
 # continuous glide instead of a stepping/blinking highlight. On a 256-colour
-# terminal the blend is approximated with the gray ramp (245 → 253).
+# terminal the blend is approximated with the gray ramp (247 → 255).
 # NO_COLOR, a non-TTY stdout and TERM=dumb turn it off, and the cursor is
 # always restored (normal exit, error, or Ctrl+C).
 #
 # This block is byte-identical in `wearsic` and `install.sh`: the installer is
 # a standalone bootstrap script that cannot source the CLI.
 # tests/shimmer-test.sh fails when the two copies drift apart.
-SHIM_BASE_R=138; SHIM_BASE_G=138; SHIM_BASE_B=133
-SHIM_HI_R=201;   SHIM_HI_G=201;   SHIM_HI_B=195
-SHIM_256_BASE=245; SHIM_256_HI=253
-SHIM_FRAME_S=0.09
-SHIM_LOOP_FRAMES=22
-SHIM_BAND_PCT=40
+SHIM_BASE_R=164; SHIM_BASE_G=164; SHIM_BASE_B=158
+SHIM_HI_R=250;   SHIM_HI_G=249;   SHIM_HI_B=255
+SHIM_256_BASE=247; SHIM_256_HI=255
+SHIM_FRAME_S=0.06
+SHIM_LOOP_FRAMES=20
+SHIM_BAND_PCT=38
 SHIM_ESC="$(printf '\033')"
 SHIM_DEPTH=0
 SHIM_CURSOR_HIDDEN=0
@@ -581,7 +582,7 @@ shim_blend_rgb() { # $1 = 0..100 → "r g b"
     $(( SHIM_BASE_B + (SHIM_HI_B - SHIM_BASE_B) * t / 100 ))
 }
 
-# The same blend on the 256-colour gray ramp (245 ≈ #8A8A85, 253 ≈ #C9C9C3).
+# The same blend on the 256-colour gray ramp (247 ≈ #A4A49E, 255 ≈ #FAF9FF).
 shim_blend_256() { # $1 = 0..100 → palette index
   printf '%s' $(( SHIM_256_BASE + (SHIM_256_HI - SHIM_256_BASE) * $1 / 100 ))
 }
@@ -624,7 +625,7 @@ shim_width() { # room for the live line
   printf '%s' $(( w - 4 ))
 }
 
-# Draw the live line, replacing whatever is on the current line. The 22
+# Draw the live line, replacing whatever is on the current line. The 20
 # gradient frames are computed ONCE per label (cached) — per-tick work is a
 # single frame print, so the text shimmer stays smooth on a phone even with
 # a long label (previously every frame re-rendered each character).
@@ -1173,9 +1174,9 @@ shim_stage_end() { # $1 = ok|fail, $2 = detail (optional)
     shim_cursor_show
   fi
   if [ "$kind" = "ok" ]; then
-    printf '  %s✓%s %s%s%s' "$SHIM_OK" "$SHIM_RESET" "$SHIM_DIM" "$SHIM_STAGE_NAME" "$SHIM_RESET"
+    printf '  %s✓%s %s' "$SHIM_OK" "$SHIM_RESET" "$SHIM_STAGE_NAME"
   else
-    printf '  %s✗%s %s%s%s' "$SHIM_ERR" "$SHIM_RESET" "$SHIM_DIM" "$SHIM_STAGE_NAME" "$SHIM_RESET"
+    printf '  %s✗%s %s' "$SHIM_ERR" "$SHIM_RESET" "$SHIM_STAGE_NAME"
   fi
   if [ -n "$detail" ]; then
     printf '  %s%s%s' "$SHIM_DIM" "$detail" "$SHIM_RESET"
@@ -2331,6 +2332,12 @@ cmd_cookies() {
   installed
   local cookie port_ key_ line
   cookie="${1:-}"
+  # Convenience: a path to a cookies.txt / exported file works as the arg,
+  # not just a literal cookie string.
+  if [ -n "$cookie" ] && [ -f "$cookie" ]; then
+    say "Reading the cookie from $cookie"
+    cookie="$(cat "$cookie")"
+  fi
   if [ -z "$cookie" ]; then
     say "Paste the YouTube cookie (all lines), then an EMPTY line (or Ctrl+D):"
     say "  Accepts plain pairs (SID=…; HSID=…) or Netscape exports."
@@ -2364,6 +2371,10 @@ cmd_cookies() {
     cookie="$(printf '%s' "$cookie" | sed 's/;[[:space:]]*;/;/g')"
   fi
   [ -n "$cookie" ] || die "Empty cookie."
+  # Tolerate what people actually paste: a "Cookie: " header prefix, wrapping
+  # quotes, and newlines inside an exported cookie.
+  cookie="$(printf '%s' "$cookie" | tr '\n' ' ' \
+    | sed -E 's/^[[:space:]]*(Cookie:|cookie:)[[:space:]]*//; s/^[[:space:]]*"//; s/"[[:space:]]*$//')"
   port_="$(port)"
   key_="$(api_key)"
   if health_ok; then
@@ -2389,6 +2400,14 @@ cmd_cookies() {
     local has
     has="$(curl -sf -m 5 -H "X-Wearsic-Key: $key_" "http://127.0.0.1:$port_/api/config/youtube-cookie" 2>/dev/null || true)"
     say "Server cookie status: $has"
+    # A stored cookie is not the same as a WORKING one: ask the account
+    # endpoint too, so an expired paste is caught now instead of on the watch.
+    local acct
+    acct="$(curl -sf -m 20 -H "X-Wearsic-Key: $key_" "http://127.0.0.1:$port_/api/account/status" 2>/dev/null || true)"
+    case "$acct" in
+      *'"connected":true'*) ok "YouTube Music account connected: $(printf '%s' "$acct" | sed -n 's/.*"accountName":"\([^"]*\)".*/\1/p')" ;;
+      *'"hasCookie":true'*) warn "Cookie stored but YouTube did not accept it (expired?) — paste a fresh one" ;;
+    esac
   fi
 }
 
@@ -5796,6 +5815,7 @@ cmd_shortcuts() {
     url ws-url
     ip ws-ip
     pair ws-pair
+    connect ws-connect
     update ws-update
     version ws-version
     dashboard ws-dashboard
@@ -5816,7 +5836,7 @@ cmd_shortcuts() {
   else
     ok "Created $created shortcuts in $bin:"
     say "  ws-start  ws-stop  ws-restart  ws-status  ws-logs"
-    say "  ws-health ws-url   ws-ip      ws-pair  ws-update"
+    say "  ws-health ws-url   ws-ip      ws-pair  ws-connect ws-update"
     say "  ws-dashboard ws-doctor ws-cf ws-funnel ws-cookies"
     say ""
     say "Examples:  ws-start   ·   ws-cf status   ·   ws-status"
@@ -6160,6 +6180,72 @@ EOF
 # `--apk FILE` installs a local build (no network), `--device SERIAL`
 # picks the target when several adb devices are attached, and
 # `--download-only` fetches the APK and stops before adb.
+
+# Wireless debugging advertises itself over mDNS; adb can list it:
+#   adb mdns services
+#   List of discovered mdns services
+#   adb-XXXX-YYYY._adb-tls-connect._tcp.   ...   192.168.1.37:38331
+#   adb-XXXX-ZZZZ._adb-tls-pairing._tcp.   ...   192.168.1.37:41235
+# Prints the address for a service kind ("connect" / "pairing").
+mdns_addr_for() {
+  adb mdns services 2>/dev/null \
+    | awk -v kind="_adb-tls-$1._tcp" 'index($0, kind) { print $NF; exit }'
+}
+
+# Best-effort: connect the watch (pairing first when it is offering a code).
+# Returns 0 when at least one adb device is usable afterwards. Kept quiet on
+# failure so the caller can print its own guide.
+watch_connect_quiet() {
+  command -v adb >/dev/null 2>&1 || return 1
+  local addr pair_addr code
+  addr="$(mdns_addr_for connect)"
+  pair_addr="$(mdns_addr_for pairing)"
+  if [ -z "$addr" ] && [ -n "$pair_addr" ]; then
+    printf 'Pairing code shown on the watch (blank to cancel): ' >&2
+    read -r code || code=""
+    [ -n "$code" ] || return 1
+    adb pair "$pair_addr" "$code" >/dev/null 2>&1 || return 1
+    sleep 2
+    addr="$(mdns_addr_for connect)"
+  fi
+  [ -n "$addr" ] || return 1
+  adb connect "$addr" >/dev/null 2>&1 || return 1
+  sleep 1
+  adb devices 2>/dev/null | awk 'NR > 1 && $2 == "device" { found=1 } END { exit !found }'
+}
+
+# `wearsic connect` — link the watch over wireless debugging without
+# remembering adb addresses. Same rules in sideload/pair use this quietly.
+cmd_connect() {
+  brand "connect"
+  section "Watch over adb"
+  command -v adb >/dev/null 2>&1 \
+    || die "adb is not installed — in Termux run: pkg install android-tools"
+
+  local devices
+  devices="$(adb devices 2>/dev/null | awk 'NR > 1 && $2 == "device" { print $1 }')"
+  if [ -n "$devices" ]; then
+    ok "already connected"
+    printf '%s\n' "$devices" | sed 's/^/   /'
+    return 0
+  fi
+
+  say "Looking for the watch over wireless debugging…"
+  if watch_connect_quiet; then
+    devices="$(adb devices 2>/dev/null | awk 'NR > 1 && $2 == "device" { print $1 }')"
+    ok "connected: $(printf '%s' "$devices" | tr '\n' ' ')"
+    say "Now you can:  wearsic sideload   or   wearsic pair"
+    return 0
+  fi
+
+  err "no watch found over adb"
+  say "  1. On the watch: Settings → System → Developer options → Wireless debugging → ON"
+  say "  2. Keep this phone and the watch on the same WiFi network."
+  say "  3. Run this again:  wearsic connect"
+  say "     (if the watch shows a pairing code, type it when asked)"
+  exit 1
+}
+
 cmd_sideload() {
   local repo tag apk device download_only=0
   repo="${WEARSIC_REPO:-Aeroflash-r1/wearsic}"
@@ -6235,6 +6321,14 @@ cmd_sideload() {
       || die "adb device $serial is not connected (check: adb devices)"
   else
     count="$(printf '%s\n' "$devices" | grep -c .)"
+    if [ "$count" = "0" ]; then
+      # The watch is usually already advertising over wireless debugging;
+      # discover it instead of making the user retype IP:port.
+      say "No adb device yet — looking for the watch over wireless debugging…"
+      watch_connect_quiet || true
+      devices="$(adb devices 2>/dev/null | awk 'NR > 1 && $2 == "device" { print $1 }')"
+      count="$(printf '%s\n' "$devices" | grep -c .)"
+    fi
     if [ "$count" = "1" ]; then
       serial="$devices"
     elif [ "$count" = "0" ]; then
@@ -6393,6 +6487,12 @@ cmd_pair() {
       || die "adb device $serial is not connected (check: adb devices)"
   else
     count="$(printf '%s\n' "$devices" | grep -c .)"
+    if [ "$count" = "0" ]; then
+      say "No adb device yet — looking for the watch over wireless debugging…"
+      watch_connect_quiet || true
+      devices="$(adb devices 2>/dev/null | awk 'NR > 1 && $2 == "device" { print $1 }')"
+      count="$(printf '%s\n' "$devices" | grep -c .)"
+    fi
     if [ "$count" = "1" ]; then
       serial="$devices"
     elif [ "$count" = "0" ]; then
@@ -7189,6 +7289,7 @@ usage() {
   item "url" "server URL + key" "server URL + key to enter on the watch"
   item "ip" "this phone's WiFi IP" "this phone's WiFi IP — or save one: wearsic ip 192.168.x.y"
   item "api-key [new]" "show or set the API key" "show or set the API key"
+  item "connect" "link the watch (adb)" "find + connect the watch over wireless debugging"
   item "sideload [tag]" "install the watch app" "install the release app on the watch (adb)"
   item "pair [URL]" "send to the watch (adb)" "send address + key to the watch (adb, no typing)"
 
@@ -7245,6 +7346,7 @@ case "${1:-}" in
       version) cmd_version ;;
       update)  shift 2; cmd_update "$@" ;;
       sideload) shift 2; cmd_sideload "$@" ;;
+      connect)  shift 2; cmd_connect "$@" ;;
       pair)     shift 2; cmd_pair "$@" ;;
       doctor)  cmd_doctor ;;
       aot)     shift 2; cmd_aot "$@" ;;
@@ -7277,6 +7379,7 @@ case "${1:-}" in
   version)   cmd_version ;;
   update)    shift; cmd_update "$@" ;;
   sideload)  shift; cmd_sideload "$@" ;;
+  connect)   shift; cmd_connect "$@" ;;
   pair)      shift; cmd_pair "$@" ;;
   doctor)    cmd_doctor ;;
   aot)       shift; cmd_aot "$@" ;;

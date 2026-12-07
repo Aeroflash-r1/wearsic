@@ -1,0 +1,77 @@
+package com.wearsic.app.media.audio
+
+import androidx.media3.common.C
+import androidx.media3.common.audio.AudioProcessor
+import java.nio.ByteBuffer
+import java.nio.ByteOrder
+import org.junit.After
+import org.junit.Assert.assertEquals
+import org.junit.Assert.assertFalse
+import org.junit.Assert.assertTrue
+import org.junit.Test
+
+class EightDAudioProcessorTest {
+
+    private val format = AudioProcessor.AudioFormat(44_100, 2, C.ENCODING_PCM_16BIT)
+
+    @After
+    fun resetSettings() {
+        EightDSettings.enabled = false
+        EightDSettings.rotationMs = 8_000L
+        EightDSettings.depth = 0.85f
+    }
+
+    private fun process(samples: ShortArray): ShortArray {
+        val processor = EightDAudioProcessor()
+        processor.configure(format)
+        processor.flush()
+        val input = ByteBuffer.allocateDirect(samples.size * 2).order(ByteOrder.nativeOrder())
+        samples.forEach { input.putShort(it) }
+        input.flip()
+        processor.queueInput(input)
+        val output = processor.getOutput()
+        val result = ShortArray(output.remaining() / 2)
+        val shorts = output.order(ByteOrder.nativeOrder()).asShortBuffer()
+        shorts.get(result)
+        return result
+    }
+
+    @Test
+    fun `disabled is a pure passthrough`() {
+        EightDSettings.enabled = false
+        val input = shortArrayOf(1000, -1000, 2000, -2000)
+        assertTrue(input.contentEquals(process(input)))
+    }
+
+    @Test
+    fun `enabled rotates the stereo image`() {
+        EightDSettings.enabled = true
+        EightDSettings.depth = 1f
+        // Two identical frames of a hard-left signal: the wet mix must move
+        // energy toward the right as the phase advances.
+        val output = process(shortArrayOf(10_000, 0, 10_000, 0))
+        assertEquals(4, output.size)
+        // First frame at phase 0: mid pans fully left, the kept side term
+        // puts a small opposite signal on the right.
+        assertEquals(6_750, output[0].toInt())
+        assertEquals(-1_750, output[1].toInt())
+        // The second frame has advanced phase, so the right channel moved.
+        assertTrue(output[3] != output[1])
+    }
+
+    @Test
+    fun `mono output is rejected so the processor stays inactive`() {
+        val processor = EightDAudioProcessor()
+        val mono = AudioProcessor.AudioFormat(44_100, 1, C.ENCODING_PCM_16BIT)
+        processor.configure(mono)
+        assertFalse(processor.isActive)
+    }
+
+    @Test
+    fun `non 16 bit input is rejected`() {
+        val processor = EightDAudioProcessor()
+        val floatFormat = AudioProcessor.AudioFormat(44_100, 2, C.ENCODING_PCM_FLOAT)
+        processor.configure(floatFormat)
+        assertFalse(processor.isActive)
+    }
+}

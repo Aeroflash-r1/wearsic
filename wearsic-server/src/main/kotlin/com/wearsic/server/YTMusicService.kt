@@ -4,6 +4,7 @@ import kotlinx.coroutines.future.await
 import kotlinx.serialization.Serializable
 import kotlinx.serialization.encodeToString
 import kotlinx.serialization.json.Json
+import kotlinx.serialization.json.JsonArray
 import kotlinx.serialization.json.JsonObject
 import kotlinx.serialization.json.jsonArray
 import kotlinx.serialization.json.jsonObject
@@ -179,8 +180,15 @@ class YTMusicService(
                 pages++
                 fetchedPages = pages
                 val raw = postInnerTube(url, body)
-                val page = parseSearchResponse(raw, limit - out.size)
-                    .filter { it.title != null && it.artist != null }
+                // ONE parse per page: results and the continuation token are
+                // two walks of the same tree, not two parses of the same body.
+                val root = runCatching { json.parseToJsonElement(raw) }.getOrNull()
+                val page = if (root != null) {
+                    parseSearchResponse(root, limit - out.size)
+                        .filter { it.title != null && it.artist != null }
+                } else {
+                    emptyList()
+                }
                 if (out.isEmpty() && page.isEmpty()) {
                     log.debug("empty page ({} chars): {}", raw.length, raw.take(200))
                 }
@@ -194,7 +202,7 @@ class YTMusicService(
                 if (page.isEmpty() && out.isNotEmpty()) break
                 // Next page? YTM appends a continuation token when the shelf
                 // holds more rows than the first response carried.
-                val token = findContinuationToken(raw)
+                val token = root?.let { findContinuationTokenIn(it) }
                 if (out.size >= limit || token == null) break
                 body = json.encodeToString(
                     YtmContinuationRequest(
@@ -228,39 +236,12 @@ class YTMusicService(
         albumName = track.album?.takeIf { it.isNotBlank() },
     )
 
-    private val jdkHttp: java.net.http.HttpClient by lazy {
-        java.net.http.HttpClient.newBuilder()
-            .connectTimeout(java.time.Duration.ofSeconds(8))
-            .build()
-    }
-
     /**
-     * music.youtube.com 400-walls JVM TLS fingerprints ("Precondition check
-     * failed") while curl/OpenSSL pass with byte-identical requests. This
-     * client reorders cipher suites Chrome-style, which is the dominant
-     * JA3 signal. Isolated from the player-API client (which already
-     * passes) so a failed experiment can't regress working paths.
+     * Shared with [YouTubeAccountService] (see [InnerTubeHttp]): one pool for
+     * every music.youtube.com call, so search warms the artist page's
+     * connection instead of paying DNS + TLS again.
      */
-    private val ytmHttp: java.net.http.HttpClient by lazy {
-        val params = javax.net.ssl.SSLParameters().apply {
-            cipherSuites = arrayOf(
-                "TLS_AES_128_GCM_SHA256",
-                "TLS_AES_256_GCM_SHA384",
-                "TLS_CHACHA20_POLY1305_SHA256",
-                "TLS_ECDHE_ECDSA_WITH_AES_128_GCM_SHA256",
-                "TLS_ECDHE_RSA_WITH_AES_128_GCM_SHA256",
-                "TLS_ECDHE_ECDSA_WITH_AES_256_GCM_SHA384",
-                "TLS_ECDHE_RSA_WITH_AES_256_GCM_SHA384",
-                "TLS_ECDHE_ECDSA_WITH_CHACHA20_POLY1305_SHA256",
-                "TLS_ECDHE_RSA_WITH_CHACHA20_POLY1305_SHA256"
-            )
-            protocols = arrayOf("TLSv1.2", "TLSv1.3")
-        }
-        java.net.http.HttpClient.newBuilder()
-            .connectTimeout(java.time.Duration.ofSeconds(8))
-            .sslParameters(params)
-            .build()
-    }
+    private val ytmHttp: java.net.http.HttpClient get() = InnerTubeHttp.client
 
     private class YtmHttpStatusException(val status: Int) :
         java.io.IOException("YTM HTTP $status")
@@ -322,7 +303,7 @@ class YTMusicService(
     }
 
     private fun findContinuationTokenIn(element: kotlinx.serialization.json.JsonElement): String? {
-        val obj = runCatching { element.jsonObject }.getOrNull()
+        val obj = (element as? JsonObject)
         if (obj != null) {
             // Direct hit first (depth-first would otherwise return a nested
             // token before the shelf-level one — both page the same shelf,
@@ -348,8 +329,19 @@ class YTMusicService(
 
     internal fun parseSearchResponse(body: String, limit: Int): List<YtmTrack> {
         if (limit <= 0) return emptyList()
-        val root = runCatching { json.parseToJsonElement(body).jsonObject }.getOrNull()
-            ?: return emptyList()
+        val root = runCatching { json.parseToJsonElement(body) }.getOrNull() ?: return emptyList()
+        return parseSearchResponse(root, limit)
+    }
+
+    /**
+     * Element overload: the search loop already walks the page for its
+     * continuation token, so it parses the body ONCE and shares the tree.
+     */
+    internal fun parseSearchResponse(
+        root: kotlinx.serialization.json.JsonElement,
+        limit: Int,
+    ): List<YtmTrack> {
+        if (limit <= 0) return emptyList()
         // Collect every song row in the response, regardless of which shelf
         // type hosts it (musicShelfRenderer, musicCardShelfRenderer top
         // result, future layout renames). The old code only descended into
@@ -372,7 +364,7 @@ class YTMusicService(
         seenIds: MutableSet<String>,
     ) {
         if (out.size >= limit) return
-        val obj = runCatching { element.jsonObject }.getOrNull() ?: return
+        val obj = (element as? JsonObject) ?: return
         // Direct hit: this object IS a shelf entry wrapper.
         obj.getObject("musicResponsiveListItemRenderer")?.let { renderer ->
             parseItem(renderer)?.let {
@@ -490,10 +482,10 @@ class YTMusicService(
     }
 
     private fun JsonObject.getObject(key: String): JsonObject? =
-        get(key)?.let { runCatching { it.jsonObject }.getOrNull() }
+        get(key)?.let { (it as? JsonObject) }
 
     private fun JsonObject.getArray(key: String) =
-        get(key)?.let { runCatching { it.jsonArray }.getOrNull() }
+        get(key)?.let { (it as? JsonArray) }
 
     private fun JsonObject.getString(key: String): String? =
         get(key)?.let { runCatching { it.jsonPrimitive.content }.getOrNull() }

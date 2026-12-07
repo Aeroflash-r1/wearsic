@@ -3,6 +3,13 @@ package com.wearsic.app.network
 import com.wearsic.app.network.model.AiPlaylistRequestDto
 import com.wearsic.app.network.model.AiPlaylistResponseDto
 import com.wearsic.app.network.model.AlbumDto
+import com.wearsic.app.network.model.AccountStatusDto
+import com.wearsic.app.network.model.AccountArtistDetailDto
+import com.wearsic.app.network.model.AccountArtistDto
+import com.wearsic.app.network.model.AccountMixDto
+import com.wearsic.app.network.model.AccountPlaylistDto
+import com.wearsic.app.network.model.AccountRateResponseDto
+import com.wearsic.app.network.model.AccountShelfDto
 import com.wearsic.app.network.model.LyricsResponseDto
 import com.wearsic.app.network.model.PlaylistDto
 import com.wearsic.app.network.model.PlaylistWithTracksDto
@@ -59,6 +66,38 @@ interface WearsicApiClient {
         refreshNonce: Int = 0,
         genres: List<String> = emptyList(),
     ): Result<List<TrackDto>>
+    // YouTube Music account (cookie-backed, read-only)
+    suspend fun getAccountStatus(baseUrl: String): Result<AccountStatusDto>
+    suspend fun getAccountLiked(baseUrl: String, limit: Int = 50): Result<List<TrackDto>>
+    suspend fun getAccountHome(baseUrl: String, limit: Int = 25): Result<List<TrackDto>>
+    suspend fun getAccountMixes(baseUrl: String, limit: Int = 10): Result<List<AccountMixDto>>
+    suspend fun getAccountHomeFeed(baseUrl: String): Result<List<AccountShelfDto>>
+    /** Rates a song on YouTube Music: LIKE / DISLIKE / INDIFFERENT. */
+    suspend fun rateTrack(baseUrl: String, videoId: String, rating: String): Result<AccountRateResponseDto>
+    suspend fun getAccountMixTracks(baseUrl: String, mixId: String, limit: Int = 50): Result<List<TrackDto>>
+    suspend fun getAccountPlaylists(baseUrl: String, limit: Int = 25): Result<List<AccountPlaylistDto>>
+    suspend fun getAccountRecommendedPlaylists(
+        baseUrl: String,
+        limit: Int = 10,
+    ): Result<List<AccountPlaylistDto>>
+    suspend fun getAccountArtists(baseUrl: String, limit: Int = 25): Result<List<AccountArtistDto>>
+    suspend fun getAccountArtist(
+        baseUrl: String,
+        artistId: String,
+        limit: Int = 100,
+    ): Result<AccountArtistDetailDto>
+    /** Adds or removes songs on an account playlist (`account:liked` = the like feed). */
+    suspend fun editAccountPlaylist(
+        baseUrl: String,
+        playlistId: String,
+        action: String,
+        videoIds: List<String>,
+    ): Result<Boolean>
+    /** Saves/removes a song, album, playlist or artist in the account library. */
+    suspend fun setAccountLibrary(baseUrl: String, action: String, type: String, id: String): Result<Boolean>
+    suspend fun saveAccountCookie(baseUrl: String, cookie: String): Result<AccountStatusDto>
+    suspend fun clearAccountCookie(baseUrl: String): Result<AccountStatusDto>
+
     suspend fun searchAlbums(baseUrl: String, query: String): Result<List<AlbumDto>>
     /**
      * `/api/albums/resolve` — the album for a video (null when the server

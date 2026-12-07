@@ -6,87 +6,27 @@
     android:viewportWidth="108"
     android:viewportHeight="108">
 
-    <!-- Wearsic mark: five vertical bars on ONE shared baseline (y=69),
-         heights 10 / 20 / 30 / 20 / 10. The tops trace /\\ — two triangles
-         joined along the tall centre bar, both standing on the same base.
-         Round caps keep the silhouette friendly at launcher sizes. -->
+    <!-- Wearsic mark: a violet disc with the five-bar waveform cut out in
+         negative space (the `04-violet-disc` concept). The disc sits inside
+         the adaptive-icon safe zone (radius 33 of the 108 viewport); the bars
+         are holes in the same path via fillType=evenOdd, so the dark
+         background shows through instead of being painted over. -->
 
-    <!-- Far-left bar: shortest (10 units) -->
     <path
-        android:pathData="M30,59 L30,69"
-        android:strokeWidth="5"
-        android:strokeLineCap="round">
-        <aapt:attr name="android:strokeColor">
+        android:fillType="evenOdd"
+        android:pathData="M21,54 A33,33 0 1 1 87,54 A33,33 0 1 1 21,54 Z
+            M35.55,50.63 A2.13,2.13 0 0 1 39.81,50.63 L39.81,57.37 A2.13,2.13 0 0 1 35.55,57.37 Z
+            M43.71,46.02 A2.13,2.13 0 0 1 47.97,46.02 L47.97,61.99 A2.13,2.13 0 0 1 43.71,61.99 Z
+            M51.87,41.41 A2.13,2.13 0 0 1 56.13,41.41 L56.13,66.60 A2.13,2.13 0 0 1 51.87,66.60 Z
+            M60.03,46.02 A2.13,2.13 0 0 1 64.29,46.02 L64.29,61.99 A2.13,2.13 0 0 1 60.03,61.99 Z
+            M68.19,50.63 A2.13,2.13 0 0 1 72.45,50.63 L72.45,57.37 A2.13,2.13 0 0 1 68.19,57.37 Z">
+        <aapt:attr name="android:fillColor">
             <gradient
-                android:startX="30" android:startY="58"
-                android:endX="30" android:endY="70"
+                android:startX="32" android:startY="80"
+                android:endX="80" android:endY="28"
                 android:type="linear">
-                <item android:offset="0.0" android:color="#FFE0D2FF" />
-                <item android:offset="1.0" android:color="#FF8A5CF6" />
-            </gradient>
-        </aapt:attr>
-    </path>
-
-    <!-- Left-middle bar: medium (20 units) -->
-    <path
-        android:pathData="M42,49 L42,69"
-        android:strokeWidth="5"
-        android:strokeLineCap="round">
-        <aapt:attr name="android:strokeColor">
-            <gradient
-                android:startX="42" android:startY="48"
-                android:endX="42" android:endY="70"
-                android:type="linear">
-                <item android:offset="0.0" android:color="#FFE8D9FF" />
-                <item android:offset="1.0" android:color="#FF8A5CF6" />
-            </gradient>
-        </aapt:attr>
-    </path>
-
-    <!-- Centre bar: tallest (30 units) — the peak both triangles share -->
-    <path
-        android:pathData="M54,39 L54,69"
-        android:strokeWidth="5"
-        android:strokeLineCap="round">
-        <aapt:attr name="android:strokeColor">
-            <gradient
-                android:startX="54" android:startY="38"
-                android:endX="54" android:endY="70"
-                android:type="linear">
-                <item android:offset="0.0" android:color="#FFF3EDFF" />
-                <item android:offset="1.0" android:color="#FF8A5CF6" />
-            </gradient>
-        </aapt:attr>
-    </path>
-
-    <!-- Right-middle bar: mirror of the left-middle -->
-    <path
-        android:pathData="M66,49 L66,69"
-        android:strokeWidth="5"
-        android:strokeLineCap="round">
-        <aapt:attr name="android:strokeColor">
-            <gradient
-                android:startX="66" android:startY="48"
-                android:endX="66" android:endY="70"
-                android:type="linear">
-                <item android:offset="0.0" android:color="#FFE8D9FF" />
-                <item android:offset="1.0" android:color="#FF8A5CF6" />
-            </gradient>
-        </aapt:attr>
-    </path>
-
-    <!-- Far-right bar: mirror of the far-left dot -->
-    <path
-        android:pathData="M78,59 L78,69"
-        android:strokeWidth="5"
-        android:strokeLineCap="round">
-        <aapt:attr name="android:strokeColor">
-            <gradient
-                android:startX="78" android:startY="58"
-                android:endX="78" android:endY="70"
-                android:type="linear">
-                <item android:offset="0.0" android:color="#FFE0D2FF" />
-                <item android:offset="1.0" android:color="#FF8A5CF6" />
+                <item android:offset="0.0" android:color="#FF7043E2" />
+                <item android:offset="1.0" android:color="#FFE0D2FF" />
             </gradient>
         </aapt:attr>
     </path>

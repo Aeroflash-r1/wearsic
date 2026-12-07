@@ -84,10 +84,20 @@ class ApiIntegrationTest {
     // ---------------- Readiness ----------------
 
     @Test
-    fun `ready endpoint is public and contains no secrets`() = withServer(apiKey = "secret") {
-        val resp = client.get("/ready")
-        assertEquals(HttpStatusCode.OK, resp.status)
-        val body = resp.bodyAsText()
+    fun `ready endpoint is public but minimal without the api key`() = withServer(apiKey = "secret") {
+        val unauth = client.get("/ready")
+        assertEquals(HttpStatusCode.OK, unauth.status)
+        val unauthBody = Json.parseToJsonElement(unauth.bodyAsText()).jsonObject
+        // Readiness only: the component breakdown is diagnostics.
+        assertTrue(unauthBody.containsKey("ready"), unauth.bodyAsText())
+        assertTrue(!unauthBody.containsKey("database"), unauth.bodyAsText())
+        assertTrue(!unauthBody.containsKey("extractor"), unauth.bodyAsText())
+        assertTrue(!unauthBody.containsKey("transcoder"), unauth.bodyAsText())
+        assertTrue(!unauth.bodyAsText().contains("secret"))
+
+        val authed = client.get("/ready") { header("X-Wearsic-Key", "secret") }
+        assertEquals(HttpStatusCode.OK, authed.status)
+        val body = authed.bodyAsText()
         assertTrue(body.contains("\"ready\":true"), body)
         assertTrue(body.contains("\"database\":true"), body)
         assertTrue(body.contains("\"extractor\":true"), body)
@@ -103,13 +113,26 @@ class ApiIntegrationTest {
     }
 
     @Test
-    fun `health exposes extraction timestamps and never leaks the key`() =
+    fun `health exposes extraction timestamps only to authenticated callers`() =
         withServer(apiKey = "secret", healthMeter = ExtractionHealthMeter().apply { recordSuccess() }) {
-            val body = client.get("/health").bodyAsText()
+            val body = client.get("/health") { header("X-Wearsic-Key", "secret") }.bodyAsText()
             assertTrue(body.contains("\"lastSuccessAtMillis\":"), body)
             assertTrue(body.contains("\"lastFailureAtMillis\":"), body)
             assertTrue(body.contains("\"extraction\":{"), body)
             assertTrue(!body.contains("secret"), body)
+        }
+
+    @Test
+    fun `unauthenticated health is minimal and hides operational diagnostics`() =
+        withServer(apiKey = "secret", healthMeter = ExtractionHealthMeter().apply { recordFailure("boom") }) {
+            val body = Json.parseToJsonElement(client.get("/health").bodyAsText()).jsonObject
+            assertEquals("ok", body["status"]!!.jsonPrimitive.content)
+            // Diagnostics stay behind the key.
+            assertTrue(!body.containsKey("extraction"), body.toString())
+            assertTrue(!body.containsKey("update"), body.toString())
+            assertTrue(!body.containsKey("transcoderAvailable"), body.toString())
+            assertTrue(!body.containsKey("canaryHealthy"), body.toString())
+            assertTrue(!body.containsKey("crashCount"), body.toString())
         }
 
     // ---------------- Health ----------------
@@ -186,12 +209,26 @@ class ApiIntegrationTest {
     }
 
     @Test
-    fun `health is public and reports version`() = withServer(apiKey = "secret") {
-        val resp = client.get("/health")
+    fun `health is public and reports version to authenticated callers`() = withServer(apiKey = "secret") {
+        val unauth = client.get("/health")
+        assertEquals(HttpStatusCode.OK, unauth.status)
+        val unauthBody = Json.parseToJsonElement(unauth.bodyAsText()).jsonObject
+        assertEquals("ok", unauthBody["status"]!!.jsonPrimitive.content)
+        assertTrue(!unauthBody.containsKey("version"), unauth.bodyAsText())
+
+        val resp = client.get("/health") { header("X-Wearsic-Key", "secret") }
         assertEquals(HttpStatusCode.OK, resp.status)
         val body = Json.parseToJsonElement(resp.bodyAsText()).jsonObject
         assertEquals("ok", body["status"]!!.jsonPrimitive.content)
         assertEquals(ServerVersion.VERSION, body["version"]!!.jsonPrimitive.content)
+    }
+
+    @Test
+    fun `dashboard is gated when an api key is configured`() = withServer(apiKey = "secret") {
+        assertEquals(HttpStatusCode.Unauthorized, client.get("/").status)
+        val authed = client.get("/") { header("X-Wearsic-Key", "secret") }
+        assertEquals(HttpStatusCode.OK, authed.status)
+        assertTrue(authed.bodyAsText().contains("<title>Wearsic Engine</title>"))
     }
 
     // ---------------- Auth ----------------
@@ -273,7 +310,7 @@ class ApiIntegrationTest {
                 recordFailure("search failed: https://example.com/watch?v=xyz&q=secret")
             },
         ) {
-            val body = client.get("/health").bodyAsText()
+            val body = client.get("/health") { header("X-Wearsic-Key", "secret") }.bodyAsText()
             assertTrue(!body.contains("example.com"), body)
             assertTrue(!body.contains("v=xyz"), body)
             assertTrue(body.contains("[url]"), body)
@@ -293,10 +330,15 @@ class ApiIntegrationTest {
     }
 
     @Test
-    fun `unknown route returns 404 JSON error`() = withServer {
-        val resp = client.get("/api/definitely-not-a-route")
+    fun `unknown route returns 404 JSON error without reflecting the request uri`() = withServer {
+        val resp = client.get("/api/definitely-not-a-route?token=super-secret")
         assertEquals(HttpStatusCode.NotFound, resp.status)
-        assertTrue(resp.bodyAsText().contains("error"), resp.bodyAsText())
+        val body = resp.bodyAsText()
+        assertTrue(body.contains("error"), body)
+        assertTrue(body.contains("Endpoint not found"), body)
+        // The URI is caller-controlled: never echo it back.
+        assertTrue(!body.contains("definitely-not-a-route"), body)
+        assertTrue(!body.contains("super-secret"), body)
     }
 
     @Test
@@ -304,7 +346,7 @@ class ApiIntegrationTest {
         val resp = client.get("/api/stream/nonexistent0")
         assertEquals(HttpStatusCode.NotFound, resp.status)
         // The route's own ErrorResponse takes precedence; the StatusPages
-        // fallback text ("No such endpoint") is acceptable when the framework
+        // fallback text ("Endpoint not found") is acceptable when the framework
         // short-circuits, so only the status is asserted strictly here.
         assertTrue(resp.bodyAsText().isNotEmpty(), "404 must carry a body")
     }
@@ -391,7 +433,7 @@ class ApiIntegrationTest {
     }
 
     @Test
-    fun `DELETE playlist tracks with wildcard removes the whole playlist`() = withServer {
+    fun `DELETE playlist tracks rejects the wildcard sentinel over HTTP`() = withServer {
         val created = client.post("/api/playlists") {
             contentType(ContentType.Application.Json)
             setBody("""{"name":"Temp"}""")
@@ -403,9 +445,16 @@ class ApiIntegrationTest {
             setBody("""{"videoId":"v1","title":"T","uploader":"A","durationMs":1}""")
         }
 
+        // "*" is the internal delete-the-whole-playlist sentinel. The API must
+        // never expose it: a single-track delete cannot erase the playlist.
         val del = client.delete("/api/playlists/$id/tracks/*")
-        assertEquals(HttpStatusCode.NoContent, del.status)
-        assertEquals("[]", client.get("/api/playlists").bodyAsText(), "playlist must be gone via wildcard deletion")
+        assertEquals(HttpStatusCode.BadRequest, del.status)
+
+        val detail = Json.parseToJsonElement(client.get("/api/playlists/$id").bodyAsText()).jsonObject
+        assertEquals(1, detail["tracks"]!!.jsonArray.size, "the playlist must still exist with its track")
+
+        // Deleting the real track still works.
+        assertEquals(HttpStatusCode.NoContent, client.delete("/api/playlists/$id/tracks/v1").status)
     }
 
     @Test

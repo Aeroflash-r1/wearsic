@@ -80,26 +80,28 @@ fun FlagshipEnter(
     ) { content() }
 }
 
-/** The two-stop aurora bar used as a signature underline on headers. */
+/** A single solid accent capsule — retained as the one decorative rule the
+ * design allows. Apple Music-watch chrome is otherwise absent. */
 @Composable
 fun AuroraBar(
     modifier: Modifier = Modifier,
     accent: Color = LocalWearsicAccent.current,
-    width: androidx.compose.ui.unit.Dp = 34.dp,
+    width: androidx.compose.ui.unit.Dp = 24.dp,
 ) {
     Box(
         modifier
             .width(width)
-            .height(3.dp)
+            .height(2.dp)
             .clip(CircleShape)
-            .background(Brush.horizontalGradient(listOf(accent, LocalFlagshipColors.current.orchid, LocalFlagshipColors.current.lime)))
+            .background(accent)
     )
 }
 
 /**
- * Flagship screen header: an animated aurora glow, a tiny uppercase eyebrow,
- * a large geometric title and an optional subtitle. Reads the app accent so
- * dynamic artwork colouring still works.
+ * Screen header in the Apple Music-watch composition: one large, bold title
+ * with an optional quiet subtitle. No glow, no eyebrow, no underline — on a
+ * round face the title alone carries the hierarchy, and `maxLines = 1`
+ * guarantees it can never wrap into the bezel.
  */
 @Composable
 fun FlagshipGlowHeader(
@@ -110,37 +112,11 @@ fun FlagshipGlowHeader(
     accentColor: Color? = null,
 ) {
     val accent = accentColor ?: LocalWearsicAccent.current
-    var glowOn by remember { mutableStateOf(false) }
-    LaunchedEffect(Unit) { glowOn = true }
-    val glow by animateFloatAsState(
-        targetValue = if (glowOn) 1f else 0f,
-        animationSpec = tween(420, easing = FastOutSlowInEasing),
-        label = "headerGlow",
-    )
     Column(
         modifier = modifier
             .fillMaxWidth()
-            .drawBehind {
-                // A circular glow that fades fully to transparent before the
-                // layout bounds — never a rectangle the round bezel has to
-                // clip into a "square-screen" look.
-                drawCircle(
-                    brush = Brush.radialGradient(
-                        colors = listOf(
-                            accent.copy(alpha = 0.18f * glow),
-                            FlagshipColors.GlowOrchid.copy(alpha = 0.08f * glow),
-                            Color.Transparent,
-                        ),
-                        center = Offset(size.width / 2f, size.height / 2f),
-                        radius = size.minDimension * 0.5f,
-                    ),
-                    radius = size.minDimension * 0.5f,
-                    center = Offset(size.width / 2f, size.height / 2f),
-                )
-            }
-            // Keep every line inside the round chord: at the top of the
-            // circle the usable width is far narrower than the full canvas.
-            .padding(start = 10.dp, end = 10.dp, top = 2.dp, bottom = 4.dp),
+            // Stay inside the round chord at the top of the circle.
+            .padding(start = 18.dp, end = 18.dp, top = 3.dp, bottom = 2.dp),
         horizontalAlignment = Alignment.CenterHorizontally,
     ) {
         if (eyebrow != null) {
@@ -150,37 +126,31 @@ fun FlagshipGlowHeader(
                 fontFamily = FlagshipBodyFont,
                 fontSize = 9.sp,
                 fontWeight = FontWeight.Bold,
-                letterSpacing = 1.4.sp,
+                letterSpacing = 1.2.sp,
                 maxLines = 1,
             )
-            Spacer(Modifier.height(3.dp))
-        } else {
-            // Reserve the eyebrow's space so the title keeps its vertical
-            // position on a round face — removing "WEARSIC" must not pull the
-            // heading up into the top curve.
-            Spacer(Modifier.height(11.dp))
+            Spacer(Modifier.height(2.dp))
         }
         Text(
             text = title,
             color = LocalFlagshipColors.current.textPrimary,
             fontFamily = FlagshipDisplayFont,
-            fontSize = 18.sp,
-            lineHeight = 22.sp,
+            fontSize = 22.sp,
+            lineHeight = 25.sp,
             fontWeight = FontWeight.ExtraBold,
-            letterSpacing = (-0.3).sp,
+            letterSpacing = (-0.5).sp,
             textAlign = TextAlign.Center,
             maxLines = 1,
             overflow = TextOverflow.Ellipsis,
         )
-        Spacer(Modifier.height(3.dp))
-        AuroraBar(accent = accent)
         if (subtitle != null) {
-            Spacer(Modifier.height(3.dp))
+            Spacer(Modifier.height(2.dp))
             Text(
                 text = subtitle,
                 color = LocalFlagshipColors.current.textMuted,
                 fontFamily = FlagshipBodyFont,
-                fontSize = 10.sp,
+                fontSize = 11.sp,
+                lineHeight = 14.sp,
                 textAlign = TextAlign.Center,
                 maxLines = 1,
                 overflow = TextOverflow.Ellipsis,
@@ -215,16 +185,7 @@ fun FlagshipHeroCard(
         ),
         label = "heroPress",
     )
-    var ready by remember { mutableStateOf(false) }
-    LaunchedEffect(Unit) { ready = true }
-    val glow by animateFloatAsState(
-        targetValue = if (ready) 1f else 0f,
-        animationSpec = tween(520, easing = FastOutSlowInEasing),
-        label = "heroGlow",
-    )
     val shape = RoundedCornerShape(22.dp) // rounded rect, not a pill
-    // Capture the palette BEFORE the modifier chain: drawBehind's DrawScope
-    // is not a composable context, so it cannot read composition locals.
     val p = LocalFlagshipColors.current
     Box(
         modifier = modifier
@@ -232,29 +193,8 @@ fun FlagshipHeroCard(
             .height(104.dp)
             .graphicsLayer { scaleX = scale; scaleY = scale }
             .clip(shape)
-            .drawBehind {
-                drawRect(
-                    brush = Brush.linearGradient(
-                        listOf(
-                            p.surfaceRaised,
-                            p.surface,
-                            p.surfaceLow,
-                        )
-                    )
-                )
-                drawRect(
-                    brush = Brush.radialGradient(
-                        colors = listOf(
-                            accent.copy(alpha = 0.26f * glow),
-                            FlagshipColors.GlowOrchid.copy(alpha = 0.16f * glow),
-                            Color.Transparent,
-                        ),
-                        center = Offset(size.width * 0.16f, size.height * 0.1f),
-                        radius = size.maxDimension * 0.85f,
-                    )
-                )
-            }
-            .border(1.dp, accent.copy(alpha = 0.28f), shape)
+            .background(p.surfaceRaised)
+            .border(1.dp, p.glassBorder, shape)
             .then(
                 if (onClick != null) Modifier.clickable(interactionSource = interaction, indication = null, onClick = onClick)
                 else Modifier
@@ -303,15 +243,15 @@ fun FlagshipHeroCard(
                 modifier = Modifier
                     .align(Alignment.CenterEnd)
                     .padding(end = 14.dp)
-                    .size(34.dp)
+                    .size(32.dp)
                     .clip(CircleShape)
-                    .background(Brush.linearGradient(FlagshipColors.AuroraCool)),
+                    .background(LocalFlagshipColors.current.textPrimary),
                 contentAlignment = Alignment.Center,
             ) {
                 androidx.wear.compose.material3.Icon(
                     imageVector = Icons.Rounded.PlayArrow,
                     contentDescription = null,
-                    tint = LocalFlagshipColors.current.textOnAccent,
+                    tint = LocalFlagshipColors.current.canvas,
                     modifier = Modifier.size(18.dp),
                 )
             }
@@ -319,7 +259,8 @@ fun FlagshipHeroCard(
     }
 }
 
-/** Flagship section heading with aurora-tinted icon and optional trailing slot. */
+/** Section heading: sentence-case, bold, one line — the watchOS list rhythm.
+ * The icon (when supplied) is a quiet accent glyph, never a colour block. */
 @Composable
 fun FlagshipSectionTitle(
     label: String,
@@ -329,33 +270,25 @@ fun FlagshipSectionTitle(
 ) {
     val accent = LocalWearsicAccent.current
     androidx.compose.foundation.layout.Row(
-        modifier = modifier.fillMaxWidth().padding(top = 4.dp, bottom = 2.dp),
+        modifier = modifier.fillMaxWidth().padding(top = 6.dp, bottom = 2.dp),
         verticalAlignment = Alignment.CenterVertically,
     ) {
-        Box(
-            Modifier
-                .width(3.dp)
-                .height(13.dp)
-                .clip(CircleShape)
-                .background(Brush.verticalGradient(listOf(accent, LocalFlagshipColors.current.orchid)))
-        )
-        Spacer(Modifier.width(7.dp))
         if (icon != null) {
             Icon(
                 imageVector = icon,
                 contentDescription = null,
                 tint = accent,
-                modifier = Modifier.height(13.dp),
+                modifier = Modifier.size(14.dp),
             )
             Spacer(Modifier.width(5.dp))
         }
         Text(
-            text = label.uppercase(),
-            color = LocalFlagshipColors.current.textSecondary,
+            text = label,
+            color = LocalFlagshipColors.current.textPrimary,
             fontFamily = FlagshipDisplayFont,
-            fontSize = 11.sp,
+            fontSize = 13.sp,
             fontWeight = FontWeight.Bold,
-            letterSpacing = 1.sp,
+            letterSpacing = (-0.1).sp,
             maxLines = 1,
             overflow = TextOverflow.Ellipsis,
             modifier = Modifier.weight(1f),

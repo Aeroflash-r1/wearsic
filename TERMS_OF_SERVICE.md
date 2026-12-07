@@ -1,6 +1,6 @@
 # Wearsic Terms of Service
 
-Last updated: 2026-11-29
+Last updated: 2026-12-07
 
 These terms govern your use of the Wearsic Wear OS application ("App") and
 the self-hosted Wearsic server ("Server").
@@ -32,10 +32,14 @@ are solely responsible for:
 ## 4. Self-hosted server
 
 The Server is **self-hosted by you**. We do not operate any cloud service.
-You are responsible for:
+Optional relays you may choose to set up yourself (Cloudflare Tunnel/Worker,
+Tailscale Funnel, or a reverse proxy) are operated by you or by those providers
+under their own terms, not by the Wearsic maintainers. You are responsible for:
 
 - keeping your Server, API key, and any YouTube cookie secret;
 - not exposing an unauthenticated Server to the public internet;
+- using HTTPS for any Server reachable from outside your local network (plain
+  HTTP is only appropriate on a LAN);
 - the availability and security of your own infrastructure.
 
 ## 5. Acceptable use

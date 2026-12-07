@@ -18,6 +18,60 @@ data class Album(
     val thumbnailUrl: String? = null
 )
 
+/**
+ * YouTube Music account state as the watch sees it. Tokens/cookies never
+ * cross the wire to the watch: only this summary does.
+ */
+data class AccountStatus(
+    val hasCookie: Boolean = false,
+    val connected: Boolean = false,
+    val accountName: String? = null,
+    /** Profile avatar fetched from the YouTube Music account menu. */
+    val accountThumbnail: String? = null,
+    val checkedAtMillis: Long = 0L,
+    val error: String? = null,
+)
+
+/** One titled shelf of the signed-in YouTube Music home feed. */
+data class AccountShelf(
+    val title: String = "",
+    val tracks: List<Track> = emptyList(),
+)
+
+/** A YouTube Music mix/playlist card from the account home feed. */
+data class AccountMix(
+    val id: String = "",
+    val title: String = "",
+    val subtitle: String? = null,
+    val thumbnailUrl: String? = null,
+)
+
+/** A playlist from the connected YouTube Music library. */
+data class AccountPlaylist(
+    val id: String = "",
+    val title: String = "",
+    val subtitle: String? = null,
+    val thumbnailUrl: String? = null,
+)
+
+/** An artist from the connected YouTube Music library. */
+data class AccountArtist(
+    val id: String = "",
+    val name: String = "",
+    val subtitle: String? = null,
+    val thumbnailUrl: String? = null,
+)
+
+/** A real artist catalog: portrait + every song YouTube lists for them. */
+data class AccountArtistDetail(
+    val id: String = "",
+    val name: String = "",
+    val subtitle: String? = null,
+    val thumbnailUrl: String? = null,
+    val tracks: List<Track> = emptyList(),
+    val albums: List<AccountMix> = emptyList(),
+)
+
 /** How lyrics are presented: timed lines, plain text, or nothing. */
 enum class LyricsMode { Synced, Plain, Unavailable }
 

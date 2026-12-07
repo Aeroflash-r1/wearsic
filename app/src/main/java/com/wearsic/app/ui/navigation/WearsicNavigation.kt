@@ -18,6 +18,8 @@ import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.platform.LocalDensity
 import androidx.compose.ui.unit.Density
 import androidx.compose.ui.unit.dp
+import androidx.lifecycle.Lifecycle
+import androidx.lifecycle.compose.LifecycleEventEffect
 import androidx.lifecycle.compose.collectAsStateWithLifecycle
 import androidx.lifecycle.viewmodel.compose.viewModel
 import androidx.wear.compose.material3.AppScaffold
@@ -28,10 +30,13 @@ import androidx.wear.compose.navigation.currentBackStackEntryAsState
 import androidx.wear.compose.navigation.rememberSwipeDismissableNavController
 import com.wearsic.app.MainActivity
 import com.wearsic.app.data.db.DownloadState
+import com.wearsic.app.model.Playlist
 import com.wearsic.app.ui.screens.AlbumsScreen
+import com.wearsic.app.ui.screens.ArtistDetailScreen
 import com.wearsic.app.ui.screens.ArtistsScreen
 import com.wearsic.app.ui.screens.DownloadsScreen
 import com.wearsic.app.ui.screens.FavoritesScreen
+import com.wearsic.app.ui.screens.AccountScreen
 import com.wearsic.app.ui.screens.LibraryScreen
 import com.wearsic.app.ui.screens.MixScreen
 import com.wearsic.app.ui.screens.PlayerScreen
@@ -59,9 +64,12 @@ import com.wearsic.app.ui.viewmodel.WearsicPlayerViewModel
  * screen, and how much longer it waits after an unreachable answer. The old
  * hardcoded 20s also ran while the watch screen was off (see
  * [WearsicApp]'s Hub composable).
+ *
+ * Raised for battery: every probe wakes WiFi on a watch, and a health answer
+ * that is a minute old is still useful. The server itself stays cheap to ask.
  */
-private const val SERVER_PROBE_INTERVAL_MS = 20_000L
-private const val SERVER_PROBE_BACKOFF_MS = 60_000L
+private const val SERVER_PROBE_INTERVAL_MS = 60_000L
+private const val SERVER_PROBE_BACKOFF_MS = 120_000L
 
 @Composable
 fun WearsicApp(
@@ -69,9 +77,16 @@ fun WearsicApp(
     playerViewModel: WearsicPlayerViewModel = viewModel(),
     timeText: @Composable () -> Unit = {
         val base = LocalDensity.current
-        val scaledDensity = remember(base.density) { Density(base.density, fontScale = 0.85f) }
+        // Slightly larger than the old 0.85 shrink: the time at the top of
+        // every screen was hard to read at a glance on the round face.
+        val scaledDensity = remember(base.density) { Density(base.density, fontScale = 1.0f) }
         CompositionLocalProvider(LocalDensity provides scaledDensity) {
-            TimeText()
+            // No background pill: Wear's TimeText default paints the screen
+            // background behind the clock, which read as a black capsule
+            // sitting on top of the full-bleed artist artwork. The text has a
+            // shadow-free white fill and every screen keeps its own top
+            // contrast scrim, so transparent stays legible.
+            TimeText(backgroundColor = Color.Transparent)
         }
     }
 ) {
@@ -89,6 +104,7 @@ fun WearsicApp(
     // typing, lyrics sync, and list refreshes never recompose the NavHost.
     val dynamicColorEnabled by settingsVM.dynamicColorEnabled.collectAsStateWithLifecycle()
     val userAccent by settingsVM.userAccent.collectAsStateWithLifecycle()
+    val textColor by settingsVM.textColor.collectAsStateWithLifecycle()
 
     val rotaryDirectionInverted by settingsVM.rotaryDirectionInverted.collectAsStateWithLifecycle()
 
@@ -110,6 +126,14 @@ fun WearsicApp(
     val savedAccentIsAurora = savedAccent?.toArgb() in auroraCatalog
     val artworkModeSelected =
         savedAccent?.toArgb() == com.wearsic.app.ui.theme.ARTWORK_ACCENT_AUTO
+    // The SHELL (everything but Now Playing) uses the user's APP COLOUR.
+    // Artwork accents are deliberately excluded here: a track's cover must
+    // not re-tint whole screens.
+    val shellAccent = if (savedAccent != null && savedAccentIsAurora && !artworkModeSelected) {
+        savedAccent
+    } else {
+        com.wearsic.app.ui.theme.FlagshipColors.Cyan
+    }
     val effectiveAccent = when {
         (dynamicColorEnabled || artworkModeSelected) && artworkColors.fromArtwork ->
             artworkColors.accent
@@ -143,11 +167,11 @@ fun WearsicApp(
     }
 
     CompositionLocalProvider(
-        LocalWearsicAccent provides effectiveAccent,
+        LocalWearsicAccent provides shellAccent,
         LocalWearsicDynamicAccent provides dynamicColorEnabled,
         LocalRotaryDirectionInverted provides rotaryDirectionInverted
     ) {
-        WearsicTheme(accent = effectiveAccent, dynamic = dynamicColorEnabled) {
+        WearsicTheme(accent = shellAccent, dynamic = dynamicColorEnabled) {
             AppScaffold(
                 timeText = timeText,
                 modifier = modifier
@@ -164,7 +188,10 @@ fun WearsicApp(
                 Box(modifier = Modifier.fillMaxSize()) {
                     // Flagship redesign applies to every destination except the
                     // Now Playing screen (which is restored to WearsicTheme below).
-                    com.wearsic.app.ui.theme.FlagshipTheme(light = false) {
+                    com.wearsic.app.ui.theme.FlagshipTheme(
+                        light = false,
+                        textColor = textColor?.let { Color(it) },
+                    ) {
                     SwipeDismissableNavHost(
                             navController = navController,
                             startDestination = Screen.Hub.route
@@ -173,6 +200,12 @@ fun WearsicApp(
                             // Its state is collected INSIDE this destination, so a
                             // library refresh never recomposes the other screens.
                             composable(Screen.Hub.route) {
+                                val accountState by playerViewModel.accountViewModel.uiState.collectAsStateWithLifecycle()
+                                // Account picks age slowly; refresh once per return
+                                // to the foreground (throttled in the ViewModel).
+                                LifecycleEventEffect(Lifecycle.Event.ON_RESUME) {
+                                    playerViewModel.accountViewModel.refreshIfStale()
+                                }
                                 val recentTracks by libraryVM.recentTracks.collectAsStateWithLifecycle()
                                 val favoritesState by libraryVM.favoritesState.collectAsStateWithLifecycle()
                                 val playlistsState by libraryVM.playlistsState.collectAsStateWithLifecycle()
@@ -250,7 +283,15 @@ fun WearsicApp(
                                     failoverServerName = failoverServerName,
                                     offlineReason = offlineReason,
                                     offlineDownloads = offlineDownloads,
-                                    favoriteTrackIds = favoritesState.tracks.map { it.id }.toSet(),
+                                    accountRecommendations = accountState.homeTracks,
+                                    onRefreshPicks = if (accountState.status?.connected == true) {
+                                        { playerViewModel.accountViewModel.refreshPicks() }
+                                    } else {
+                                        { libraryVM.refreshRecommendations() }
+                                    },
+                                    favoriteTrackIds = remember(favoritesState.tracks, accountState.likedTracks) {
+                                        (favoritesState.tracks.map { it.id } + accountState.likedTracks.map { it.id }).toSet()
+                                    },
                                     onPlay = { tracks, index ->
                                         playerViewModel.playTracksFromList(tracks, index)
                                         navController.navigate(Screen.Player.route)
@@ -354,6 +395,12 @@ fun WearsicApp(
                                     onNavigateToFavorites = {
                                         navController.navigate(Screen.Favorites.route)
                                     },
+                                    onNavigateToLikedSongs = {
+                                        // Liked songs ride the existing playlist screen.
+                                        navController.navigate(
+                                            Screen.PlaylistDetail.createRoute("account:liked", "Liked songs")
+                                        )
+                                    },
                                     onShuffleFavorites = {
                                         playerViewModel.playTracksShuffled(favoritesState.tracks)
                                         navController.navigate(Screen.Player.route)
@@ -379,6 +426,7 @@ fun WearsicApp(
                                 val favoritesState by libraryVM.favoritesState.collectAsStateWithLifecycle()
                                 val recentTracks by libraryVM.recentTracks.collectAsStateWithLifecycle()
                                 val radioState by libraryVM.radioState.collectAsStateWithLifecycle()
+                                val accountState by playerViewModel.accountViewModel.uiState.collectAsStateWithLifecycle()
                                 MixScreen(
                                     recommendationsState = recommendationsState,
                                     favorites = favoritesState.tracks,
@@ -395,7 +443,14 @@ fun WearsicApp(
                                         navController.navigate(Screen.Player.route)
                                     },
                                     onRefreshRecommendations = { libraryVM.refreshRecommendations() },
-                                    onLoadMoreRecommendations = { libraryVM.loadMoreRecommendations() }
+                                    onLoadMoreRecommendations = { libraryVM.loadMoreRecommendations() },
+                                    accountMixes = accountState.mixes,
+                                    onOpenMix = { mixId ->
+                                        // Album-style: open the track list first.
+                                        navController.navigate(
+                                            Screen.PlaylistDetail.createRoute("account-mix:$mixId", "Mix")
+                                        )
+                                    }
                                 )
                             }
 
@@ -405,8 +460,9 @@ fun WearsicApp(
                                 val favoritesState by libraryVM.favoritesState.collectAsStateWithLifecycle()
                                 val playlistsState by libraryVM.playlistsState.collectAsStateWithLifecycle()
                                 val serverReachable by libraryVM.serverReachable.collectAsStateWithLifecycle()
-                                val favoriteTrackIds = remember(favoritesState.tracks) {
-                                    favoritesState.tracks.mapTo(HashSet(favoritesState.tracks.size)) { it.id }
+                                val accountState by playerViewModel.accountViewModel.uiState.collectAsStateWithLifecycle()
+                                val favoriteTrackIds = remember(favoritesState.tracks, accountState.likedTracks) {
+                                    (favoritesState.tracks.map { it.id } + accountState.likedTracks.map { it.id }).toSet()
                                 }
 
                                 SearchScreen(
@@ -467,6 +523,10 @@ fun WearsicApp(
                                     accent = effectiveAccent,
                                     dynamic = dynamicColorEnabled,
                                 ) {
+                                // FlagshipTheme now pins the shell to violet;
+                                // Now Playing keeps its original artwork /
+                                // user accent exactly as before.
+                                CompositionLocalProvider(LocalWearsicAccent provides effectiveAccent) {
                                 PlayerScreen(
                                     playbackState = livePlaybackState,
                                     onTogglePlayPause = {
@@ -524,6 +584,7 @@ fun WearsicApp(
                                     }
                                 )
                                 }
+                                }
                             }
 
                             // 4. Volume & Output Screen
@@ -561,6 +622,10 @@ fun WearsicApp(
                                 val serverProfiles by settingsVM.serverProfiles.collectAsStateWithLifecycle()
                                 val startupHealth by settingsVM.startupHealth.collectAsStateWithLifecycle()
                                 val appUpdateState by settingsVM.appUpdateState.collectAsStateWithLifecycle()
+                                val accountState by playerViewModel.accountViewModel.uiState.collectAsStateWithLifecycle()
+                                val shareListeningEnabled by settingsVM.shareListening.collectAsStateWithLifecycle()
+                                val eightDEnabled by settingsVM.eightDEnabled.collectAsStateWithLifecycle()
+                                val eightDRotationMs by settingsVM.eightDRotationMs.collectAsStateWithLifecycle()
 
                                 // Check once per Settings visit. The server
                                 // caches its GitHub lookup; a download that is
@@ -596,6 +661,10 @@ fun WearsicApp(
                                     userAccentArgb = userAccent,
                                     onUserAccentSelected = { argb ->
                                         settingsVM.setUserAccentColor(argb)
+                                    },
+                                    textColorArgb = textColor,
+                                    onTextColorSelected = { argb ->
+                                        settingsVM.setTextColor(argb)
                                     },
                                     rotaryDirectionInverted = rotaryDirectionInverted,
                                     onRotaryDirectionToggled = { inverted ->
@@ -634,7 +703,17 @@ fun WearsicApp(
                                     onCheckAppUpdate = { settingsVM.checkForAppUpdate() },
                                     onDownloadAppUpdate = { settingsVM.downloadAppUpdate() },
                                     onInstallAppUpdate = { settingsVM.installAppUpdate() },
-                                    startupHealth = startupHealth
+                                    startupHealth = startupHealth,
+                                    accountStatus = accountState.status,
+                                    onOpenAccount = {
+                                        navController.navigate(Screen.Account.route)
+                                    },
+                                    shareListeningEnabled = shareListeningEnabled,
+                                    onShareListeningToggled = { settingsVM.setShareListening(it) },
+                                    eightDEnabled = eightDEnabled,
+                                    onEightDToggled = { settingsVM.setEightDEnabled(it) },
+                                    eightDRotationMs = eightDRotationMs,
+                                    onEightDRotationChanged = { settingsVM.setEightDRotationMs(it) }
                                 )
                             }
 
@@ -719,14 +798,8 @@ fun WearsicApp(
                             // Playlists & Favorites hub
                             composable(Screen.Playlists.route) {
                                 val playlistsState by libraryVM.playlistsState.collectAsStateWithLifecycle()
-                                val aiCreateState by libraryVM.aiCreateState.collectAsStateWithLifecycle()
                                 PlaylistsScreen(
                                     playlistsState = playlistsState,
-                                    aiCreateState = aiCreateState,
-                                    onCreateAiPlaylist = { name, genre ->
-                                        libraryVM.createAiPlaylist(name, genre)
-                                    },
-                                    onClearAiCreate = { libraryVM.clearAiCreateResult() },
                                     onRefresh = {
                                         libraryVM.refreshLibrary()
                                     },
@@ -745,17 +818,26 @@ fun WearsicApp(
                                 )
                             }
 
-                            // Favorites track list
+                            // Favorites track list — unified: local favorites
+                            // plus the YouTube liked songs they map to.
                             composable(Screen.Favorites.route) {
                                 val favoritesState by libraryVM.favoritesState.collectAsStateWithLifecycle()
+                                val accountState by playerViewModel.accountViewModel.uiState
+                                    .collectAsStateWithLifecycle()
                                 val playlistsState by libraryVM.playlistsState.collectAsStateWithLifecycle()
                                 val downloads by downloadsVM.allDownloads.collectAsStateWithLifecycle()
                                 val downloadedTrackIds = remember(downloads) {
                                     downloads.filter { it.isCompleted() }.mapTo(HashSet()) { it.trackId }
                                 }
+                                val mergedFavorites = remember(favoritesState, accountState.likedTracks) {
+                                    favoritesState.copy(
+                                        tracks = (favoritesState.tracks + accountState.likedTracks)
+                                            .distinctBy { it.id }
+                                    )
+                                }
 
                                 FavoritesScreen(
-                                    favoritesState = favoritesState,
+                                    favoritesState = mergedFavorites,
                                     onRefresh = {
                                         libraryVM.refreshFavorites()
                                     },
@@ -770,7 +852,7 @@ fun WearsicApp(
                                         playerViewModel.queueTrack(track)
                                     },
                                     onRemoveFavorite = { trackId ->
-                                        libraryVM.removeFavorite(trackId)
+                                        playerViewModel.removeFavoriteEverywhere(trackId)
                                     },
                                     playlists = playlistsState.playlists,
                                     onCreatePlaylistAndAdd = { name, track ->
@@ -791,6 +873,23 @@ fun WearsicApp(
                                 )
                             }
 
+                            // YouTube Music account: connection state + liked/home.
+                            composable(Screen.Account.route) {
+                                val accountState by playerViewModel.accountViewModel.uiState.collectAsStateWithLifecycle()
+                                val eightDEnabled by settingsVM.eightDEnabled.collectAsStateWithLifecycle()
+                                val eightDRotationMs by settingsVM.eightDRotationMs.collectAsStateWithLifecycle()
+                                val downloads by downloadsVM.allDownloads.collectAsStateWithLifecycle()
+                                val downloadedTrackIds = remember(downloads) {
+                                    downloads.filter { it.isCompleted() }.mapTo(HashSet()) { it.trackId }
+                                }
+                                AccountScreen(
+                                    state = accountState,
+                                    onRefresh = { playerViewModel.accountViewModel.refresh() },
+                                    onSignOut = { playerViewModel.accountViewModel.signOut() }
+                                )
+                            }
+
+
                             // Playlist detail track list
                             composable(Screen.PlaylistDetail.route) { backStackEntry ->
                                 val playlistId = backStackEntry.arguments?.getString("id") ?: ""
@@ -799,8 +898,10 @@ fun WearsicApp(
                                 val favoritesState by libraryVM.favoritesState.collectAsStateWithLifecycle()
                                 val playlistsState by libraryVM.playlistsState.collectAsStateWithLifecycle()
                                 val downloads by downloadsVM.allDownloads.collectAsStateWithLifecycle()
-                                val favoriteTrackIds = remember(favoritesState.tracks) {
-                                    favoritesState.tracks.mapTo(HashSet(favoritesState.tracks.size)) { it.id }
+                                val accountState by playerViewModel.accountViewModel.uiState
+                                    .collectAsStateWithLifecycle()
+                                val favoriteTrackIds = remember(favoritesState.tracks, accountState.likedTracks) {
+                                    (favoritesState.tracks.map { it.id } + accountState.likedTracks.map { it.id }).toSet()
                                 }
                                 val downloadedTrackIds = remember(downloads) {
                                     downloads.filter { it.isCompleted() }.mapTo(HashSet()) { it.trackId }
@@ -828,18 +929,64 @@ fun WearsicApp(
                                     },
                                     favoriteTrackIds = favoriteTrackIds,
                                     onRemoveTrack = { id, trackId ->
-                                        libraryVM.removeTrackFromPlaylist(id, trackId)
+                                        if (id.startsWith("account:")) {
+                                            // Two-way: removing from an account
+                                            // playlist writes back to YouTube.
+                                            playerViewModel.accountViewModel.editPlaylist(
+                                                id, "remove", listOf(trackId)
+                                            ) { ok ->
+                                                if (ok) libraryVM.loadPlaylistTracks(id, forceRefresh = true)
+                                            }
+                                        } else {
+                                            libraryVM.removeTrackFromPlaylist(id, trackId)
+                                        }
                                     },
-                                    playlists = playlistsState.playlists,
+                                    playlists = playlistsState.playlists + accountState.playlists.map {
+                                        Playlist(
+                                            id = "account-playlist:${it.id}",
+                                            name = it.title,
+                                            thumbnailUrl = it.thumbnailUrl
+                                        )
+                                    },
                                     onCreatePlaylistAndAdd = { name, track ->
                                         libraryVM.createPlaylistAndAdd(name, track)
                                     },
                                     onAddToPlaylist = { playlistId, track ->
-                                        libraryVM.addToPlaylist(playlistId, track)
+                                        if (playlistId.startsWith("account-")) {
+                                            playerViewModel.accountViewModel.editPlaylist(
+                                                playlistId, "add", listOf(track.id)
+                                            )
+                                        } else {
+                                            libraryVM.addToPlaylist(playlistId, track)
+                                        }
                                     },
                                     downloadedTrackIds = downloadedTrackIds,
                                     onDownloadAllTracks = { tracks ->
                                         downloadsVM.startDownloadBatch(tracks)
+                                    },
+                                    // The auto "Liked Music" playlist (VLLM) is not a
+                                    // removable library item.
+                                    libraryActionLabel = if (
+                                        playlistId.startsWith("account-playlist:") &&
+                                        playlistId != "account-playlist:VLLM"
+                                    ) {
+                                        "Remove from library"
+                                    } else {
+                                        null
+                                    },
+                                    onLibraryAction = if (
+                                        playlistId.startsWith("account-playlist:") &&
+                                        playlistId != "account-playlist:VLLM"
+                                    ) {
+                                        {
+                                            playerViewModel.accountViewModel.setLibrary(
+                                                "remove", "playlist",
+                                                playlistId.removePrefix("account-playlist:")
+                                            )
+                                            navController.popBackStack()
+                                        }
+                                    } else {
+                                        null
                                     }
                                 )
                             }
@@ -857,20 +1004,75 @@ fun WearsicApp(
                                     },
                                     onOpenAlbum = { album ->
                                         navController.navigate(Screen.PlaylistDetail.createRoute(album.id, album.name))
-                                    },
-                                    onRefreshRecommended = { libraryVM.refreshRecommendedAlbums() }
+                                    }
                                 )
                             }
 
-                            // Artists (local grouping of saved songs)
+                            // Artists (local grouping + YouTube Music account)
                             composable(Screen.Artists.route) {
                                 val artistsState by libraryVM.artistsState.collectAsStateWithLifecycle()
+                                val accountState by playerViewModel.accountViewModel.uiState
+                                    .collectAsStateWithLifecycle()
                                 ArtistsScreen(
                                     artistsState = artistsState,
                                     onRefresh = { libraryVM.refreshArtists() },
                                     onPlayArtistSongs = { group, index ->
                                         playerViewModel.playTracksFromList(group.songs, index)
                                         navController.navigate(Screen.Player.route)
+                                    },
+                                    accountArtists = accountState.artists,
+                                    onOpenAccountArtist = { artist ->
+                                        navController.navigate(
+                                            Screen.ArtistDetail.createRoute(artist.id, artist.name)
+                                        )
+                                    },
+                                    onOpenRealArtist = if (accountState.status?.connected == true) {
+                                        { name ->
+                                            navController.navigate(
+                                                Screen.ArtistDetail.createRoute(name, name)
+                                            )
+                                        }
+                                    } else {
+                                        null
+                                    },
+                                    onSearchArtist = { name ->
+                                        navController.navigate(
+                                            Screen.ArtistDetail.createRoute(name, name)
+                                        )
+                                    }
+                                )
+                            }
+
+                            // Real YouTube Music artist catalog: portrait + all songs.
+                            composable(Screen.ArtistDetail.route) { backStackEntry ->
+                                val artistId = backStackEntry.arguments?.getString("id") ?: ""
+                                val artistName = backStackEntry.arguments?.getString("name") ?: "Artist"
+                                val accountState by playerViewModel.accountViewModel.uiState
+                                    .collectAsStateWithLifecycle()
+                                ArtistDetailScreen(
+                                    artistId = artistId,
+                                    artistName = artistName,
+                                    detail = accountState.artistDetail,
+                                    isLoading = accountState.artistLoading,
+                                    errorMessage = accountState.artistError,
+                                    onLoad = { playerViewModel.accountViewModel.loadArtist(it) },
+                                    onPlayTrack = { tracks, index ->
+                                        playerViewModel.playTracksFromList(tracks, index)
+                                        navController.navigate(Screen.Player.route)
+                                    },
+                                    onOpenAlbum = { id, name ->
+                                        // Album ids are YouTube browse ids:
+                                        // read them through the account
+                                        // browse route, not the local DB.
+                                        navController.navigate(
+                                            Screen.PlaylistDetail.createRoute("account-album:$id", name)
+                                        )
+                                    },
+                                    onUnsubscribe = {
+                                        playerViewModel.accountViewModel.setLibrary(
+                                            "remove", "artist", artistId
+                                        )
+                                        navController.popBackStack()
                                     }
                                 )
                             }

@@ -1,5 +1,6 @@
 package com.wearsic.app.ui.screens
 import com.wearsic.app.ui.theme.LocalFlagshipColors
+import com.wearsic.app.ui.theme.WearsicTextColorChoices
 import com.wearsic.app.ui.theme.FlagshipColors
 import com.wearsic.app.ui.theme.FlagshipDisplayFont
 import com.wearsic.app.ui.theme.FlagshipBodyFont
@@ -35,6 +36,9 @@ import androidx.compose.material.icons.rounded.Dns
 import androidx.compose.material.icons.rounded.DownloadDone
 import androidx.compose.material.icons.automirrored.rounded.KeyboardArrowRight
 import androidx.compose.material.icons.rounded.MonitorHeart
+import androidx.compose.material.icons.rounded.Headphones
+import androidx.compose.material.icons.rounded.Timer
+import androidx.compose.material.icons.rounded.AccountCircle
 import androidx.compose.material.icons.rounded.Lan
 import androidx.compose.material.icons.rounded.NetworkCheck
 import androidx.compose.material.icons.rounded.Palette
@@ -42,6 +46,7 @@ import androidx.compose.material.icons.rounded.SdStorage
 import androidx.compose.material.icons.rounded.Settings
 import androidx.compose.material.icons.rounded.SwapVert
 import androidx.compose.material.icons.rounded.SystemUpdate
+import androidx.compose.material.icons.rounded.TextFields
 import androidx.compose.material.icons.rounded.Warning
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.DisposableEffect
@@ -56,6 +61,7 @@ import androidx.compose.ui.draw.clip
 import androidx.compose.ui.focus.onFocusChanged
 import androidx.compose.ui.graphics.Brush
 import androidx.compose.ui.graphics.SolidColor
+import androidx.compose.ui.graphics.luminance
 import androidx.compose.ui.graphics.toArgb
 import androidx.compose.ui.graphics.vector.ImageVector
 import androidx.compose.ui.platform.testTag
@@ -77,6 +83,8 @@ import androidx.wear.compose.material3.ScreenScaffold
 import androidx.wear.compose.material3.Text
 import androidx.wear.tooling.preview.devices.WearDevices
 import androidx.compose.ui.tooling.preview.Preview
+import androidx.compose.ui.layout.ContentScale
+import coil.compose.AsyncImage
 import com.wearsic.app.BuildConfig
 import com.wearsic.app.model.WearsicError
 import com.wearsic.app.network.model.ConnectionTestState
@@ -84,6 +92,7 @@ import com.wearsic.app.update.AppUpdateState
 import com.wearsic.app.util.Validation
 import kotlinx.coroutines.delay
 import com.wearsic.app.ui.components.WearsicScreenHeader
+import com.wearsic.app.ui.components.WearsicSecondaryPillButton
 import androidx.compose.foundation.shape.RoundedCornerShape
 import com.wearsic.app.ui.theme.WearsicBodyFont
 import com.wearsic.app.ui.theme.WearsicDisplayFont
@@ -129,6 +138,9 @@ fun SettingsScreen(
 
     userAccentArgb: Int? = null,
     onUserAccentSelected: (Int) -> Unit = {},
+    /** User-picked text colour (ARGB) or null for the default off-white. */
+    textColorArgb: Int? = null,
+    onTextColorSelected: (Int?) -> Unit = {},
     /** Bezel/crown scroll direction (Settings > Bezel Scroll). */
     rotaryDirectionInverted: Boolean = false,
     onRotaryDirectionToggled: (Boolean) -> Unit = {},
@@ -153,9 +165,22 @@ fun SettingsScreen(
     onInstallAppUpdate: () -> Unit = {},
     /** One-line startup health summary (recovery mode / last phase / crash). */
     startupHealth: String = "",
+    /** YouTube Music account row (cookie lives on the server). */
+    accountStatus: com.wearsic.app.model.AccountStatus? = null,
+    onOpenAccount: () -> Unit = {},
+    /** Opt-in: report listened songs to YouTube Music for personalization. */
+    shareListeningEnabled: Boolean = false,
+    onShareListeningToggled: (Boolean) -> Unit = {},
+    /** 8D audio: rotate the stereo field (headphones only). */
+    eightDEnabled: Boolean = false,
+    onEightDToggled: (Boolean) -> Unit = {},
+    eightDRotationMs: Int = 8000,
+    onEightDRotationChanged: (Int) -> Unit = {},
     modifier: Modifier = Modifier
 ) {
     var showClearDownloadsConfirm by remember { mutableStateOf(false) }
+    var showAppColors by remember { mutableStateOf(false) }
+    var showTextColors by remember { mutableStateOf(false) }
     var downloadsClearedMessage by remember { mutableStateOf<String?>(null) }
     var showNewProfileDialog by remember { mutableStateOf(false) }
     var newProfileName by remember { mutableStateOf("") }
@@ -655,7 +680,7 @@ fun SettingsScreen(
             item {
                 SettingsPillItem(
                     title = "Storage",
-                    subtitle = "Downloads & offline cache",
+                    subtitle = "Downloads & cache",
                     icon = Icons.Rounded.SdStorage,
                     onClick = onOpenStorage,
                     testTag = "settings_storage",
@@ -666,13 +691,31 @@ fun SettingsScreen(
             // Engine dashboard: live /health + /ready straight from the server
             item {
                 SettingsPillItem(
-                    title = "Engine Dashboard",
+                    title = "Engine",
                     subtitle = (connectionTestState as? ConnectionTestState.Success)
-                        ?.let { "Engine v${it.version} connected" }
-                        ?: "Health, extractor, updates",
+                        ?.let { "v${it.version} · connected" }
+                        ?: "Health & extractor",
                     icon = Icons.Rounded.MonitorHeart,
                     onClick = onOpenServerDashboard,
                     testTag = "settings_dashboard",
+                    showChevron = true
+                )
+            }
+
+            // YouTube Music account: liked songs + home picks on the watch.
+            item {
+                SettingsPillItem(
+                    title = "Account",
+                    subtitle = when {
+                        accountStatus?.connected == true ->
+                            accountStatus.accountName ?: "YouTube Music"
+                        accountStatus?.hasCookie == true -> "Login expired"
+                        else -> "Liked songs & picks"
+                    },
+                    icon = Icons.Rounded.AccountCircle,
+                    avatarUrl = accountStatus?.accountThumbnail,
+                    onClick = onOpenAccount,
+                    testTag = "settings_account",
                     showChevron = true
                 )
             }
@@ -693,12 +736,8 @@ fun SettingsScreen(
             // Dynamic accent toggle (opt-in theme-from-artwork)
             item {
                 SettingsPillItem(
-                    title = "Dynamic Accent: ${if (dynamicColorEnabled) "On" else "Off"}",
-                    subtitle = if (dynamicColorEnabled) {
-                        "Accent follows album art"
-                    } else {
-                        "Use the fixed lavender accent"
-                    },
+                    title = "Dynamic accent",
+                    subtitle = if (dynamicColorEnabled) "On · album art" else "Off · fixed violet",
                     icon = Icons.Rounded.Palette,
                     iconTint = if (dynamicColorEnabled) LocalWearsicAccent.current else LocalFlagshipColors.current.textMuted,
                     onClick = { onDynamicColorToggled(!dynamicColorEnabled) },
@@ -706,60 +745,122 @@ fun SettingsScreen(
                 )
             }
 
-            // App colour catalog — pick the accent the whole app uses. The
-            // dynamic accent (when on) overrides this while playing; the
-            // player also offers "Save song colour" to catch the artwork
-            // accent into this same slot.
+            // Colours live behind compact rows: the watch face is small, so
+            // the swatch grids only open on request instead of always eating
+            // half the screen.
+            val appColourName = WearsicAppColorChoices
+                .firstOrNull { it.second.toArgb() == (userAccentArgb ?: FlagshipColors.Cyan.toArgb()) }
+                ?.first ?: "Violet"
             item {
-                Text(
-                    text = "APP COLOUR",
-                    color = LocalWearsicAccent.current,
-                    fontFamily = FlagshipDisplayFont,
-                    fontSize = 10.sp,
-                    fontWeight = FontWeight.Bold,
-                    letterSpacing = 0.8.sp,
-                    modifier = Modifier.padding(top = 4.dp)
+                SettingsPillItem(
+                    title = "App colour",
+                    subtitle = if (showAppColors) "Tap to close" else appColourName,
+                    icon = Icons.Rounded.Palette,
+                    iconTint = Color(userAccentArgb ?: FlagshipColors.Cyan.toArgb()),
+                    showChevron = true,
+                    onClick = { showAppColors = !showAppColors },
+                    testTag = "settings_app_colour"
                 )
             }
-            item {
-                val paletteShape = RoundedCornerShape(WearsicDimens.CardRadius)
-                Column(
-                    modifier = Modifier
-                        .fillMaxWidth()
-                        .clip(paletteShape)
-                        .background(Brush.verticalGradient(listOf(LocalFlagshipColors.current.surfaceRaised, LocalFlagshipColors.current.surface)))
-                        .border(1.dp, LocalFlagshipColors.current.hairline, paletteShape)
-                        .padding(horizontal = 8.dp, vertical = 10.dp),
-                    horizontalAlignment = Alignment.CenterHorizontally,
-                ) {
-                    WearsicAppColorChoices.chunked(4).forEach { rowColors ->
-                        Row(
-                            modifier = Modifier.fillMaxWidth(),
-                            horizontalArrangement = Arrangement.SpaceEvenly
-                        ) {
-                            rowColors.forEach { (name, color) ->
-                                AppColorSwatch(
-                                    name = name,
-                                    color = color,
-                                    selected = color.toArgb() == userAccentArgb,
-                                    onClick = { onUserAccentSelected(color.toArgb()) },
-                                    testTag = "settings_color_${name.lowercase()}",
-                                    modifier = Modifier.weight(1f)
-                                )
+            if (showAppColors) {
+                item {
+                    val paletteShape = RoundedCornerShape(WearsicDimens.CardRadius)
+                    Column(
+                        modifier = Modifier
+                            .fillMaxWidth()
+                            .clip(paletteShape)
+                            .background(Brush.verticalGradient(listOf(LocalFlagshipColors.current.surfaceRaised, LocalFlagshipColors.current.surface)))
+                            .border(1.dp, LocalFlagshipColors.current.hairline, paletteShape)
+                            .padding(horizontal = 8.dp, vertical = 10.dp),
+                        horizontalAlignment = Alignment.CenterHorizontally,
+                    ) {
+                        WearsicAppColorChoices.chunked(4).forEach { rowColors ->
+                            Row(
+                                modifier = Modifier.fillMaxWidth(),
+                                horizontalArrangement = Arrangement.SpaceEvenly
+                            ) {
+                                rowColors.forEach { (name, color) ->
+                                    AppColorSwatch(
+                                        name = name,
+                                        color = color,
+                                        selected = color.toArgb() ==
+                                            (userAccentArgb ?: FlagshipColors.Cyan.toArgb()),
+                                        onClick = { onUserAccentSelected(color.toArgb()) },
+                                        testTag = "settings_color_${name.lowercase()}",
+                                        modifier = Modifier.weight(1f)
+                                    )
+                                }
                             }
                         }
+                        if (dynamicColorEnabled) {
+                            Spacer(modifier = Modifier.height(6.dp))
+                            Text(
+                                text = "Dynamic accent applies to Now Playing artwork.",
+                                color = LocalFlagshipColors.current.textMuted,
+                                fontFamily = FlagshipBodyFont,
+                                fontSize = 10.sp,
+                                lineHeight = 13.sp,
+                                textAlign = TextAlign.Center,
+                                modifier = Modifier.padding(horizontal = 12.dp)
+                            )
+                        }
                     }
-                    if (dynamicColorEnabled) {
-                        Spacer(modifier = Modifier.height(6.dp))
-                        Text(
-                            text = "Dynamic accent overrides this while a song with artwork plays.",
-                            color = LocalFlagshipColors.current.textMuted,
-                            fontFamily = FlagshipBodyFont,
-                            fontSize = 10.sp,
-                            lineHeight = 13.sp,
-                            textAlign = TextAlign.Center,
-                            modifier = Modifier.padding(horizontal = 12.dp)
-                        )
+                }
+            }
+
+            // Text colour: the whole text hierarchy re-tints while the accent
+            // (icons, chips, progress) stays put.
+            val textColourName = WearsicTextColorChoices.firstOrNull {
+                it.second.toArgb() == textColorArgb
+            }?.first ?: "Default"
+            item {
+                SettingsPillItem(
+                    title = "Text colour",
+                    subtitle = if (showTextColors) "Tap to close" else textColourName,
+                    icon = Icons.Rounded.TextFields,
+                    iconTint = textColorArgb?.let { Color(it) }
+                        ?: LocalFlagshipColors.current.textPrimary,
+                    showChevron = true,
+                    onClick = { showTextColors = !showTextColors },
+                    testTag = "settings_text_colour"
+                )
+            }
+            if (showTextColors) {
+                item {
+                    val textShape = RoundedCornerShape(WearsicDimens.CardRadius)
+                    Column(
+                        modifier = Modifier
+                            .fillMaxWidth()
+                            .clip(textShape)
+                            .background(Brush.verticalGradient(listOf(LocalFlagshipColors.current.surfaceRaised, LocalFlagshipColors.current.surface)))
+                            .border(1.dp, LocalFlagshipColors.current.hairline, textShape)
+                            .padding(horizontal = 8.dp, vertical = 10.dp),
+                        horizontalAlignment = Alignment.CenterHorizontally,
+                    ) {
+                        WearsicTextColorChoices.chunked(4).forEach { rowColors ->
+                            Row(
+                                modifier = Modifier.fillMaxWidth(),
+                                horizontalArrangement = Arrangement.SpaceEvenly
+                            ) {
+                                rowColors.forEach { (name, color) ->
+                                    val isDefault = color == FlagshipColors.TextPrimary
+                                    AppColorSwatch(
+                                        name = name,
+                                        color = color,
+                                        selected = if (isDefault) {
+                                            textColorArgb == null || textColorArgb == color.toArgb()
+                                        } else {
+                                            textColorArgb == color.toArgb()
+                                        },
+                                        onClick = {
+                                            onTextColorSelected(if (isDefault) null else color.toArgb())
+                                        },
+                                        testTag = "settings_text_color_${name.lowercase()}",
+                                        modifier = Modifier.weight(1f)
+                                    )
+                                }
+                            }
+                        }
                     }
                 }
             }
@@ -767,12 +868,8 @@ fun SettingsScreen(
             // Live search suggestions toggle
             item {
                 SettingsPillItem(
-                    title = "Search Suggestions: ${if (searchSuggestionsEnabled) "On" else "Off"}",
-                    subtitle = if (searchSuggestionsEnabled) {
-                        "Suggest songs while you type"
-                    } else {
-                        "Only show results after searching"
-                    },
+                    title = "Search hints",
+                    subtitle = if (searchSuggestionsEnabled) "On · live results" else "Off · on search",
                     icon = Icons.Rounded.AutoAwesome,
                     iconTint = if (searchSuggestionsEnabled) LocalWearsicAccent.current else LocalFlagshipColors.current.textMuted,
                     onClick = { onSearchSuggestionsToggled(!searchSuggestionsEnabled) },
@@ -780,16 +877,63 @@ fun SettingsScreen(
                 )
             }
 
+            // Personalization opt-in: YouTube's API only accepts likes and
+            // library saves, so "share" means liking songs after 20s of play.
+            item {
+                SettingsPillItem(
+                    title = "Listening sync",
+                    subtitle = if (shareListeningEnabled) "On · auto-likes" else "Off · not shared",
+                    icon = Icons.Rounded.AutoAwesome,
+                    iconTint = if (shareListeningEnabled) LocalWearsicAccent.current else LocalFlagshipColors.current.textMuted,
+                    onClick = { onShareListeningToggled(!shareListeningEnabled) },
+                    testTag = "settings_share_listening"
+                )
+            }
+
+            // 8D audio: off by default (continuous DSP on a watch battery).
+            item {
+                SettingsPillItem(
+                    title = "8D audio",
+                    subtitle = if (eightDEnabled) "On · rotating" else "Off · stereo",
+                    icon = Icons.Rounded.Headphones,
+                    iconTint = if (eightDEnabled) LocalWearsicAccent.current else LocalFlagshipColors.current.textMuted,
+                    onClick = { onEightDToggled(!eightDEnabled) },
+                    testTag = "settings_eightd"
+                )
+            }
+
+            if (eightDEnabled) {
+                // One row with the CURRENT value in the title: three tiny
+                // chips clipped their labels on the round face.
+                item {
+                    SettingsPillItem(
+                        title = "8D turn speed",
+                        subtitle = "${eightDRotationMs / 1000}s per turn",
+                        icon = Icons.Rounded.Timer,
+                        onClick = {
+                            onEightDRotationChanged(
+                                when (eightDRotationMs) {
+                                    4000 -> 8000
+                                    8000 -> 12000
+                                    else -> 4000
+                                }
+                            )
+                        },
+                        testTag = "settings_eightd_rotation"
+                    )
+                }
+            }
+
             // Bezel scroll direction — 1.9.44 rolled a forced direction
             // flip and the wrist disagreed; a feel preference like this can
             // never be verified over adb, so it is the user's switch.
             item {
                 SettingsPillItem(
-                    title = "Bezel Scroll: ${if (rotaryDirectionInverted) "Inverted" else "Standard"}",
+                    title = "Bezel scroll",
                     subtitle = if (rotaryDirectionInverted) {
-                        "Crown scrolls opposite to touch"
+                        "Crown: reversed"
                     } else {
-                        "Crown scrolls like built-in apps"
+                        "Crown: standard"
                     },
                     icon = Icons.Rounded.SwapVert,
                     iconTint = if (rotaryDirectionInverted) LocalWearsicAccent.current else LocalFlagshipColors.current.textMuted,
@@ -812,13 +956,13 @@ fun SettingsScreen(
                 }
                 val lyricsModeSubtitle = when (lyricsDownloadMode) {
                     com.wearsic.app.data.WearsicPreferencesRepository.LYRICS_MODE_WITH_DOWNLOADS ->
-                        "Saving lyrics when songs download"
+                        "With songs · cached"
                     com.wearsic.app.data.WearsicPreferencesRepository.LYRICS_MODE_ALWAYS ->
-                        "Saving lyrics as you open them"
-                    else -> "Keep lyrics online-only"
+                        "Always · cached"
+                    else -> "Off · online only"
                 }
                 SettingsPillItem(
-                    title = "Lyrics Downloads: $lyricsModeName",
+                    title = "Lyrics downloads",
                     subtitle = lyricsModeSubtitle,
                     icon = Icons.Rounded.DownloadDone,
                     iconTint = if (lyricsDownloadMode != com.wearsic.app.data.WearsicPreferencesRepository.LYRICS_MODE_OFF)
@@ -852,8 +996,8 @@ fun SettingsScreen(
 
             item {
                 SettingsPillItem(
-                    title = "Save current as profile",
-                    subtitle = "Name the server you're connected to",
+                    title = "Save as profile",
+                    subtitle = "Name this server",
                     icon = Icons.Rounded.Add,
                     onClick = { showNewProfileDialog = true },
                     testTag = "settings_save_profile"
@@ -887,11 +1031,11 @@ fun SettingsScreen(
             // Auto-Cache Toggle Pill
             item {
                 SettingsPillItem(
-                    title = "Auto-Save Songs: ${if (autoCacheEnabled) "On" else "Off"}",
+                    title = "Auto-save songs",
                     subtitle = if (autoCacheEnabled) {
-                        "Every song you play saves for offline"
+                        "On · saves all plays"
                     } else {
-                        "Songs will not be saved offline"
+                        "Off · nothing saved"
                     },
                     icon = Icons.Rounded.AutoAwesome,
                     iconTint = if (autoCacheEnabled) LocalWearsicAccent.current else LocalFlagshipColors.current.textMuted,
@@ -904,8 +1048,8 @@ fun SettingsScreen(
             item {
                 val offlineLimits = listOf(15, 30, 50, 100)
                 SettingsPillItem(
-                    title = "Keep ${offlineLimitSongs} Songs Offline",
-                    subtitle = "Tap to cycle · oldest removed first",
+                    title = "Offline limit",
+                    subtitle = "$offlineLimitSongs songs · tap",
                     icon = Icons.Rounded.DownloadDone,
                     iconTint = LocalWearsicAccent.current,
                     onClick = {
@@ -1327,6 +1471,8 @@ private fun SettingsPillItem(
     iconTint: androidx.compose.ui.graphics.Color = LocalWearsicAccent.current,
     showChevron: Boolean = false,
     subtitleMaxLines: Int = 1,
+    /** Real profile picture shown instead of the icon medallion. */
+    avatarUrl: String? = null,
     testTag: String = "settings_pill"
 ) {
     val cardShape = RoundedCornerShape(WearsicDimens.CardRadius)
@@ -1335,8 +1481,8 @@ private fun SettingsPillItem(
             .fillMaxWidth()
             .heightIn(min = WearsicDimens.TouchTarget)
             .clip(cardShape)
-            .background(LocalFlagshipColors.current.canvas) // OLED black — battery friendly
-            .border(1.dp, iconTint.copy(alpha = 0.25f), cardShape)
+            .background(LocalFlagshipColors.current.surfaceHigh)
+            .border(1.dp, LocalFlagshipColors.current.glassBorder.copy(alpha = 0.5f), cardShape)
             .wearsicClickable(onClick = onClick)
             .padding(horizontal = WearsicDimens.ScreenPaddingH, vertical = 10.dp)
             .testTag(testTag)
@@ -1345,7 +1491,7 @@ private fun SettingsPillItem(
             modifier = Modifier.fillMaxWidth(),
             verticalAlignment = Alignment.CenterVertically
         ) {
-            // Material 3 filled-tonal icon container.
+            // Material 3 filled-tonal icon container (or the real avatar).
             Box(
                 modifier = Modifier
                     .size(34.dp)
@@ -1353,12 +1499,21 @@ private fun SettingsPillItem(
                     .background(iconTint.copy(alpha = 0.22f)),
                 contentAlignment = Alignment.Center
             ) {
-                Icon(
-                    imageVector = icon,
-                    contentDescription = title,
-                    tint = iconTint,
-                    modifier = Modifier.size(19.dp)
-                )
+                if (!avatarUrl.isNullOrBlank()) {
+                    AsyncImage(
+                        model = avatarUrl,
+                        contentDescription = title,
+                        contentScale = ContentScale.Crop,
+                        modifier = Modifier.fillMaxSize().clip(CircleShape)
+                    )
+                } else {
+                    Icon(
+                        imageVector = icon,
+                        contentDescription = title,
+                        tint = iconTint,
+                        modifier = Modifier.size(19.dp)
+                    )
+                }
             }
             Spacer(modifier = Modifier.width(12.dp))
             Column(modifier = Modifier.weight(1f)) {
@@ -1366,8 +1521,8 @@ private fun SettingsPillItem(
                     text = title,
                     color = LocalFlagshipColors.current.textPrimary,
                     fontFamily = FlagshipDisplayFont,
-                    fontSize = 15.sp,
-                    fontWeight = FontWeight.ExtraBold,
+                    fontSize = 13.sp,
+                    fontWeight = FontWeight.Bold,
                     maxLines = 1,
                     overflow = TextOverflow.Ellipsis
                 )
@@ -1479,7 +1634,9 @@ private fun AppColorSwatch(
                 Icon(
                     imageVector = Icons.Rounded.CheckCircle,
                     contentDescription = null,
-                    tint = LocalFlagshipColors.current.textPrimary,
+                    // Contrast against the swatch itself, not the text colour
+                    // (a text-coloured check vanishes on its own swatch).
+                    tint = if (color.luminance() > 0.5f) Color.Black else Color.White,
                     modifier = Modifier.size(16.dp)
                 )
             }

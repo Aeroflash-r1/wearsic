@@ -1,6 +1,12 @@
 package com.wearsic.app.network.model
 
 import com.wearsic.app.model.Track
+import com.wearsic.app.model.AccountStatus
+import com.wearsic.app.model.AccountArtist
+import com.wearsic.app.model.AccountArtistDetail
+import com.wearsic.app.model.AccountMix
+import com.wearsic.app.model.AccountPlaylist
+import com.wearsic.app.model.AccountShelf
 import com.wearsic.app.model.Playlist
 import com.wearsic.app.model.Album
 import com.wearsic.app.model.LyricLine
@@ -279,3 +285,146 @@ sealed interface ConnectionTestState {
     data class Success(val version: String, val serverName: String) : ConnectionTestState
     data class Error(val message: String) : ConnectionTestState
 }
+/** Cookie paste for POST /api/account/cookie (bare cookie or header block). */
+@Serializable
+data class AccountCookieRequestDto(val cookie: String)
+
+/** GET /api/account/status, and the answer to saving/clearing the cookie. */
+@Serializable
+data class AccountStatusDto(
+    val hasCookie: Boolean = false,
+    val connected: Boolean = false,
+    val accountName: String? = null,
+    val checkedAtMillis: Long = 0,
+    val error: String? = null,
+) {
+    fun toDomainAccount(): AccountStatus = AccountStatus(
+        hasCookie = hasCookie,
+        connected = connected,
+        accountName = accountName,
+        checkedAtMillis = checkedAtMillis,
+        error = error,
+    )
+}
+
+/** One titled shelf from GET /api/account/home-feed. */
+@Serializable
+data class AccountShelfDto(
+    val title: String = "",
+    val tracks: List<TrackDto> = emptyList(),
+) {
+    fun toDomainShelf(): AccountShelf = AccountShelf(
+        title = title,
+        tracks = tracks.map { it.toDomainTrack() },
+    )
+}
+
+/** POST /api/account/rate request. */
+@Serializable
+data class AccountRateRequestDto(val videoId: String, val rating: String)
+
+/** POST /api/account/rate answer. */
+@Serializable
+data class AccountRateResponseDto(
+    val videoId: String = "",
+    val rating: String = "",
+    val ok: Boolean = false,
+)
+
+/** A YouTube Music mix/playlist card from GET /api/account/mixes. */
+@Serializable
+data class AccountMixDto(
+    val id: String,
+    val title: String,
+    val subtitle: String? = null,
+    val thumbnailUrl: String? = null,
+) {
+    fun toDomainMix(): AccountMix = AccountMix(
+        id = id,
+        title = title,
+        subtitle = subtitle,
+        thumbnailUrl = thumbnailUrl,
+    )
+}
+
+/** One playlist from the account's library (GET /api/account/playlists). */
+@Serializable
+data class AccountPlaylistDto(
+    val id: String = "",
+    val title: String = "",
+    val subtitle: String? = null,
+    val thumbnailUrl: String? = null,
+) {
+    fun toDomainPlaylist(): AccountPlaylist = AccountPlaylist(
+        id = id,
+        title = title,
+        subtitle = subtitle,
+        thumbnailUrl = thumbnailUrl,
+    )
+}
+
+/** One artist from the account's library (GET /api/account/artists). */
+@Serializable
+data class AccountArtistDto(
+    val id: String = "",
+    val name: String = "",
+    val subtitle: String? = null,
+    val thumbnailUrl: String? = null,
+) {
+    fun toDomainArtist(): AccountArtist = AccountArtist(
+        id = id,
+        name = name,
+        subtitle = subtitle,
+        thumbnailUrl = thumbnailUrl,
+    )
+}
+
+/** GET /api/account/artist: the real catalog with the artist's portrait. */
+@Serializable
+data class AccountArtistDetailDto(
+    val id: String = "",
+    val name: String = "",
+    val subtitle: String? = null,
+    val thumbnailUrl: String? = null,
+    val tracks: List<TrackDto> = emptyList(),
+    val albums: List<AccountMixDto> = emptyList(),
+) {
+    fun toDomainDetail(): AccountArtistDetail = AccountArtistDetail(
+        id = id,
+        name = name,
+        subtitle = subtitle,
+        thumbnailUrl = thumbnailUrl,
+        tracks = tracks.map { it.toDomainTrack() },
+        albums = albums.map { it.toDomainMix() },
+    )
+}
+
+/** POST /api/account/playlist/edit request. */
+@Serializable
+data class AccountPlaylistEditRequestDto(
+    val playlistId: String,
+    val action: String,
+    val videoIds: List<String>,
+)
+
+/** POST /api/account/playlist/edit answer. */
+@Serializable
+data class AccountPlaylistEditResponseDto(
+    val playlistId: String = "",
+    val action: String = "",
+    val videoIds: List<String> = emptyList(),
+    val ok: Boolean = false,
+)
+
+/** POST /api/account/library request. */
+@Serializable
+data class AccountLibraryRequestDto(val action: String, val type: String, val id: String)
+
+/** POST /api/account/library answer. */
+@Serializable
+data class AccountLibraryResponseDto(
+    val action: String = "",
+    val type: String = "",
+    val id: String = "",
+    val ok: Boolean = false,
+)

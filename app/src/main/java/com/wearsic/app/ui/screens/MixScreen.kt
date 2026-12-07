@@ -2,6 +2,7 @@ package com.wearsic.app.ui.screens
 import com.wearsic.app.ui.theme.wearsicHeroCardBrush
 import com.wearsic.app.ui.theme.LocalFlagshipColors
 import com.wearsic.app.ui.theme.FlagshipColors
+import com.wearsic.app.ui.theme.FlagshipBodyFont
 import com.wearsic.app.ui.theme.FlagshipDisplayFont
 
 import androidx.compose.foundation.background
@@ -16,6 +17,7 @@ import androidx.compose.foundation.layout.Spacer
 import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.height
+import androidx.compose.foundation.layout.heightIn
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.layout.width
@@ -46,9 +48,10 @@ import androidx.compose.ui.text.style.TextAlign
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
+import com.wearsic.app.model.AccountMix
 import com.wearsic.app.model.Track
+import com.wearsic.app.ui.components.WearsicAlbumTile
 import com.wearsic.app.ui.components.WearsicEmptyState
-import com.wearsic.app.ui.components.WearsicPrimaryPillButton
 import com.wearsic.app.ui.components.WearsicScreenHeader
 import com.wearsic.app.ui.components.WearsicSectionTitle
 import com.wearsic.app.ui.components.WearsicSongRow
@@ -93,6 +96,9 @@ fun MixScreen(
     onShuffleFavorites: () -> Unit = {},
     onRefreshRecommendations: () -> Unit,
     onLoadMoreRecommendations: () -> Unit = {},
+    /** YouTube Music account mixes (empty when not connected). */
+    accountMixes: List<AccountMix> = emptyList(),
+    onOpenMix: (String) -> Unit = {},
     modifier: Modifier = Modifier
 ) {
     val listState = rememberScalingLazyListState(initialCenterItemIndex = 0)
@@ -126,16 +132,77 @@ fun MixScreen(
                 )
             }
 
-            // ---- Search pill — parity with Home/Library ----
+            // ---- Search entry — same glass field as the Search screen, not a
+            //      filled accent pill (which read as a plain white bar on the
+            //      default palette). Tap opens the real search screen. ----
             item {
-                WearsicPrimaryPillButton(
-                    label = "Search Music",
-                    icon = Icons.Rounded.Search,
-                    onClick = onNavigateToSearch,
-                    backgroundColor = LocalWearsicAccent.current,
-                    contentColor = LocalFlagshipColors.current.textOnAccent,
-                    testTag = "mix_search_button"
-                )
+                Box(
+                    modifier = Modifier
+                        .fillMaxWidth()
+                        .heightIn(min = WearsicDimens.TouchTarget)
+                        .clip(CircleShape)
+                        .background(LocalFlagshipColors.current.glassFill)
+                        .border(1.dp, LocalFlagshipColors.current.hairline, CircleShape)
+                        .wearsicClickable(onClick = onNavigateToSearch)
+                        .padding(horizontal = 12.dp)
+                        .testTag("mix_search_button"),
+                    contentAlignment = Alignment.CenterStart
+                ) {
+                    Row(verticalAlignment = Alignment.CenterVertically) {
+                        Icon(
+                            imageVector = Icons.Rounded.Search,
+                            contentDescription = null,
+                            tint = LocalFlagshipColors.current.textMuted,
+                            modifier = Modifier.size(16.dp)
+                        )
+                        Spacer(Modifier.width(6.dp))
+                        Text(
+                            text = "Search Music",
+                            color = LocalFlagshipColors.current.textMuted,
+                            fontFamily = FlagshipBodyFont,
+                            // Same size as the real Search screen's placeholder
+                            // so both fields read as the same control.
+                            fontSize = 11.sp,
+                            maxLines = 1
+                        )
+                    }
+                }
+            }
+
+            // ---- YouTube Music mixes: album-style cards that OPEN the
+            //      track list first (the account's own Mix experience). ----
+            if (accountMixes.isNotEmpty()) {
+                item {
+                    WearsicSectionTitle(label = "Mix")
+                }
+                itemsIndexed(
+                    accountMixes.chunked(2),
+                    key = { index, _ -> "acct_mix_row_$index" }
+                ) { _, pair ->
+                    Row(
+                        modifier = Modifier.fillMaxWidth(),
+                        horizontalArrangement = Arrangement.spacedBy(watchScaled(8.dp)),
+                        verticalAlignment = Alignment.Top
+                    ) {
+                        pair.forEach { mix ->
+                            WearsicAlbumTile(
+                                // Only the "Mix · Artist" line: the leading
+                                // song name of a radio card is noise next to
+                                // the mix name the user picks by.
+                                title = mix.subtitle ?: mix.title,
+                                artworkUrl = mix.thumbnailUrl,
+                                onClick = { onOpenMix(mix.id) },
+                                modifier = Modifier.weight(1f),
+                                testTag = "account_mix_${mix.id}"
+                            )
+                        }
+                        if (pair.size == 1) {
+                            Spacer(Modifier.weight(1f))
+                        }
+                    }
+                }
+                item { Spacer(modifier = Modifier.height(56.dp)) }
+                return@ScalingLazyColumn
             }
 
             // ---- Made for you (taste-ranked) ----

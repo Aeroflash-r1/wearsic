@@ -17,59 +17,63 @@ import androidx.wear.compose.material3.Typography
 import com.wearsic.app.R
 
 /**
- * Wearsic "Aurora Nocturne" flagship design system.
+ * Wearsic "Violet Expressive" design system.
  *
  * This theme is applied to every screen EXCEPT the Now Playing screen, which
  * keeps its existing look. It is intentionally a separate theme (rather than
  * an edit of [WearsicTheme]) so the player can remain visually identical while
  * the rest of the app gets a complete redesign.
  *
- * Palette: a deep blue-black OLED canvas with cold obsidian surfaces and a
- * three-stop aurora accent (electric cyan → orchid → lime). Cyan is the
- * primary action colour, orchid the secondary, lime the "energy" highlight.
- * Every colour stays vivid against black and legible at 40mm watch sizes.
+ * Palette: pure black OLED with violet-tinted obsidian surfaces and a
+ * Vibrant Violet → Indigo accent pair. Violet is the primary action colour,
+ * indigo the secondary, lavender the highlight. Every colour stays vivid
+ * against black and legible at 40 mm watch sizes.
+ *
+ * Token names are kept from the previous theme so every screen re-skins at
+ * once; "Cyan" now carries the primary violet, "Orchid" the indigo, "Lime"
+ * the lavender highlight.
  */
 object FlagshipColors {
-    // Canvas / surfaces (cold midnight rather than warm charcoal)
-    val Canvas = Color(0xFF05070E)
-    val SurfaceLow = Color(0xFF0A1020)
-    val Surface = Color(0xFF111A2C)
-    val SurfaceHigh = Color(0xFF1A2742)
-    val SurfaceRaised = Color(0xFF233354)
-    val SurfaceGlow = Color(0xFF2E4470)
+    // Canvas / surfaces (pure OLED black, violet-tinted depth)
+    val Canvas = Color(0xFF000000)
+    val SurfaceLow = Color(0xFF0B0812)
+    val Surface = Color(0xFF120E1C)
+    val SurfaceHigh = Color(0xFF1A1426)
+    val SurfaceRaised = Color(0xFF241B33)
+    val SurfaceGlow = Color(0xFF312346)
 
-    // Signature aurora accents
-    val Cyan = Color(0xFF5FE7F0)
-    val Orchid = Color(0xFFB494FF)
-    val Lime = Color(0xFFB9F56E)
-    val Rose = Color(0xFFFF7B97)
+    // Signature violet accents
+    val Cyan = Color(0xFF8B5CF6) // primary: vibrant violet
+    val Orchid = Color(0xFF6366F1) // secondary: indigo
+    val Lime = Color(0xFFC4B5FD) // highlight: lavender
+    val Rose = Color(0xFFFF6B81)
     val Amber = Color(0xFFFFC46B)
 
     // Text
-    val TextPrimary = Color(0xFFFFFFFF)
-    val TextSecondary = Color(0xFFC2D0E6)
-    val TextMuted = Color(0xFF8192AC)
-    val TextOnAccent = Color(0xFF04121A)
+    val TextPrimary = Color(0xFFF4F1FF)
+    val TextSecondary = Color(0xFFD6CFF0)
+    val TextMuted = Color(0xFF8E86A8)
+    val TextOnAccent = Color(0xFF140A24)
 
     // Glass
-    val GlassFill = Color(0x16FFFFFF)
-    val GlassBorder = Color(0x33FFFFFF)
-    val Hairline = Color(0x1AFFFFFF)
+    val GlassFill = Color(0x14A78BFA)
+    val GlassBorder = Color(0x33A78BFA)
+    val Hairline = Color(0x1FA78BFA)
 
     // Semantic
-    val Success = Color(0xFF6EE7A8)
+    val Success = Color(0xFF7DE2A8)
     val Warning = Amber
     val Error = Rose
 
-    /** The full aurora sweep used by hero cards and progress accents. */
+    /** The violet sweep used by hero cards and progress accents. */
     val Aurora = listOf(Cyan, Orchid, Lime)
 
     /** A calmer two-stop sweep for small pills and icon medallions. */
     val AuroraCool = listOf(Cyan, Orchid)
 
     /** Accent glow behind headers (radial gradients). */
-    val GlowCyan = Color(0x335FE7F0)
-    val GlowOrchid = Color(0x29B494FF)
+    val GlowCyan = Color(0x338B5CF6)
+    val GlowOrchid = Color(0x296366F1)
 }
 
 /** Display = Plus Jakarta Sans (geometric, flagship), body = Outfit (soft,
@@ -316,16 +320,52 @@ private fun lightFlagshipPalette() = FlagshipPalette(
 val LocalFlagshipColors = staticCompositionLocalOf { darkFlagshipPalette() }
 
 /**
+ * Text-colour catalog offered in Settings. The first entry is the default
+ * off-white; picking it stores null instead of an explicit colour.
+ */
+val WearsicTextColorChoices: List<Pair<String, Color>> = listOf(
+    "Default" to FlagshipColors.TextPrimary,
+    "Lavender" to Color(0xFFC4B5FD),
+    "Mint" to Color(0xFF9BE7C4),
+    "Sky" to Color(0xFF9CC7FF),
+    "Peach" to Color(0xFFFFC9A8),
+    "Rose" to Color(0xFFFF9EB5),
+    "Lemon" to Color(0xFFF2E38A),
+    "Sage" to Color(0xFFD6E38A),
+)
+
+/**
  * Apply the flagship look. Reads the app-wide [LocalWearsicAccent] so the
  * user's saved colour / dynamic artwork tint still flows through the redesign.
  * [light] selects the white palette from Settings.
  */
+/**
+ * Apply the flagship look. The shell is locked to Vibrant Violet + Indigo;
+ * [textColor] (from Settings) re-tints the whole text hierarchy while the
+ * accent stays violet. [light] selects the white palette from Settings.
+ */
 @Composable
-fun FlagshipTheme(light: Boolean = false, content: @Composable () -> Unit) {
+fun FlagshipTheme(
+    light: Boolean = false,
+    textColor: Color? = null,
+    content: @Composable () -> Unit
+) {
+    // The shell follows the user's APP COLOUR (Navigation supplies it).
+    // Artwork-driven accents stay a Now Playing feature, so a playing album
+    // can never turn whole screens amber.
     val accent = LocalWearsicAccent.current
     val scheme = remember(accent, light) { flagshipColorScheme(accent, light) }
-    val palette = remember(light) { if (light) lightFlagshipPalette() else darkFlagshipPalette() }
-    androidx.compose.runtime.CompositionLocalProvider(LocalFlagshipColors provides palette) {
+    val palette = remember(light, textColor) {
+        val base = if (light) lightFlagshipPalette() else darkFlagshipPalette()
+        if (textColor == null) base else base.copy(
+            textPrimary = textColor,
+            textSecondary = textColor.copy(alpha = 0.78f),
+            textMuted = textColor.copy(alpha = 0.55f),
+        )
+    }
+    androidx.compose.runtime.CompositionLocalProvider(
+        LocalFlagshipColors provides palette,
+    ) {
         MaterialTheme(colorScheme = scheme, typography = FlagshipTypography) {
             content()
         }

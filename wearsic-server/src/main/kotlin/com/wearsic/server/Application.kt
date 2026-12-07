@@ -85,6 +85,15 @@ private const val SUGGESTIONS_TTL_MS = 60_000L
 private const val RELATED_TTL_MS = CONTENT_CACHE_CONTROL_MAX_AGE_MS
 private const val ALBUM_SEARCH_TTL_MS = CONTENT_CACHE_CONTROL_MAX_AGE_MS
 private const val MOOD_TTL_MS = CONTENT_CACHE_CONTROL_MAX_AGE_MS
+// Artist pages are the most expensive account read (search + browse +
+// top-songs expansion): a few minutes of cache makes re-opening them instant.
+private const val ARTIST_TTL_MS = 5 * 60_000L
+
+/** Account album/mix/playlist list reuse window (SWR: stale still answers). */
+private const val ACCOUNT_PLAYLIST_TTL_MS = 10 * 60_000L
+
+/** Nullable artist page wrapped so a miss can be cached too. */
+private data class CachedArtist(val detail: YouTubeAccountService.AccountArtistDetail?)
 
 /** Token inside the dashboard HTML that the live boot JSON replaces. */
 private const val DASHBOARD_BOOT_TOKEN = "\"__WEARSIC_BOOT__\""
@@ -179,6 +188,22 @@ private val dashboardHtml: ByteArray by lazy {
 private val dashboardJson = Json { encodeDefaults = true; ignoreUnknownKeys = true }
 
 /**
+ * Account setup page, served at `/setup`. The page itself is static HTML
+ * (no secret embedded); every API call it makes requires the server's API
+ * key, which the user types (or passes as ?key=, printed by `wearsic setup`).
+ */
+private val setupHtml: ByteArray by lazy {
+    val stream = object {}.javaClass.classLoader?.getResourceAsStream("web/setup.html")
+        ?: Thread.currentThread().contextClassLoader?.getResourceAsStream("web/setup.html")
+    if (stream == null) {
+        bootLog.error("web/setup.html is missing from the engine jar")
+        ByteArray(0)
+    } else {
+        stream.use { it.readBytes() }
+    }
+}
+
+/**
  * Builds the boot payload embedded into the dashboard: the CURRENT
  * health + diag snapshot (so first paint is real data) plus the server
  * wall clock (so the page's own "checked Ns ago" ages are correct even
@@ -202,11 +227,46 @@ fun main() {
     // any HttpClient is built (the clients are lazy).
     System.setProperty("jdk.httpclient.keepalive.timeout", "60")
     val port = System.getenv("PORT")?.toIntOrNull() ?: 8080
-    // Bind address. The default is what a watch on the same LAN/Tailnet needs;
-    // WEARSIC_HOST lets a hardened deployment keep the engine on loopback and
-    // expose it only through a TLS reverse proxy (or a single Tailscale
-    // interface), instead of listening on every interface unconditionally.
-    val host = System.getenv("WEARSIC_HOST")?.trim()?.takeIf { it.isNotEmpty() } ?: "0.0.0.0"
+    val apiKey = System.getenv("WEARSIC_API_KEY")?.trim()?.takeIf { it.isNotEmpty() }
+    // Hard opt-in for public exposure: a forgotten key must never silently
+    // expose the API (stream proxy, mutable state). Every common truthy
+    // spelling counts (1/true/yes, case-insensitive), not only "1".
+    if (shouldRefuseOpenStartup(apiKey, envTruthy("WEARSIC_REQUIRE_KEY"))) {
+        bootLog.error(
+            "WEARSIC_REQUIRE_KEY is set but WEARSIC_API_KEY is missing — " +
+                "refusing to start an open server."
+        )
+        kotlin.system.exitProcess(1)
+    }
+    // Bind address:
+    //  - With a key configured, 0.0.0.0 is the useful default: the watch on
+    //    the LAN and a reverse proxy/tunnel must both reach the engine.
+    //  - WITHOUT a key the engine is open to anyone who can reach it, so it
+    //    binds to loopback unless the operator explicitly opts in to an
+    //    unauthenticated LAN exposure (WEARSIC_ALLOW_UNAUTHENTICATED_LAN).
+    //  - WEARSIC_HOST always wins when set explicitly.
+    val allowUnauthenticatedLan = envTruthy("WEARSIC_ALLOW_UNAUTHENTICATED_LAN")
+    val host = resolveBindHost(
+        apiKey = apiKey,
+        explicitHost = System.getenv("WEARSIC_HOST"),
+        allowUnauthenticatedLan = allowUnauthenticatedLan,
+    )
+    if (apiKey == null) {
+        if (host == "127.0.0.1" || host == "::1" || host == "localhost") {
+            bootLog.warn(
+                "WEARSIC_API_KEY is not set and WEARSIC_ALLOW_UNAUTHENTICATED_LAN is not " +
+                    "enabled — binding to $host only (loopback). Set WEARSIC_API_KEY " +
+                    "(recommended) or WEARSIC_ALLOW_UNAUTHENTICATED_LAN=1 to expose an " +
+                    "open server to the LAN."
+            )
+        } else {
+            bootLog.warn(
+                "WEARSIC_API_KEY is not set — the server is OPEN to anyone who can reach " +
+                    "it ($host). Fine for private LAN/Tailscale use; REQUIRED for any " +
+                    "public/tunnel deployment."
+            )
+        }
+    }
     val dbPath = System.getenv("WEARSIC_DB_PATH") ?: "wearsic.db"
     // Self-healing state (staged engine updates + update.json handoff).
     // WEARSIC_STATE_DIR lets deployments keep it next to the DB by default.
@@ -219,6 +279,7 @@ fun main() {
 
     val database = Database(dbPath)
     YoutubeSession.init(database)
+    YoutubeSession.initAuthUser(database)
     // Crash capture FIRST so even startup failures are recorded. Files land
     // in <state>/crashes (cap 20); /health reports the count + newest time.
     val crashReporter = CrashReporter(java.io.File(stateDir, "crashes"))
@@ -320,8 +381,6 @@ fun main() {
     // timeout is plenty for a single small GET, and it pools connections).
     val lyricsService = LyricsService(LrclibProvider(proxyClient))
 
-    val apiKey = System.getenv("WEARSIC_API_KEY")?.trim()?.takeIf { it.isNotEmpty() }
-
     // Self-healing: canary watchdog + engine auto-update pipeline.
     val canary = ExtractionCanary(probe = { gateway.canaryProbe() })
     // The updater gets streamClient, NOT proxyClient: update packages are
@@ -361,6 +420,9 @@ fun main() {
     // with REAL videoIds (no surrogate matching step). The orchestrator
     // pre-resolves streams in the background so taps are instant.
     val ytmusic = YTMusicService()
+    // Account features (liked songs, home feed, identity) on the SAME
+    // YouTube cookie session used for search/playback. Read-only.
+    val accountService = YouTubeAccountService()
     // Persist legacy surrogate -> videoId matches so favorites saved by
     // pre-1.5 builds (old iTunes `it:<id>` ids) still replay after upgrade.
     val searchOrchestrator = MetadataSearchOrchestrator(
@@ -376,25 +438,6 @@ fun main() {
             if (transcoder.needsTranscode(mimeType)) transcoder.prefetch(videoId, url)
         },
     )
-
-    if (apiKey == null) {
-        // Hard opt-in for public exposure: WEARSIC_REQUIRE_KEY=1 refuses to
-        // boot an open server instead of merely warning — a forgotten key
-        // must never silently expose the API (stream proxy, mutable state).
-        val requireKey = System.getenv("WEARSIC_REQUIRE_KEY")
-            ?.equals("1", ignoreCase = true) == true
-        if (requireKey) {
-            bootLog.error(
-                "WEARSIC_REQUIRE_KEY=1 is set but WEARSIC_API_KEY is missing — " +
-                    "refusing to start an open server."
-            )
-            kotlin.system.exitProcess(1)
-        }
-        bootLog.warn(
-            "WEARSIC_API_KEY is not set — the server is OPEN to anyone who can reach it. " +
-                "Fine for private LAN/Tailscale use; REQUIRED for any public/tunnel deployment."
-        )
-    }
 
     // Boot warm-up: favorites are the most-tapped songs on the watch. Their
     // streams resolve here, 30s after boot (never competing with startup),
@@ -442,6 +485,8 @@ fun main() {
             appUpdates = appUpdates,
             crashReporter = crashReporter,
             lyricsService = lyricsService,
+            ytmusic = ytmusic,
+            accountService = accountService,
         )
         // Startup banner once the app is actually live (connectors bound),
         // so the log opens with one readable box instead of scattered lines.
@@ -497,6 +542,8 @@ fun Application.module(
     crashReporter: CrashReporter? = null,
     lyricsService: LyricsService = LyricsService(LrclibProvider(HttpClient(CIO))),
     aiReRankerOverride: AiReRanker? = null,
+    ytmusic: YTMusicService = YTMusicService(),
+    accountService: YouTubeAccountService = YouTubeAccountService(),
 ) {
     install(ContentNegotiation) {
         json(Json { ignoreUnknownKeys = true; encodeDefaults = true })
@@ -559,7 +606,11 @@ fun Application.module(
         // the response the raw body is an acceptable, non-sensitive fallback.
         status(HttpStatusCode.NotFound) { call, _ ->
             if (call.response.status() == null) {
-                call.respond(HttpStatusCode.NotFound, ErrorResponse("No such endpoint: ${call.request.uri}"))
+                // Static text: never reflect the request URI. It is
+                // attacker-controlled and echoing it turns every 404 into a
+                // reflected-content surface (and can leak query values into
+                // logs/response bodies).
+                call.respond(HttpStatusCode.NotFound, ErrorResponse("Endpoint not found"))
             }
         }
     }
@@ -618,7 +669,15 @@ fun Application.module(
 
         // /health = LIVENESS ("is the process alive?"). Public, cheap,
         // secret-free. /ready answers "can it serve music right now?".
+        // When a key IS configured, an unauthenticated caller only gets the
+        // minimal liveness answer: extraction errors, update state, crash
+        // counts and the transcoder/canary details are diagnostics, not
+        // liveness, and belong behind the key like /diag.
         get("/health") {
+            if (apiKey != null && !call.hasValidApiKey(apiKey)) {
+                call.respond(LivenessResponse())
+                return@get
+            }
             call.respond(buildHealthResponse())
         }
 
@@ -626,10 +685,15 @@ fun Application.module(
         // browser and see readiness, extraction health, the update state
         // and live latency percentiles rendered from the CURRENT snapshot
         // (embedded once at first paint) that then self-refreshes over
-        // /health + /diag. Public and secret-free like /health, and never
-        // cached — every open must show the engine AS IT IS.
+        // /health + /diag. The page embeds operational diagnostics, so when
+        // an API key is configured it is gated exactly like /diag; with no
+        // key (private/open deployment) it stays public. Never cached.
         get("/") {
             call.response.header(HttpHeaders.CacheControl, "no-store")
+            if (apiKey != null && !call.hasValidApiKey(apiKey)) {
+                call.respond(HttpStatusCode.Unauthorized, ErrorResponse("Missing or invalid API key"))
+                return@get
+            }
             val html = dashboardHtml
             if (html.isEmpty()) {
                 call.respond(
@@ -647,10 +711,26 @@ fun Application.module(
             )
         }
 
+        // /setup — paste a YouTube Music cookie (bare value or full header
+        // block) to unlock liked songs and the account home feed. The page is
+        // static HTML; every action it performs is API-key gated.
+        get("/setup") {
+            call.response.header(HttpHeaders.CacheControl, "no-store")
+            val html = setupHtml
+            if (html.isEmpty()) {
+                call.respond(
+                    HttpStatusCode.OK,
+                    ErrorResponse("Setup page unavailable: web/setup.html missing from this build"),
+                )
+                return@get
+            }
+            call.respondBytes(html, ContentType.Text.Html)
+        }
+
         // /diag — the same percentiles as /health plus the counters that
-        // explain them. Unlike /health + the dashboard (public status page,
-        // needed by monitors/doctor), /diag is the verbose diagnostics dump
-        // and is gated behind the API key when one is configured.
+        // explain them. Verbose diagnostics are gated behind the API key
+        // whenever one is configured (the dashboard at "/" follows the same
+        // rule); with no key the server is a trusted private deployment.
         get("/diag") {
             if (apiKey != null && !call.hasValidApiKey(apiKey)) {
                 call.respond(HttpStatusCode.Unauthorized, ErrorResponse("Missing or invalid API key"))
@@ -663,6 +743,9 @@ fun Application.module(
         // deeper counterpart to /health, used by `wearsic doctor` and
         // monitoring. Deliberately cheap (one indexed DB probe, in-memory
         // counters — no network, no extraction) and exposes NO secrets.
+        // With an API key configured, an unauthenticated caller gets only the
+        // ready boolean: the database/extractor/transcoder breakdown is
+        // diagnostics and is reserved for authenticated requests.
         get("/ready") {
             val databaseOk = dbCall { database.ping() }
             // Same threshold as the self-heal watchdog: a sustained
@@ -671,6 +754,10 @@ fun Application.module(
             val extractorOk = healthMeter == null ||
                 healthMeter.consecutiveFailures() < SelfHealOrchestrator.FAILURE_TRIGGER
             val transcoderOk = transcoder.available
+            if (apiKey != null && !call.hasValidApiKey(apiKey)) {
+                call.respond(ReadyLivenessResponse(ready = databaseOk && extractorOk))
+                return@get
+            }
             call.respond(
                 ReadyResponse(
                     ready = databaseOk && extractorOk,
@@ -707,14 +794,10 @@ fun Application.module(
                     // case-insensitively — a strict removePrefix rejected
                     // legal lowercase schemes with 401.
                     // Never log or echo the credential.
-                    val provided = call.request.headers["X-Wearsic-Key"]
-                        ?.trim()
-                        ?.takeIf { it.isNotEmpty() }
-                        ?: call.request.headers["Authorization"]
-                            ?.trim()
-                            ?.removePrefixIfBearer()
-                            ?.trim()
-                            ?.takeIf { it.isNotEmpty() }
+                    val provided = providedApiKey(
+                        call.request.headers["X-Wearsic-Key"],
+                        call.request.headers["Authorization"],
+                    )
                     val providedBytes = provided?.toByteArray(Charsets.UTF_8) ?: ByteArray(0)
                     val ok = MessageDigest.isEqual(providedBytes, apiKey.toByteArray(Charsets.UTF_8))
                     if (!ok) {
@@ -867,6 +950,14 @@ fun Application.module(
             val suggestionsCache = TtlLoaderCache<String, List<String>>(128)
             val relatedCache = TtlLoaderCache<String, List<TrackDto>>(64)
             val albumSearchCache = TtlLoaderCache<String, List<AlbumDto>>(64)
+            val artistCache = TtlLoaderCache<String, CachedArtist>(32)
+            // Albums/mixes/playlists opened from the account (the same
+            // browse-backed list): cached so a re-open is instant, and
+            // invalidated whenever an account edit can change them.
+            val accountPlaylistCache = TtlLoaderCache<String, List<YtmTrack>>(48)
+            // Background refreshes for the stale-while-revalidate caches: a
+            // stale read answers immediately and refreshes here.
+            val backgroundScope = CoroutineScope(SupervisorJob() + Dispatchers.IO)
 
             // --- Wear OS app self-update -----------------------------------
             // The watch asks what build this server can offer, then downloads
@@ -1206,7 +1297,7 @@ fun Application.module(
                     call.respond(HttpStatusCode.BadRequest, ErrorResponse("Only YouTube playlist URLs are accepted"))
                     return@get
                 }
-                val result = gateway.playlistByUrl(url)
+                val result = LatencyMetrics.time("playlist.total") { gateway.playlistByUrl(url) }
                 if (result == null) {
                     call.respond(HttpStatusCode.NotFound, ErrorResponse("Could not resolve playlist"))
                 } else {
@@ -1300,7 +1391,73 @@ fun Application.module(
                 call.respond(HttpStatusCode.Created, AiPlaylistResponse(name, finalTracks, ranked.aiApplied))
             }
             get("/playlists/{id}") {
-                val result = dbCall { database.getPlaylistTracks(call.parameters["id"]!!) }
+                val id = call.parameters["id"]!!
+                // The account's liked songs ride the existing playlist screen,
+                // so the watch needs no separate UI for them.
+                if (id == ACCOUNT_LIKED_PLAYLIST_ID) {
+                    if (!call.requireAccountKey(apiKey)) return@get
+                    call.respond(
+                        PlaylistTracksResponse(
+                            id = id,
+                            name = "Liked songs",
+                            tracks = accountService.likedSongs(50).map { ytmusic.toTrackDto(it) },
+                        )
+                    )
+                    return@get
+                }
+                if (id.startsWith(ACCOUNT_MIX_PREFIX)) {
+                    if (!call.requireAccountKey(apiKey)) return@get
+                    val mixId = id.removePrefix(ACCOUNT_MIX_PREFIX)
+                    val tracks = LatencyMetrics.time("mix.total") {
+                        accountPlaylistCache.getOrLoadStale(id, ACCOUNT_PLAYLIST_TTL_MS, backgroundScope) {
+                            accountService.mixTracks(mixId, 50)
+                        }
+                    }
+                    call.respond(
+                        PlaylistTracksResponse(
+                            id = id,
+                            name = "Mix",
+                            tracks = tracks.map { ytmusic.toTrackDto(it) },
+                        )
+                    )
+                    return@get
+                }
+                // The account's own playlists also ride the playlist screen.
+                if (id.startsWith(ACCOUNT_PLAYLIST_PREFIX)) {
+                    if (!call.requireAccountKey(apiKey)) return@get
+                    val browseId = id.removePrefix(ACCOUNT_PLAYLIST_PREFIX)
+                    val tracks = accountPlaylistCache.getOrLoadStale(id, ACCOUNT_PLAYLIST_TTL_MS, backgroundScope) {
+                        accountService.mixTracks(browseId, 50)
+                    }
+                    call.respond(
+                        PlaylistTracksResponse(
+                            id = id,
+                            name = "Playlist",
+                            tracks = tracks.map { ytmusic.toTrackDto(it) },
+                        )
+                    )
+                    return@get
+                }
+                // Albums opened from an artist page are YouTube browse ids,
+                // not local playlists: read them through the account browse.
+                if (id.startsWith(ACCOUNT_ALBUM_PREFIX)) {
+                    if (!call.requireAccountKey(apiKey)) return@get
+                    val browseId = id.removePrefix(ACCOUNT_ALBUM_PREFIX)
+                    val tracks = LatencyMetrics.time("album.total") {
+                        accountPlaylistCache.getOrLoadStale(id, ACCOUNT_PLAYLIST_TTL_MS, backgroundScope) {
+                            accountService.mixTracks(browseId, 50)
+                        }
+                    }
+                    call.respond(
+                        PlaylistTracksResponse(
+                            id = id,
+                            name = "Album",
+                            tracks = tracks.map { ytmusic.toTrackDto(it) },
+                        )
+                    )
+                    return@get
+                }
+                val result = dbCall { database.getPlaylistTracks(id) }
                 if (result == null) {
                     call.respond(HttpStatusCode.NotFound, ErrorResponse("Playlist not found"))
                 } else {
@@ -1313,7 +1470,19 @@ fun Application.module(
                 call.respond(HttpStatusCode.Created, track)
             }
             delete("/playlists/{id}/tracks/{videoId}") {
-                dbCall { database.deletePlaylistTrack(call.parameters["id"]!!, call.parameters["videoId"]!!) }
+                val videoId = call.parameters["videoId"]!!
+                // "*" is the internal "delete the whole playlist" sentinel in
+                // Database.deletePlaylistTrack. It must never be reachable
+                // from the API: a client deleting one track must not be able
+                // to erase the playlist by sending a magic id.
+                if (videoId == "*") {
+                    call.respond(
+                        HttpStatusCode.BadRequest,
+                        ErrorResponse("Invalid track id: '*' is not a track"),
+                    )
+                    return@delete
+                }
+                dbCall { database.deletePlaylistTrack(call.parameters["id"]!!, videoId) }
                 call.respond(HttpStatusCode.NoContent)
             }
 
@@ -1352,11 +1521,218 @@ fun Application.module(
                 }
                 val req = call.receive<YoutubeCookieRequest>()
                 YoutubeSession.cookie = req.cookie
+                // Account-scoped caches must never outlive the session they
+                // were filled from.
+                artistCache.clear()
+                accountPlaylistCache.clear()
                 call.respond(YoutubeCookieStatus(hasCookie = YoutubeSession.hasCookie()))
+            }
+
+            // ---- YouTube Music account (liked songs, home feed) ----
+            // The account cookie is the same credential as above, so these
+            // routes are ALWAYS key-gated, even on an open server.
+            get("/account/status") {
+                if (!call.requireAccountKey(apiKey)) return@get
+                call.respond(accountService.validate())
+            }
+            post("/account/cookie") {
+                if (!call.requireAccountKey(apiKey)) return@post
+                val req = call.receive<AccountCookieRequest>()
+                val cookie = YouTubeAccountService.normalizeCookie(req.cookie)
+                if (cookie == null) {
+                    call.respond(
+                        HttpStatusCode.BadRequest,
+                        ErrorResponse(
+                            "Paste a signed-in YouTube Music Cookie header " +
+                                "(no SID/SAPISID found in the pasted value)"
+                        ),
+                    )
+                    return@post
+                }
+                // Validate the CANDIDATE first: a bad paste must never
+                // overwrite a working login.
+                val status = accountService.validateCookie(cookie)
+                if (!status.connected) {
+                    call.respond(HttpStatusCode.BadRequest, status)
+                    return@post
+                }
+                YoutubeSession.cookie = cookie
+                artistCache.clear()
+                accountPlaylistCache.clear()
+                // Remember which browser account the cookie belongs to so
+                // liked songs / home / mixes use the same authuser.
+                YoutubeSession.persistAuthUser(status.authUser)
+                accountService.validate(force = true)
+                call.respond(status)
+            }
+            delete("/account/cookie") {
+                if (!call.requireAccountKey(apiKey)) return@delete
+                YoutubeSession.cookie = null
+                artistCache.clear()
+                accountPlaylistCache.clear()
+                call.respond(accountService.validate(force = true))
+            }
+            get("/account/liked") {
+                if (!call.requireAccountKey(apiKey)) return@get
+                val limit = call.request.queryParameters["limit"]?.toIntOrNull()?.coerceIn(1, 100) ?: 50
+                call.respond(accountService.likedSongs(limit).map { ytmusic.toTrackDto(it) })
+            }
+            get("/account/home-feed") {
+                if (!call.requireAccountKey(apiKey)) return@get
+                val shelves = call.request.queryParameters["shelves"]?.toIntOrNull()?.coerceIn(1, 12) ?: 6
+                val perShelf = call.request.queryParameters["limit"]?.toIntOrNull()?.coerceIn(1, 30) ?: 20
+                call.respond(
+                    accountService.homeShelves(shelves, perShelf).map { shelf ->
+                        AccountShelfDto(shelf.title, shelf.tracks.map { ytmusic.toTrackDto(it) })
+                    }
+                )
+            }
+            post("/account/rate") {
+                if (!call.requireAccountKey(apiKey)) return@post
+                val req = call.receive<AccountRateRequest>()
+                val ok = accountService.rate(req.videoId, req.rating)
+                call.respond(AccountRateResponse(req.videoId, req.rating.uppercase(), ok))
+            }
+            get("/account/home") {
+                if (!call.requireAccountKey(apiKey)) return@get
+                val limit = call.request.queryParameters["limit"]?.toIntOrNull()?.coerceIn(1, 100) ?: 25
+                call.respond(accountService.homeFeed(limit).map { ytmusic.toTrackDto(it) })
+            }
+            get("/account/mixes") {
+                if (!call.requireAccountKey(apiKey)) return@get
+                val limit = call.request.queryParameters["limit"]?.toIntOrNull()?.coerceIn(1, 30) ?: 10
+                call.respond(accountService.mixes(limit))
+            }
+            get("/account/mix") {
+                if (!call.requireAccountKey(apiKey)) return@get
+                val id = call.request.queryParameters["id"]
+                if (id.isNullOrBlank()) {
+                    call.respond(HttpStatusCode.BadRequest, ErrorResponse("Missing mix id"))
+                    return@get
+                }
+                val limit = call.request.queryParameters["limit"]?.toIntOrNull()?.coerceIn(1, 100) ?: 50
+                call.respond(accountService.mixTracks(id, limit).map { ytmusic.toTrackDto(it) })
+            }
+            get("/account/playlists") {
+                if (!call.requireAccountKey(apiKey)) return@get
+                val limit = call.request.queryParameters["limit"]?.toIntOrNull()?.coerceIn(1, 100) ?: 25
+                call.respond(
+                    accountService.playlists(limit).map {
+                        AccountPlaylistDto(it.id, it.title, it.subtitle, it.thumbnailUrl)
+                    }
+                )
+            }
+            get("/account/artists") {
+                if (!call.requireAccountKey(apiKey)) return@get
+                val limit = call.request.queryParameters["limit"]?.toIntOrNull()?.coerceIn(1, 100) ?: 25
+                call.respond(
+                    accountService.artists(limit).map {
+                        AccountArtistDto(it.id, it.name, it.subtitle, it.thumbnailUrl)
+                    }
+                )
+            }
+            get("/account/artist") {
+                if (!call.requireAccountKey(apiKey)) return@get
+                val id = call.request.queryParameters["id"]
+                if (id.isNullOrBlank()) {
+                    call.respond(HttpStatusCode.BadRequest, ErrorResponse("Missing artist id"))
+                    return@get
+                }
+                val limit = call.request.queryParameters["limit"]?.toIntOrNull()?.coerceIn(1, 200) ?: 100
+                // `id` accepts a UC… channel id or an artist name: local artists
+                // resolve to the same real YouTube Music catalog. Cached for a
+                // few minutes: this is a multi-request upstream read.
+                val detail = LatencyMetrics.time("artist.total") {
+                    // Stale-while-revalidate: a re-open after the TTL answers
+                    // instantly from the last page while it refreshes here.
+                    artistCache.getOrLoadStale("$id|$limit", ARTIST_TTL_MS, backgroundScope) {
+                        CachedArtist(accountService.artistPageByRef(id, limit))
+                    }.detail
+                }
+                if (detail == null) {
+                    call.respond(HttpStatusCode.NotFound, ErrorResponse("Artist not found"))
+                } else {
+                    call.respond(
+                        AccountArtistDetailDto(
+                            id = detail.id,
+                            name = detail.name,
+                            subtitle = detail.subtitle,
+                            thumbnailUrl = detail.thumbnailUrl,
+                            tracks = detail.tracks.map { ytmusic.toTrackDto(it) },
+                            albums = detail.albums,
+                        )
+                    )
+                }
+            }
+            get("/account/recommended-playlists") {
+                if (!call.requireAccountKey(apiKey)) return@get
+                val limit = call.request.queryParameters["limit"]?.toIntOrNull()?.coerceIn(1, 30) ?: 10
+                call.respond(
+                    accountService.recommendedPlaylists(limit).map {
+                        AccountPlaylistDto(it.id, it.title, it.subtitle, it.thumbnailUrl)
+                    }
+                )
+            }
+            post("/account/playlist/edit") {
+                if (!call.requireAccountKey(apiKey)) return@post
+                val req = call.receive<AccountPlaylistEditRequest>()
+                val action = req.action.trim().lowercase()
+                val ok = when (action) {
+                    "add" -> accountService.editPlaylist(req.playlistId, req.videoIds, emptyList())
+                    "remove" -> accountService.editPlaylist(req.playlistId, emptyList(), req.videoIds)
+                    else -> false
+                }
+                // A successful edit makes every cached account list suspect:
+                // drop them so the next open reads the edited playlist.
+                if (ok) accountPlaylistCache.clear()
+                call.respond(AccountPlaylistEditResponse(req.playlistId, action, req.videoIds, ok))
+            }
+            post("/account/library") {
+                if (!call.requireAccountKey(apiKey)) return@post
+                val req = call.receive<AccountLibraryRequest>()
+                val action = req.action.trim().lowercase()
+                val ok = accountService.library(action, req.type, req.id)
+                if (ok) {
+                    // Likes change the liked playlist; subscribing changes the
+                    // artist page's button. Never serve either stale.
+                    accountPlaylistCache.clear()
+                    if (req.type.trim().equals("artist", ignoreCase = true)) artistCache.clear()
+                }
+                call.respond(AccountLibraryResponse(action, req.type, req.id, ok))
             }
         }
     }
 }
+
+/**
+ * Parses a boolean-ish value. Accepts the common truthy spellings ("1",
+ * "true", "yes", case-insensitive, surrounding whitespace). Everything else
+ * (null, "0", "false", "no", garbage) is false.
+ */
+internal fun isTruthy(value: String?): Boolean =
+    value?.trim()?.lowercase() in TRUTHY_VALUES
+
+/** [isTruthy] for an environment variable. */
+internal fun envTruthy(name: String): Boolean = isTruthy(System.getenv(name))
+
+/**
+ * Bind address for main(). An explicit WEARSIC_HOST always wins; otherwise a
+ * keyed server (or an explicit unauthenticated-LAN opt-in) listens on every
+ * interface, while an open server defaults to loopback so it is not exposed
+ * by accident.
+ */
+internal fun resolveBindHost(
+    apiKey: String?,
+    explicitHost: String?,
+    allowUnauthenticatedLan: Boolean,
+): String = explicitHost?.trim()?.takeIf { it.isNotEmpty() }
+    ?: if (apiKey != null || allowUnauthenticatedLan) "0.0.0.0" else "127.0.0.1"
+
+/** WEARSIC_REQUIRE_KEY must refuse to boot an open server. */
+internal fun shouldRefuseOpenStartup(apiKey: String?, requireKey: Boolean): Boolean =
+    apiKey == null && requireKey
+
+private val TRUTHY_VALUES = setOf("1", "true", "yes")
 
 /**
  * RFC 7235: the authentication scheme is case-insensitive, so "bearer X",
@@ -1370,15 +1746,28 @@ private fun String.removePrefixIfBearer(): String {
     return substring(idx + 1).trim()
 }
 
+/** True only when explicitly told this process sits behind a trusted proxy. */
+private val trustProxy: Boolean get() = envTruthy("WEARSIC_TRUST_PROXY")
+
+/** Loopback spellings a local reverse proxy/tunnel connects from. */
+private fun isLoopbackPeer(host: String): Boolean =
+    host == "127.0.0.1" || host == "::1" || host == "localhost" ||
+        host == "0:0:0:0:0:0:0:1" || host == "[::1]"
+
 /**
  * Per-client bucket key for rate limiting.
  *
- * The peer half uses the real client address when it can be trusted: when a
- * request arrives through the local Cloudflare tunnel (cloudflared connects
- * from loopback), CF-Connecting-IP (preferred) or the leftmost
- * X-Forwarded-For entry carries the real client. Those headers are trusted
- * ONLY from a loopback peer, so a remote client can never forge them to mint
- * a fresh bucket per request and defeat the throttle.
+ * The peer half uses the real client address ONLY when both hold:
+ *   - the TCP peer is loopback (cloudflared/reverse proxy on this machine),
+ *   - WEARSIC_TRUST_PROXY is explicitly enabled.
+ * Otherwise the headers are caller-controlled and are ignored, so a remote
+ * client can never forge them to mint a fresh bucket per request.
+ *
+ * CF-Connecting-IP wins when present. For X-Forwarded-For the RIGHTMOST
+ * non-empty entry is used: each proxy appends the address it saw, so the last
+ * entry was added by our trusted proxy. The leftmost value is entirely
+ * client-supplied ("X-Forwarded-For: 1.2.3.4, real-client") and must never
+ * key a bucket.
  *
  * Authenticated callers bucket by (peer + key), NOT by key alone: a
  * household sharing one API key previously landed everyone in one bucket, so
@@ -1386,41 +1775,70 @@ private fun String.removePrefixIfBearer(): String {
  * distinct users on the same device/peer, and the peer separates clients
  * sharing a key.
  */
-private fun ApplicationCall.authPeerKey(): String {    val peerHost = request.origin.remoteHost ?: ""
-    val trustedProxy = peerHost == "127.0.0.1" || peerHost == "::1" || peerHost == "localhost"
-    if (trustedProxy) {
-        request.headers["CF-Connecting-IP"]?.trim()?.takeIf { it.isNotEmpty() }?.let { return it }
-        request.headers["X-Forwarded-For"]?.split(',')?.firstOrNull()?.trim()?.takeIf { it.isNotEmpty() }?.let { return it }
+private fun ApplicationCall.authPeerKey(): String = peerKeyFrom(
+    remoteHost = request.origin.remoteHost ?: "",
+    cfConnectingIp = request.headers["CF-Connecting-IP"],
+    forwardedFor = request.headers["X-Forwarded-For"],
+    trustProxy = trustProxy,
+)
+
+/** Pure, testable half of [ApplicationCall.authPeerKey]. */
+internal fun peerKeyFrom(
+    remoteHost: String,
+    cfConnectingIp: String?,
+    forwardedFor: String?,
+    trustProxy: Boolean,
+): String {
+    if (trustProxy && isLoopbackPeer(remoteHost)) {
+        cfConnectingIp?.trim()?.takeIf { it.isNotEmpty() }?.let { return it }
+        forwardedFor
+            ?.split(',')
+            ?.asReversed()
+            ?.firstOrNull { it.trim().isNotEmpty() }
+            ?.trim()
+            ?.let { return it }
     }
-    return peerHost.ifEmpty { "unknown" }
+    return remoteHost.ifEmpty { "unknown" }
 }
 
-/** Constant-time shared-secret check against the configured API key. */
-private fun ApplicationCall.hasValidApiKey(apiKey: String): Boolean {
-    val provided = request.headers["X-Wearsic-Key"]
-        ?.trim()
-        ?.takeIf { it.isNotEmpty() }
-        ?: request.headers["Authorization"]
+/**
+ * The API key a request presents: X-Wearsic-Key wins, else an
+ * `Authorization: Bearer ...` token. Both are trimmed. Shared by the auth
+ * interceptor, [hasValidApiKey] and [clientBucketKey] so authentication and
+ * rate-limit bucketing can never disagree about who is authenticated.
+ */
+internal fun providedApiKey(xWearsicKey: String?, authorization: String?): String? =
+    xWearsicKey?.trim()?.takeIf { it.isNotEmpty() }
+        ?: authorization
             ?.trim()
             ?.removePrefixIfBearer()
             ?.trim()
             ?.takeIf { it.isNotEmpty() }
-    return provided != null &&
+
+/** Constant-time shared-secret check against the configured API key. */
+private fun ApplicationCall.hasValidApiKey(apiKey: String): Boolean {
+    val provided = providedApiKey(
+        request.headers["X-Wearsic-Key"],
+        request.headers["Authorization"],
+    ) ?: return false
+    return MessageDigest.isEqual(
+        provided.toByteArray(Charsets.UTF_8),
+        apiKey.toByteArray(Charsets.UTF_8),
+    )
+}
+
+private fun ApplicationCall.clientBucketKey(apiKey: String?): String {
+    val provided = providedApiKey(
+        request.headers["X-Wearsic-Key"],
+        request.headers["Authorization"],
+    )
+    val authenticated = apiKey != null && provided != null &&
         MessageDigest.isEqual(
             provided.toByteArray(Charsets.UTF_8),
             apiKey.toByteArray(Charsets.UTF_8),
         )
-}
-
-private fun ApplicationCall.clientBucketKey(apiKey: String?): String {
-    val headerKey = request.headers["X-Wearsic-Key"]
-    val authenticated = apiKey != null && headerKey != null &&
-        MessageDigest.isEqual(
-            headerKey.toByteArray(Charsets.UTF_8),
-            apiKey.toByteArray(Charsets.UTF_8)
-        )
     val peer = authPeerKey()
-    return if (authenticated) "$peer|$headerKey" else peer
+    return if (authenticated) "$peer|$provided" else peer
 }
 
 /** Acquires a rate-limit permit or responds 429 + Retry-After and returns false. */
@@ -1471,4 +1889,33 @@ private fun isYouTubeUrl(raw: String): Boolean {
         null
     } ?: return false
     return host in YOUTUBE_HOSTS || YOUTUBE_HOSTS.any { host.endsWith(".$it") }
+}
+
+/** Special playlist id served from the YouTube Music account. */
+private const val ACCOUNT_LIKED_PLAYLIST_ID = "account:liked"
+
+/** Playlist ref prefix for a YouTube mix/radio: account-mix:<browseId>. */
+private const val ACCOUNT_MIX_PREFIX = "account-mix:"
+
+/** Playlist ref prefix for an account playlist: account-playlist:<browseId>. */
+private const val ACCOUNT_PLAYLIST_PREFIX = "account-playlist:"
+
+/** Playlist ref prefix for an album page: account-album:<browseId>. */
+private const val ACCOUNT_ALBUM_PREFIX = "account-album:"
+
+/**
+ * Account routes are ALWAYS key-gated, even on an open server: the YouTube
+ * cookie is a full account credential (same policy as the cookie config
+ * routes). Responds 403 and returns false when no API key is configured.
+ */
+private suspend fun io.ktor.server.application.ApplicationCall.requireAccountKey(apiKey: String?): Boolean {
+    if (apiKey != null) return true
+    respond(
+        io.ktor.http.HttpStatusCode.Forbidden,
+        ErrorResponse(
+            "YouTube account configuration requires WEARSIC_API_KEY to be set — " +
+                "refusing open-mode access"
+        )
+    )
+    return false
 }

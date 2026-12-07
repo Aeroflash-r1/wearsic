@@ -15,8 +15,8 @@ android {
     applicationId = "com.wearsic.app"
     minSdk = 26
     targetSdk = 36
-    versionCode = 5
-    versionName = "1.0.4"
+    versionCode = 6
+    versionName = "1.0.5"
 
     testInstrumentationRunner = "androidx.test.runner.AndroidJUnitRunner"
   }
@@ -158,7 +158,7 @@ dependencies {
 // CI (x86_64) and Macs still run the full suite. When adding a Robolectric
 // (or Roborazzi) test, append its class here or ARM builds go red.
 val robolectricOnlyClasses = listOf(
-  "com.wearsic.app.AiPlaylistInteractionTest",
+  "com.wearsic.app.RecommendedPlaylistsInteractionTest",
   "com.wearsic.app.AlbumBrowsingTest",
   "com.wearsic.app.DownloadOwnershipTest",
   "com.wearsic.app.ExampleRobolectricTest",

@@ -26,7 +26,7 @@ class AiReRankerTest {
         var calls = 0
         val reranker = AiReRanker(
             apiKey = "secret",
-            baseUrl = "http://test/v1",
+            baseUrl = "https://test/v1",
             postChat = { _, _, key ->
                 calls++
                 assertEquals("secret", key)
@@ -121,5 +121,27 @@ class AiReRankerTest {
         assertFalse(result.aiApplied)
         assertEquals(0, calls)
         assertEquals(tracks, result.tracks)
+    }
+
+    @Test
+    fun `a bearer token is never sent over cleartext to a remote host`() = runTest {
+        assertTrue(isAllowedAiBaseUrl("https://api.openai.com/v1"))
+        assertTrue(isAllowedAiBaseUrl("http://localhost:11434/v1"))
+        assertTrue(isAllowedAiBaseUrl("http://127.0.0.1:8000/v1"))
+        assertFalse(isAllowedAiBaseUrl("http://api.openai.com/v1"))
+        assertFalse(isAllowedAiBaseUrl("http://192.168.1.10:1234/v1"))
+        assertFalse(isAllowedAiBaseUrl("ftp://example.com/v1"))
+        assertFalse(isAllowedAiBaseUrl("not a url"))
+
+        var calls = 0
+        val reranker = AiReRanker(
+            apiKey = "secret",
+            baseUrl = "http://api.openai.com/v1",
+            postChat = { _, _, _ -> calls++; 200 to response(tracks[0].videoId) },
+        )
+        assertFalse(reranker.isConfigured)
+        val result = reranker.rerankDetailed(tracks, emptyList(), emptySet(), force = true)
+        assertFalse(result.aiApplied)
+        assertEquals(0, calls)
     }
 }

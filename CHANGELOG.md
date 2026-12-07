@@ -3,6 +3,98 @@
 Notable changes, newest first. The format is close to
 [Keep a Changelog](https://keepachangelog.com/).
 
+The current app and server are both **1.0.5** (`app/build.gradle.kts`,
+`ServerVersion.kt`). These are the tags present in this checkout, with the
+dates and subjects git records for them:
+
+| Tag | Date | Tag subject |
+|---|---|---|
+| `v1.0.5` | 2026-12-07 | Release 1.0.5: security hardening, server speed, docs audit, new logo |
+| `v1.0.4` | 2026-12-04 | Wearsic 1.0.4 — screen-off battery work |
+| `v1.0.3` | 2026-12-03 | Release 1.0.3: in-app Wear OS updates |
+| `v1.0.2` | 2026-12-01 | Release 1.0.2: server album ranking + app search/queue fixes |
+| `v1.0.1` | 2026-11-29 | Audit round 2: diag gating, match-lookup IO, scrub fixture test, docs |
+| `v1.0.0` | 2026-11-29 | Security hardening per audit (rate limits, auth, signed updates, hygiene) |
+
+The tag subjects are the surviving per-release record. Longer notes are kept
+below where they exist; entries for 1.0.3 and 1.0.4 were consolidated rather
+than reconstructed.
+
+## 1.0.5 — 2026-12-07
+
+### Added
+
+- `wearsic connect`: finds the watch over wireless debugging (adb mDNS),
+  asks for the on-watch pairing code when needed, and connects it.
+  `wearsic sideload` and `wearsic pair` now try this automatically instead of
+  telling you to copy IP:port by hand.
+- `wearsic cookies <file>`: read a cookie from an exported file, tolerate a
+  `Cookie:` header prefix or wrapping quotes, and check the account right
+  after pasting so an expired cookie is caught immediately.
+- YouTube Music account support across the server and watch: liked songs,
+  home feed, mixes, playlists, artists and account sign-in, plus playlist and
+  library edits.
+- In-app Wear OS updates: the server serves the newest APK and the watch
+  verifies its checksum before handing it to the installer.
+- `docs/youtube-maintenance.md`: a map from "what broke" to the parser/file
+  that fixes it, so a future YouTube change is a small contained edit.
+
+### Changed
+
+- Server latency: artist-page work runs in parallel, each upstream page is
+  parsed once, all YouTube Music calls share one HTTP client, and artist /
+  album / mix / playlist pages use stale-while-revalidate caches (a re-open
+  answers instantly while refreshing in the background).
+- Watch UI: the Aurora Nocturne redesign across Home, Library, Search, Mix,
+  Albums, Artists, Playlists, Settings and Now Playing, with a new account
+  screen.
+- New launcher icon: a violet disc with the waveform cut out, replacing the
+  five-bar mountain mark; the `wearsic` CLI header uses the disc mark too.
+- Faster, brighter terminal shimmer: 60 ms frames (~1.2 s per pass) on a
+  lighter gray-to-white palette.
+- Slightly larger clock at the top of every screen.
+- Fewer background WiFi wakeups: the server health probe runs every 60s
+  (was 20s) while the Hub is visible, with a 120s backoff when unreachable.
+- Server: transient YouTube failures (429/5xx/dropped socket) are retried
+  with exponential backoff, and artist pages are cached for five minutes.
+
+### Security
+
+- An open server (no `WEARSIC_API_KEY`) now binds `127.0.0.1` by default;
+  `WEARSIC_ALLOW_UNAUTHENTICATED_LAN=1` restores LAN exposure.
+  `WEARSIC_REQUIRE_KEY` accepts `1`/`true`/`yes`.
+- With a key configured, `/health` and `/ready` return only minimal liveness
+  fields to unauthenticated callers, and the `/` dashboard is key-gated like
+  `/diag`; 404 responses no longer reflect the request URI.
+- `CF-Connecting-IP` / `X-Forwarded-For` are trusted only from a loopback peer
+  with `WEARSIC_TRUST_PROXY`, and `X-Forwarded-For` uses the rightmost hop.
+  The Cloudflare Worker overwrites the forwarded chain with the real client IP.
+- Audio-proxy SSRF guard (public https upstreams only), AI provider URLs must
+  be https unless loopback, and `*` is rejected as a single-track delete id.
+- Wear app: plain `http://` is accepted only for local-network servers, and
+  APK downloads cannot be redirected by a response header and are bounded in
+  size.
+
+### Fixed
+
+- Album track lists opened from an artist had no thumbnails (the parser only
+  looked at two fixed JSON paths).
+- Re-opening an album or playlist re-fetched it every time; it now comes from
+  an in-memory cache.
+- The artist name appeared twice while the portrait faded out; the compact
+  title now waits until the hero is mostly gone.
+- In-app update downloads resume after a dropped WiFi connection instead of
+  starting the 3 MB APK over, and stale APKs are cleaned from the cache.
+
+## 1.0.4 — 2026-12-04
+
+Tag subject: **"Wearsic 1.0.4 — screen-off battery work"**. See the release
+map at the top for the tag summary.
+
+## 1.0.3 — 2026-12-03
+
+See the release map at the top for the tag summary.
+
 ## 1.0.2 — 2026-12-01
 
 ### Fixed
@@ -19,7 +111,7 @@ Notable changes, newest first. The format is close to
   what broke Previous. The one-retry replay guard for truncated streams is
   unchanged.
 
-## 1.0.1 — 2026-11-30
+## 1.0.1 — 2026-11-29
 
 - Version bump. The fixes below first went out under the `1.0.0` tag without a
   version change, and the updater only installs strictly newer versions, so
@@ -48,12 +140,11 @@ Notable changes, newest first. The format is close to
 - Failed auth attempts are throttled per peer. Authenticated buckets are
   keyed by peer + key.
 
-## 1.0.0 — 2026-11-23
+## 1.0.0 — 2026-11-29
 
-First public release. The repository is a squashed snapshot of a longer
-private history. Internal markers (`matcher_version_wipe` = 1.4.4, the legacy
-`it:` id migration, tests mentioning 1.5.x/1.6.x) predate the public releases
-and are not installable versions. See `SECURITY.md`.
+First public release. Internal markers (`matcher_version_wipe` = 1.4.4, the
+legacy `it:` id migration, tests mentioning 1.5.x/1.6.x) predate the public
+releases and are not installable versions. See `SECURITY.md`.
 
 ### Fixed
 

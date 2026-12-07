@@ -130,10 +130,15 @@ export default {
     // Keep the real client address visible to the engine's rate limiter.
     // Cloudflare sets CF-Connecting-IP on the request to this Worker; the
     // tunnel hop would otherwise see only Cloudflare's edge address.
+    // OVERWRITE X-Forwarded-For instead of appending to it: the inbound list
+    // is caller-controlled, and an appended value would let a client prepend
+    // a fake address that naive upstream parsers trust. With no client IP we
+    // drop the header entirely rather than forward a spoofable chain.
     const clientIp = request.headers.get("cf-connecting-ip");
     if (clientIp) {
-      const prior = headers.get("x-forwarded-for");
-      headers.set("x-forwarded-for", prior ? `${prior}, ${clientIp}` : clientIp);
+      headers.set("x-forwarded-for", clientIp);
+    } else {
+      headers.delete("x-forwarded-for");
     }
 
     const method = request.method;

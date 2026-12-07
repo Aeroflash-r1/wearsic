@@ -277,6 +277,7 @@ class WearsicMediaService : MediaSessionService() {
  * silence-skipping and sonic processors are kept, so playback-speed and
  * skip-silence behaviour is unchanged when 8D is off.
  */
+@OptIn(UnstableApi::class)
 private class EightDRenderersFactory(context: android.content.Context) :
     androidx.media3.exoplayer.DefaultRenderersFactory(context) {
 

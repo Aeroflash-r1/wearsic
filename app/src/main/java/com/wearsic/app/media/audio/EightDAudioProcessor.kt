@@ -1,8 +1,10 @@
 package com.wearsic.app.media.audio
 
+import androidx.annotation.OptIn
 import androidx.media3.common.C
 import androidx.media3.common.audio.AudioProcessor
 import androidx.media3.common.audio.BaseAudioProcessor
+import androidx.media3.common.util.UnstableApi
 import java.nio.ByteBuffer
 import java.nio.ByteOrder
 import kotlin.math.PI
@@ -21,6 +23,7 @@ import kotlin.math.sin
  * other encoding passes through untouched: the effect needs two ears.
  * Off by default - this is continuous per-sample work on a watch.
  */
+@OptIn(UnstableApi::class)
 class EightDAudioProcessor : BaseAudioProcessor() {
 
     private var sampleRate = 44_100

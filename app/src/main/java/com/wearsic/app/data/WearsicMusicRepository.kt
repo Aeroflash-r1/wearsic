@@ -211,6 +211,18 @@ class WearsicMusicRepository(
         return httpApiClient.rateTrack(currentUrl, videoId, rating).map { it.ok }
     }
 
+    // Listening history: the server owns the YouTube pings; the watch only
+    // reports real positions. accepted=false (feature disabled server-side)
+    // is a success from the client's point of view - nothing to retry.
+    suspend fun historyStart(videoId: String, lengthSec: Int): Result<Boolean> =
+        httpApiClient.sendHistoryStart(getServerUrl(), videoId, lengthSec).map { it.accepted }
+
+    suspend fun historyProgress(videoId: String, positionSec: Double, state: String): Result<Boolean> =
+        httpApiClient.sendHistoryProgress(getServerUrl(), videoId, positionSec, state).map { it.accepted }
+
+    suspend fun historyEnd(videoId: String, positionSec: Double, reason: String): Result<Boolean> =
+        httpApiClient.sendHistoryEnd(getServerUrl(), videoId, positionSec, reason).map { it.accepted }
+
     suspend fun getAccountMixTracks(mixId: String, limit: Int = 50): Result<List<Track>> {
         val currentUrl = getServerUrl()
         return httpApiClient.getAccountMixTracks(currentUrl, mixId, limit)

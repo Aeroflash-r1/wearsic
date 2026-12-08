@@ -103,6 +103,30 @@ server is in `wearsic-server/` (Ktor, NewPipeExtractor, SQLite JDBC). There's
 an optional AI re-ranker for "Made for you" that works with any
 OpenAI-compatible provider; it's off unless you configure it.
 
+## Listening history (opt-in)
+
+YouTube Music recommendations improve from real listening, not only likes.
+When this is enabled, the watch reports the true ExoPlayer position to the
+server, and the server registers the play and sends watch-time pings to
+YouTube with your existing account cookie.
+
+- **Off by default.** Server: `WEARSIC_SEND_HISTORY=1` (live) or
+  `WEARSIC_SEND_HISTORY=dry` (build and log the requests, send nothing).
+  Watch: Settings → "Listening sync".
+- Both gates must be on: the watch toggle controls event reporting, the
+  server env decides whether anything is forwarded to YouTube.
+- Only real data: positions come from Media3; seeks, pauses and skips shape
+  the reported ranges, and a completed play is reported as such.
+- The server queues events durably (state dir), retries with backoff and
+  drops anything older than 24 h. Sends are serialized and never touch the
+  audio path.
+- Watch → server API: `POST /history/start`, `POST /history/progress`,
+  `POST /history/end`, `GET /history/status` (same `X-Wearsic-Key` auth as
+  the rest of the API).
+
+This uses YouTube's private playback-tracking endpoints; they can change
+without notice. See `VERIFY.md` for how to confirm it works on your account.
+
 ## Build
 
 ```bash

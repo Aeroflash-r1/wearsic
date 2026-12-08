@@ -877,12 +877,13 @@ fun SettingsScreen(
                 )
             }
 
-            // Personalization opt-in: YouTube's API only accepts likes and
-            // library saves, so "share" means liking songs after 20s of play.
+            // Personalization opt-in: real listening history is reported to
+            // the server (which forwards it to YouTube Music when
+            // WEARSIC_SEND_HISTORY is enabled); likes still follow.
             item {
                 SettingsPillItem(
                     title = "Listening sync",
-                    subtitle = if (shareListeningEnabled) "On · auto-likes" else "Off · not shared",
+                    subtitle = if (shareListeningEnabled) "On · history + likes" else "Off · not shared",
                     icon = Icons.Rounded.AutoAwesome,
                     iconTint = if (shareListeningEnabled) LocalWearsicAccent.current else LocalFlagshipColors.current.textMuted,
                     onClick = { onShareListeningToggled(!shareListeningEnabled) },

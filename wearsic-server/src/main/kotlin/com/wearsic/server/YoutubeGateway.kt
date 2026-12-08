@@ -1714,6 +1714,57 @@ fun orderByDominantArtist(tracks: List<TrackDto>): List<TrackDto> {
         )
     }
 
+    /**
+     * `playbackTracking` URLs for one play, from the same authenticated
+     * VISIONOS player call the lean path uses (verified live: VISIONOS with
+     * the session cookie returns videostatsPlaybackUrl, videostatsWatchtimeUrl
+     * and atrUrl; no WEB_REMIX player or PO token needed).
+     *
+     * Called only by [HistoryTrackingService] from a background coroutine -
+     * never on the audio path. Null when the response carries no tracking
+     * block. The returned URLs are signed and must never be logged.
+     */
+    suspend fun playbackTracking(videoId: String): PlaybackTrackingInfo? {
+        if (!VIDEO_ID_RE.matches(videoId)) return null
+        val profile = LEAN_CLIENTS.first()
+        val visitor = currentVisitorData()
+        val visitorField = visitor?.let { ""","visitorData":"$it"""" } ?: ""
+        val payload =
+            """{"videoId":"$videoId","contentCheckOk":true,"racyCheckOk":true,""" +
+                """"context":{"client":{""" +
+                """"clientName":"${profile.clientName}","clientVersion":"${profile.clientVersion}",""" +
+                profile.contextFields +
+                """"hl":"en","gl":"US"$visitorField},"user":{}}}"""
+        val builder = HttpRequest.newBuilder(URI.create(IOS_PLAYER_URL))
+            .timeout(Duration.ofMillis(LEAN_HTTP_TIMEOUT_MS))
+            .header("Content-Type", "application/json")
+            .header("Accept", "*/*")
+            .header("User-Agent", profile.userAgent)
+            .POST(HttpRequest.BodyPublishers.ofString(payload))
+        YoutubeSession.cookie?.let { builder.header("Cookie", it) }
+        val resp = try {
+            leanHttp.sendAsync(builder.build(), HttpResponse.BodyHandlers.ofString()).await()
+        } catch (cancelled: CancellationException) {
+            throw cancelled
+        } catch (t: Throwable) {
+            logger.info("Tracking resolve ({}) failed for {}: {}", profile.clientName, videoId, t.message)
+            return null
+        }
+        if (resp.statusCode() != 200) {
+            logger.info("Tracking resolve ({}) for {}: HTTP {}", profile.clientName, videoId, resp.statusCode())
+            return null
+        }
+        val root = runCatching { Json.parseToJsonElement(resp.body()).jsonObject }.getOrNull() ?: return null
+        val tracking = root["playbackTracking"]?.jsonObject ?: return null
+        fun base(name: String): String? =
+            tracking[name]?.jsonObject?.get("baseUrl")?.jsonPrimitive?.contentOrNull
+        val playback = base("videostatsPlaybackUrl") ?: return null
+        val watchtime = base("videostatsWatchtimeUrl") ?: return null
+        val length = root["videoDetails"]?.jsonObject?.get("lengthSeconds")
+            ?.jsonPrimitive?.contentOrNull?.toIntOrNull() ?: 0
+        return PlaybackTrackingInfo(playback, watchtime, base("atrUrl"), length)
+    }
+
     /** One client's audio formats; empty on any failure. */
     private suspend fun fetchLeanFormats(
         videoId: String,
@@ -1814,7 +1865,7 @@ fun orderByDominantArtist(tracks: List<TrackDto>): List<TrackDto> {
         }
     }
 
-    private fun resolveAudioStreamsWithFallback(videoId: String): List<AudioStream> {
+    private suspend fun resolveAudioStreamsWithFallback(videoId: String): List<AudioStream> {
         val mode = useIosClientMode
         val first = attemptExtraction(videoId, mode)
         if (first.isNotEmpty()) return first

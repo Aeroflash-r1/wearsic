@@ -10,6 +10,7 @@ import com.wearsic.app.network.model.AccountMixDto
 import com.wearsic.app.network.model.AccountPlaylistDto
 import com.wearsic.app.network.model.AccountRateResponseDto
 import com.wearsic.app.network.model.AccountShelfDto
+import com.wearsic.app.network.model.HistoryAckDto
 import com.wearsic.app.network.model.LyricsResponseDto
 import com.wearsic.app.network.model.PlaylistDto
 import com.wearsic.app.network.model.PlaylistWithTracksDto
@@ -97,6 +98,21 @@ interface WearsicApiClient {
     suspend fun setAccountLibrary(baseUrl: String, action: String, type: String, id: String): Result<Boolean>
     suspend fun saveAccountCookie(baseUrl: String, cookie: String): Result<AccountStatusDto>
     suspend fun clearAccountCookie(baseUrl: String): Result<AccountStatusDto>
+
+    // Listening history (opt-in; server-gated by WEARSIC_SEND_HISTORY)
+    suspend fun sendHistoryStart(baseUrl: String, videoId: String, lengthSec: Int): Result<HistoryAckDto>
+    suspend fun sendHistoryProgress(
+        baseUrl: String,
+        videoId: String,
+        positionSec: Double,
+        state: String,
+    ): Result<HistoryAckDto>
+    suspend fun sendHistoryEnd(
+        baseUrl: String,
+        videoId: String,
+        positionSec: Double,
+        reason: String,
+    ): Result<HistoryAckDto>
 
     suspend fun searchAlbums(baseUrl: String, query: String): Result<List<AlbumDto>>
     /**

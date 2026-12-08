@@ -423,6 +423,23 @@ fun main() {
     // Account features (liked songs, home feed, identity) on the SAME
     // YouTube cookie session used for search/playback. Read-only.
     val accountService = YouTubeAccountService()
+    // Opt-in listening-history reporting (WEARSIC_SEND_HISTORY=1|dry).
+    // Off by default; every send happens on its own worker, never on the
+    // audio path. The queue survives restarts in the state dir.
+    val historyConfig = HistoryConfig.fromEnv(System.getenv("WEARSIC_SEND_HISTORY"))
+    val historyScope = CoroutineScope(SupervisorJob() + Dispatchers.IO)
+    val historyService = HistoryTrackingService(
+        config = historyConfig,
+        queue = FileHistoryQueue(
+            File(stateDir, "history-queue.jsonl"),
+            cap = historyConfig.queueCap,
+            ttlMs = historyConfig.queueTtlMs,
+        ),
+        scope = historyScope,
+        resolveTracking = gateway::playbackTracking,
+        send = { sendHistoryRequest(it, historyConfig) },
+    )
+    historyService.start()
     // Persist legacy surrogate -> videoId matches so favorites saved by
     // pre-1.5 builds (old iTunes `it:<id>` ids) still replay after upgrade.
     val searchOrchestrator = MetadataSearchOrchestrator(
@@ -487,6 +504,7 @@ fun main() {
             lyricsService = lyricsService,
             ytmusic = ytmusic,
             accountService = accountService,
+            historyService = historyService,
         )
         // Startup banner once the app is actually live (connectors bound),
         // so the log opens with one readable box instead of scattered lines.
@@ -517,6 +535,7 @@ fun main() {
             runCatching { selfHeal.stop() }
             runCatching { appUpdateScope.cancel() }
             runCatching { searchOrchestrator.shutdown() }
+            runCatching { historyScope.cancel() }
             runCatching { ytmusic.close() }
             runCatching { proxyClient.close() }
             runCatching { streamClient.close() }
@@ -544,6 +563,7 @@ fun Application.module(
     aiReRankerOverride: AiReRanker? = null,
     ytmusic: YTMusicService = YTMusicService(),
     accountService: YouTubeAccountService = YouTubeAccountService(),
+    historyService: HistoryTrackingService? = null,
 ) {
     install(ContentNegotiation) {
         json(Json { ignoreUnknownKeys = true; encodeDefaults = true })
@@ -766,6 +786,64 @@ fun Application.module(
                     transcoder = transcoderOk,
                 )
             )
+        }
+
+        // Listening-history events from the watch. These live outside
+        // /api/* only to keep the documented /history/* paths, so the same
+        // shared-secret auth is applied here explicitly.
+        if (historyService != null) {
+            route("/history") {
+                val historyAuthLimiter = RateLimiter(permitsPerMinute = 30.0, burstCapacity = 10)
+                intercept(ApplicationCallPipeline.Plugins) {
+                    if (apiKey != null) {
+                        val provided = providedApiKey(
+                            call.request.headers["X-Wearsic-Key"],
+                            call.request.headers["Authorization"],
+                        )
+                        val ok = provided != null && MessageDigest.isEqual(
+                            provided.toByteArray(Charsets.UTF_8),
+                            apiKey.toByteArray(Charsets.UTF_8),
+                        )
+                        if (!ok) {
+                            val peer = call.authPeerKey()
+                            if (!historyAuthLimiter.tryAcquire(peer)) {
+                                call.response.header(
+                                    "Retry-After",
+                                    historyAuthLimiter.retryAfterSeconds(peer).toString(),
+                                )
+                                call.respond(
+                                    HttpStatusCode.TooManyRequests,
+                                    ErrorResponse("Too many failed auth attempts — slow down and retry shortly"),
+                                )
+                            } else {
+                                call.respond(HttpStatusCode.Unauthorized, ErrorResponse("Missing or invalid API key"))
+                            }
+                            finish()
+                        }
+                    }
+                }
+                // Event bursts are small (a handful per song); this only
+                // stops a runaway client.
+                val historyLimiter = RateLimiter(permitsPerMinute = 120.0, burstCapacity = 60)
+                post("/start") {
+                    if (!call.checkRateLimited(historyLimiter, apiKey, "Too many history events")) return@post
+                    val req = call.receive<HistoryStartRequest>()
+                    call.respond(historyService.onStart(req.videoId, req.lengthSec))
+                }
+                post("/progress") {
+                    if (!call.checkRateLimited(historyLimiter, apiKey, "Too many history events")) return@post
+                    val req = call.receive<HistoryProgressRequest>()
+                    call.respond(historyService.onProgress(req.videoId, req.positionSec, req.state))
+                }
+                post("/end") {
+                    if (!call.checkRateLimited(historyLimiter, apiKey, "Too many history events")) return@post
+                    val req = call.receive<HistoryEndRequest>()
+                    call.respond(historyService.onEnd(req.videoId, req.positionSec, req.reason))
+                }
+                get("/status") {
+                    call.respond(historyService.status())
+                }
+            }
         }
 
         route("/api") {

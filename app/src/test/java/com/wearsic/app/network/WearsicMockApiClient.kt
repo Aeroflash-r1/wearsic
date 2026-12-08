@@ -10,6 +10,7 @@ import com.wearsic.app.network.model.AccountArtistDetailDto
 import com.wearsic.app.network.model.AccountArtistDto
 import com.wearsic.app.network.model.AccountMixDto
 import com.wearsic.app.network.model.AccountPlaylistDto
+import com.wearsic.app.network.model.HistoryAckDto
 import com.wearsic.app.network.model.AccountRateResponseDto
 import com.wearsic.app.network.model.AccountShelfDto
 import com.wearsic.app.network.model.AccountStatusDto
@@ -168,6 +169,26 @@ class WearsicMockApiClient(private val context: Context) : WearsicApiClient {
         rating: String,
     ): Result<AccountRateResponseDto> =
         Result.success(AccountRateResponseDto(videoId, rating, ok = true))
+
+    override suspend fun sendHistoryStart(
+        baseUrl: String,
+        videoId: String,
+        lengthSec: Int,
+    ): Result<HistoryAckDto> = Result.success(HistoryAckDto(accepted = true))
+
+    override suspend fun sendHistoryProgress(
+        baseUrl: String,
+        videoId: String,
+        positionSec: Double,
+        state: String,
+    ): Result<HistoryAckDto> = Result.success(HistoryAckDto(accepted = true))
+
+    override suspend fun sendHistoryEnd(
+        baseUrl: String,
+        videoId: String,
+        positionSec: Double,
+        reason: String,
+    ): Result<HistoryAckDto> = Result.success(HistoryAckDto(accepted = true))
 
     override suspend fun getAccountMixTracks(
         baseUrl: String,

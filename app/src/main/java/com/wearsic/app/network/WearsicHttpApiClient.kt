@@ -21,6 +21,10 @@ import com.wearsic.app.network.model.AccountPlaylistDto
 import com.wearsic.app.network.model.AccountPlaylistEditRequestDto
 import com.wearsic.app.network.model.AccountPlaylistEditResponseDto
 import com.wearsic.app.network.model.AccountRateRequestDto
+import com.wearsic.app.network.model.HistoryAckDto
+import com.wearsic.app.network.model.HistoryEndDto
+import com.wearsic.app.network.model.HistoryProgressDto
+import com.wearsic.app.network.model.HistoryStartDto
 import com.wearsic.app.network.model.AccountRateResponseDto
 import com.wearsic.app.network.model.AccountShelfDto
 import com.wearsic.app.network.model.AccountStatusDto
@@ -772,6 +776,53 @@ class WearsicHttpApiClient(
                     .build()
             },
         ) { body -> json.decodeFromString<AccountRateResponseDto>(body) }
+
+    override suspend fun sendHistoryStart(
+        baseUrl: String,
+        videoId: String,
+        lengthSec: Int,
+    ): Result<HistoryAckDto> =
+        accountCall(
+            baseUrl,
+            "/history/start",
+            request = { url ->
+                Request.Builder().url(url)
+                    .post(json.encodeToString(HistoryStartDto(videoId, lengthSec)).toRequestBody(JSON_MEDIA_TYPE))
+                    .build()
+            },
+        ) { body -> json.decodeFromString<HistoryAckDto>(body) }
+
+    override suspend fun sendHistoryProgress(
+        baseUrl: String,
+        videoId: String,
+        positionSec: Double,
+        state: String,
+    ): Result<HistoryAckDto> =
+        accountCall(
+            baseUrl,
+            "/history/progress",
+            request = { url ->
+                Request.Builder().url(url)
+                    .post(json.encodeToString(HistoryProgressDto(videoId, positionSec, state)).toRequestBody(JSON_MEDIA_TYPE))
+                    .build()
+            },
+        ) { body -> json.decodeFromString<HistoryAckDto>(body) }
+
+    override suspend fun sendHistoryEnd(
+        baseUrl: String,
+        videoId: String,
+        positionSec: Double,
+        reason: String,
+    ): Result<HistoryAckDto> =
+        accountCall(
+            baseUrl,
+            "/history/end",
+            request = { url ->
+                Request.Builder().url(url)
+                    .post(json.encodeToString(HistoryEndDto(videoId, positionSec, reason)).toRequestBody(JSON_MEDIA_TYPE))
+                    .build()
+            },
+        ) { body -> json.decodeFromString<HistoryAckDto>(body) }
 
     override suspend fun getAccountMixTracks(
         baseUrl: String,

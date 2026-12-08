@@ -7,6 +7,7 @@ import android.os.SystemClock
 import androidx.lifecycle.AndroidViewModel
 import androidx.lifecycle.viewModelScope
 import com.wearsic.app.WearsicApp
+import com.wearsic.app.data.ListeningHistoryReporter
 import com.wearsic.app.data.db.WearsicDownloadEntity
 import com.wearsic.app.model.PlaybackUiState
 import com.wearsic.app.model.Track
@@ -47,6 +48,9 @@ class WearsicPlayerViewModel(
     val settingsViewModel: SettingsViewModel
     val lyricsViewModel: LyricsViewModel
     val accountViewModel: AccountViewModel
+
+    /** Real listening-history delivery (opt-in, queued, off the playback path). */
+    private val historyReporter: ListeningHistoryReporter
 
     // Legacy properties for backward compatibility
     val uiState: StateFlow<PlaybackUiState> get() = playbackViewModel.uiState
@@ -112,6 +116,11 @@ class WearsicPlayerViewModel(
         settingsViewModel = SettingsViewModel(application)
         lyricsViewModel = LyricsViewModel(application)
         accountViewModel = AccountViewModel(application)
+        historyReporter = ListeningHistoryReporter(
+            repository = container.musicRepository,
+            queueFile = java.io.File(application.filesDir, "history-events.jsonl"),
+            scope = viewModelScope,
+        )
 
         // Sync auto-cache limit to download manager
         viewModelScope.launch {
@@ -125,10 +134,19 @@ class WearsicPlayerViewModel(
         // value the playback hook below reads.
         viewModelScope.launch { settingsViewModel.shareListening.collect { } }
 
-        // Opt-in personalization: YouTube's API accepts no raw play history,
-        // so what we CAN send is a like. After 45 s of real playback (a skip
-        // never counts), the song is liked on the account when the Settings
-        // option is on - YouTube's recommendations learn from that.
+        // Opt-in listening history: every player state feeds a pure tracker
+        // that emits only real Media3 positions (start / periodic progress /
+        // seek / pause / end). Delivery is queued and happens off the
+        // playback path; the server decides whether it can forward it to
+        // YouTube (WEARSIC_SEND_HISTORY) and answers accepted=false otherwise.
+        viewModelScope.launch {
+            playbackViewModel.uiState.collect { state ->
+                historyReporter.onState(state, settingsViewModel.shareListening.value)
+            }
+        }
+
+        // Opt-in personalization: a like is also sent after 45 s of real
+        // playback (a skip never counts) when the Settings option is on.
         viewModelScope.launch {
             val reported = HashSet<String>()
             var pending: Job? = null

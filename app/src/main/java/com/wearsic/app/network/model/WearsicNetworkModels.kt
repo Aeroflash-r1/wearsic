@@ -331,6 +331,26 @@ data class AccountRateResponseDto(
     val ok: Boolean = false,
 )
 
+// Listening-history events (opt-in; the server gates them with
+// WEARSIC_SEND_HISTORY). Positions are the watch's real media position.
+
+@Serializable
+data class HistoryStartDto(val videoId: String, val lengthSec: Int)
+
+@Serializable
+data class HistoryProgressDto(val videoId: String, val positionSec: Double, val state: String)
+
+@Serializable
+data class HistoryEndDto(val videoId: String, val positionSec: Double, val reason: String)
+
+/** POST /history endpoints answer: accepted=false with a reason (disabled, invalid_video…). */
+@Serializable
+data class HistoryAckDto(
+    val accepted: Boolean = false,
+    val reason: String? = null,
+    val queued: Int = 0,
+)
+
 /** A YouTube Music mix/playlist card from GET /api/account/mixes. */
 @Serializable
 data class AccountMixDto(

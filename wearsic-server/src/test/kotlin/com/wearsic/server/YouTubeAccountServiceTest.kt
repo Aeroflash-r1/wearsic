@@ -166,6 +166,16 @@ class YouTubeAccountServiceTest {
     }
 
     @Test
+    fun `parseMixedForYou keeps the real mix cards and drops Liked Music`() {
+        val service = YouTubeAccountService()
+        val mixes = service.parseMixedForYou(MIXED_FOR_YOU_FIXTURE, 10)
+        assertEquals(listOf("VLRDTMAK5uy_supermix", "VLRDTMAK5uy_mix1"), mixes.map { it.id })
+        assertEquals("My Supermix", mixes[0].title)
+        assertEquals("Drake, Silo", mixes[0].subtitle)
+        assertEquals("https://music.youtube.com/image/mixart?r=abc", mixes[0].thumbnailUrl)
+    }
+
+    @Test
     fun `mixes prefer the real YT Music mix cards over song-seeded radios`() {
         val service = YouTubeAccountService()
         // HOME_FIXTURE carries one real mix card (VLPLtestmix). The old
@@ -698,6 +708,45 @@ class YouTubeAccountServiceTest {
         }
         """
 
+        private const val MIXED_FOR_YOU_FIXTURE = """
+        {
+          "contents": { "singleColumnBrowseResultsRenderer": { "tabs": [ { "tabRenderer": { "content": { "sectionListRenderer": { "contents": [
+            { "gridRenderer": { "items": [
+              {
+                "musicTwoRowItemRenderer": {
+                  "title": { "runs": [ { "text": "Liked Music" } ] },
+                  "subtitle": { "runs": [ { "text": "Auto playlist" } ] },
+                  "navigationEndpoint": { "browseEndpoint": { "browseId": "VLLM" } },
+                  "thumbnailRenderer": { "musicThumbnailRenderer": { "thumbnail": { "thumbnails": [
+                    { "url": "https://img/liked.jpg", "width": 120 }
+                  ] } } }
+                }
+              },
+              {
+                "musicTwoRowItemRenderer": {
+                  "title": { "runs": [ { "text": "My Supermix" } ] },
+                  "subtitle": { "runs": [ { "text": "Drake" }, { "text": ", " }, { "text": "Silo" } ] },
+                  "navigationEndpoint": { "browseEndpoint": { "browseId": "VLRDTMAK5uy_supermix" } },
+                  "thumbnailRenderer": { "musicThumbnailRenderer": { "thumbnail": { "thumbnails": [
+                    { "url": "https://music.youtube.com/image/mixart?r=abc", "width": 600 }
+                  ] } } }
+                }
+              },
+              {
+                "musicTwoRowItemRenderer": {
+                  "title": { "runs": [ { "text": "My Mix 1" } ] },
+                  "subtitle": { "runs": [ { "text": "Artist C" } ] },
+                  "navigationEndpoint": { "browseEndpoint": { "browseId": "VLRDTMAK5uy_mix1" } },
+                  "thumbnailRenderer": { "musicThumbnailRenderer": { "thumbnail": { "thumbnails": [
+                    { "url": "https://music.youtube.com/image/mixart?r=def", "width": 600 }
+                  ] } } }
+                }
+              }
+            ] } }
+          ] } } } } ] } }
+        }
+        """
+
         private const val HOME_FIXTURE = """
         {
           "contents": [
@@ -936,15 +985,20 @@ class YouTubeAccountServiceTest {
     }
 
     @Test
-    fun `home, mixes and shelves share one home browse`() = runBlocking {
+    fun `home and shelves share one home browse, mixes use the mix page`() = runBlocking {
         var homeCalls = 0
-        val service = YouTubeAccountService(postJson = { _, _, _ -> homeCalls++; HOME_FIXTURE })
+        var mixCalls = 0
+        val service = YouTubeAccountService(postJson = { _, body, _ ->
+            if (body.contains("FEmusic_mixed_for_you")) mixCalls++ else homeCalls++
+            HOME_FIXTURE
+        })
         YoutubeSession.cookie = "SID=abc; SAPISID=def"
         service.homeFeed(limit = 5)
         service.mixes(limit = 5)
         service.homeShelves(limitShelves = 1, perShelf = 5)
-        // The watch opens Home and Mix together: one upstream page, not three.
+        // Home and shelves still share one page; Mix has its own.
         assertEquals(1, homeCalls)
+        assertEquals(1, mixCalls)
     }
 
     @Test

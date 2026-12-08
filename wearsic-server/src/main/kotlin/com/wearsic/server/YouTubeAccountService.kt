@@ -39,6 +39,8 @@ class YouTubeAccountService(
     companion object {
         const val BROWSE_URL = "https://music.youtube.com/youtubei/v1/browse"
         const val HOME_BROWSE_ID = "FEmusic_home"
+        /** The YT Music app's "Mix for you" page (curated mix cards). */
+        const val MIXED_FOR_YOU_BROWSE_ID = "FEmusic_mixed_for_you"
         /** The account's own playlists live on this library shelf. */
         const val PLAYLISTS_BROWSE_ID = "FEmusic_liked_playlists"
         /** The account's saved/subscribed artists. */
@@ -473,13 +475,30 @@ class YouTubeAccountService(
     )
 
     /**
-     * Mix cards for the Mix screen: one radio per home row ("Mix · <song>").
-     * A signed-in home has no playlist cards at all, so the card is the
-     * song's own YouTube radio - tapping it lists the radio's songs.
+     * Mix cards for the Mix screen, from YouTube Music's own
+     * `FEmusic_mixed_for_you` page - the same "Mix for you" cards (My
+     * Supermix, My Mix 1..3, Focus/Chill/Energy…) and collage artwork the YT
+     * Music app shows. The home feed is only a fallback: it carries plain
+     * song-seeded radios, which is why the screen used to look nothing like
+     * the app.
      */
     suspend fun mixes(limit: Int = 10): List<AccountMix> {
         val cookie = YoutubeSession.cookie ?: return emptyList()
+        val page = runCatching {
+            browse(MIXED_FOR_YOU_BROWSE_ID, continuation = null, cookie = cookie)
+        }.getOrNull()
+        val cards = page?.let { parseMixedForYou(it, limit) }.orEmpty()
+        if (cards.isNotEmpty()) return cards
         return mixesFromPage(homePage(cookie), limit)
+    }
+
+    /** Pure half of [mixes]: the mixed-for-you grid, without library shortcuts. */
+    internal fun parseMixedForYou(body: String, limit: Int): List<AccountMix> {
+        if (limit <= 0) return emptyList()
+        // One extra: "Liked Music" is a pinned library shortcut, not a mix.
+        return parseHomeMixes(body, limit + 1)
+            .filterNot { it.id == LIKED_BROWSE_ID }
+            .take(limit)
     }
 
     /** Pure half of [mixes] (unit-tested against recorded fixtures). */
@@ -1381,8 +1400,11 @@ class YouTubeAccountService(
                     ?.joinToString("")?.trim()?.takeIf { it.isNotEmpty() }
                 val subtitle = renderer.getObject("subtitle")?.getArray("runs")
                     ?.mapNotNull { it.asObject()?.getString("text") }
-                    ?.filter { it.trim() != "•" && it.isNotBlank() }
-                    ?.joinToString(" · ")?.takeIf { it.isNotEmpty() }
+                    // Runs already carry their own separators (", ", " • "):
+                    // concatenate instead of joining, then tidy the bullet.
+                    ?.filter { it.isNotBlank() }
+                    ?.joinToString("")?.trim()
+                    ?.replace(" • ", " · ")?.takeIf { it.isNotEmpty() }
                 if (title != null && seen.add(browseId)) {
                     out.add(AccountMix(browseId, title, subtitle, thumbnail(renderer)))
                 }

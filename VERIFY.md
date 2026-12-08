@@ -99,6 +99,23 @@ normal listening with the feature on.
 
 ---
 
+## Step 1 (2026-12-08) - control-exact start ping REGISTERS history
+
+Code: `54b39f3` (WEB_REMIX tracking resolve with a current signatureTimestamp,
+`s.youtube.com` used as returned, SAPISIDHASH in seconds, X-Goog-Visitor-Id,
+start ping params `ver,c,cpn` only).
+
+- `signatureTimestamp` = days since the Unix epoch minus one, computed per
+  call from the clock (ytmusicapi's `get_datestamp() - 1`); never hardcoded.
+  A stale value is what made WEB_REMIX answer UNPLAYABLE.
+- Real watch play of "Headlines" (Drake, Sn3SUnL44w4), absent from this and
+  last week's history, through the debug test build:
+  `start host=s.youtube.com pathLen=19 params=[ver,c,cpn] status=204`.
+- The song appeared in the "Today" history shelf within about a minute and
+  was still there after 5 minutes. The shelf repeats the same entry many
+  times in the browse response (the ytmusicapi control did exactly the same),
+  so that is response shape, not multiple plays.
+
 ## Control experiment (2026-12-08) — the account and cookie DO work
 
 `ytmusicapi.add_history_item` for "Meaningless Love" (1nonly, SOTIrT6Io68), a

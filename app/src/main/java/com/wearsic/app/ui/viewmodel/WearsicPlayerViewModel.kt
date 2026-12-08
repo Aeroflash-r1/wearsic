@@ -726,10 +726,12 @@ class WearsicPlayerViewModel(
     /**
      * When a YouTube Music account is connected the heart is ALSO the YouTube
      * like: write it first and report whether YouTube accepted it. Without an
-     * account this is a no-op returning true (pure Wearsic favourite).
+     * account this is a no-op returning true (pure Wearsic favourite). The
+     * cached status is re-checked when it is missing/stale, so one failed
+     * check no longer turns every later like into a silent local-only write.
      */
     private suspend fun writeAccountRating(track: Track, favorite: Boolean): Boolean {
-        if (accountViewModel.uiState.value.status?.connected != true) return true
+        if (!accountViewModel.ensureConnected()) return true
         val ok = accountViewModel.rate(track.id, if (favorite) "LIKE" else "INDIFFERENT")
         if (!ok) accountViewModel.reportError("YouTube did not accept the like")
         return ok

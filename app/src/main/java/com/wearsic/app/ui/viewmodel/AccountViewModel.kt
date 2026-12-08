@@ -59,6 +59,10 @@ class AccountViewModel(application: Application) : AndroidViewModel(application)
     @Volatile
     private var lastFullRefreshAtMs: Long = 0L
 
+    /** Last attempt to re-check a status that was missing or disconnected. */
+    @Volatile
+    private var lastStatusRetryAtMs: Long = 0L
+
     init {
         refresh()
     }
@@ -168,14 +172,38 @@ class AccountViewModel(application: Application) : AndroidViewModel(application)
     /**
      * Called when the app returns to the foreground. YouTube's own picks move
      * slowly, so a 30-minute throttle keeps "New for you" fresh without
-     * spending battery on every glance. Does nothing when disconnected or
-     * while a refresh is already running.
+     * spending battery on every glance. A missing or disconnected status is
+     * retried sooner: returning early on it is what pinned the account to
+     * "disconnected" for the rest of the session after one failed check, and
+     * the heart then silently wrote local favorites only.
      */
     fun refreshIfStale(maxAgeMs: Long = 30 * 60 * 1000L) {
         val state = _uiState.value
-        if (state.loading || state.status?.connected != true) return
-        if (System.currentTimeMillis() - lastFullRefreshAtMs < maxAgeMs) return
+        if (state.loading) return
+        val age = System.currentTimeMillis() - lastFullRefreshAtMs
+        if (state.status?.connected != true) {
+            if (age < STATUS_RETRY_MS) return
+            refresh()
+            return
+        }
+        if (age < maxAgeMs) return
         refresh()
+    }
+
+    /**
+     * True when the account is connected, re-checking a stale or missing
+     * status at most once a minute. Callers that need a working account (the
+     * like heart) must not trust a cached "disconnected" forever: the server
+     * may simply have been unreachable when it was cached.
+     */
+    suspend fun ensureConnected(): Boolean {
+        if (_uiState.value.status?.connected == true) return true
+        val now = System.currentTimeMillis()
+        if (now - lastStatusRetryAtMs < STATUS_RETRY_MS) return false
+        lastStatusRetryAtMs = now
+        val status = musicRepository.getAccountStatus().getOrNull() ?: return false
+        _uiState.update { it.copy(status = status) }
+        return status.connected
     }
 
     /**
@@ -343,5 +371,10 @@ class AccountViewModel(application: Application) : AndroidViewModel(application)
                 },
             )
         }
+    }
+
+    private companion object {
+        /** How often a missing/disconnected account status may be re-checked. */
+        const val STATUS_RETRY_MS = 60 * 1000L
     }
 }

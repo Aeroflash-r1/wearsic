@@ -22,8 +22,17 @@ import kotlinx.coroutines.withContext
  *     WEARSIC_SERVER_URL=http://192.168.1.38:8080
  *     WEARSIC_API_KEY=<key>
  *
- * The file is consumed exactly once: after a successful import it is
- * deleted, so a stale file can never overwrite a later manual change.
+ * The file is consumed exactly once: it is deleted after every attempt
+ * (success, rejection, or unreadable), so the URL + key never sit in
+ * external storage indefinitely. An abandoned file older than
+ * [MAX_AGE_MS] is discarded unread.
+ *
+ * TRADE-OFF (documented deliberately): adb can only write to the app's
+ * EXTERNAL files dir for a release (non-debuggable) build, so the handoff
+ * cannot live in internal storage. On API < 30 another app holding storage
+ * permission can read it during the window; keeping that window to one
+ * launch (and refusing stale files) is the mitigation.
+ *
  * Validation mirrors the Settings screen (all-or-nothing): an invalid
  * address or key is rejected and reported with a toast, nothing is written.
  */
@@ -34,6 +43,13 @@ object PairingImporter {
     private const val TAG = "WearsicPairing"
     private const val KEY_URL = "WEARSIC_SERVER_URL"
     private const val KEY_API_KEY = "WEARSIC_API_KEY"
+
+    /** A pairing file older than this is abandoned, never applied. */
+    private const val MAX_AGE_MS = 15 * 60 * 1000L
+
+    /** Short bounded retries for a transiently unreadable file. */
+    private const val READ_ATTEMPTS = 3
+    private const val READ_RETRY_MS = 250L
 
     sealed interface Result {
         data class Applied(val serverUrl: String?, val keyChanged: Boolean) : Result
@@ -50,10 +66,30 @@ object PairingImporter {
         val file = File(dir, FILE_NAME)
         if (!file.isFile) return@withContext null
 
-        val text = runCatching { file.readText() }.getOrNull()
+        // A stale file is an abandoned pairing (the CLI writes it right
+        // before telling the user), and keeping it would keep the key in
+        // external storage forever.
+        if (System.currentTimeMillis() - file.lastModified() > MAX_AGE_MS) {
+            file.delete()
+            Log.w(TAG, "pairing file expired unread")
+            return@withContext null
+        }
+
+        var text: String? = null
+        var attempt = 0
+        while (text == null && attempt < READ_ATTEMPTS) {
+            text = runCatching { file.readText() }.getOrNull()
+            if (text == null && attempt < READ_ATTEMPTS - 1) {
+                kotlinx.coroutines.delay(READ_RETRY_MS)
+            }
+            attempt++
+        }
         if (text == null) {
-            // Unreadable for now: keep the file and retry on the next launch.
-            Log.w(TAG, "pairing file present but unreadable")
+            // Still unreadable after bounded retries: delete it rather than
+            // leave credentials in external storage indefinitely. Pairing
+            // simply has to be repeated.
+            file.delete()
+            Log.w(TAG, "pairing file unreadable after $READ_ATTEMPTS attempts — deleted")
             return@withContext null
         }
 

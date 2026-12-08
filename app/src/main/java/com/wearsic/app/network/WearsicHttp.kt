@@ -114,6 +114,31 @@ object WearsicHttp {
         chain.proceed(chain.request())
     }
 
+    /**
+     * Per-hop re-check for redirects (network interceptors run again for
+     * every followed redirect, application interceptors do not):
+     *  - the LAN-only cleartext rule is re-applied to the redirect target;
+     *  - `X-Wearsic-Key` is dropped when the redirect leaves the original
+     *    host (OkHttp strips `Authorization` itself, but not our custom
+     *    header), so the key can never follow a redirect to another server.
+     */
+    private val redirectGuardInterceptor = Interceptor { chain ->
+        val request = chain.request()
+        val url = request.url
+        if (url.scheme == "http" && !ServerUrlPolicy.isLocalNetworkHost(url.host)) {
+            throw IOException(
+                "Refusing cleartext http:// to ${url.host}: use https:// for non-local servers"
+            )
+        }
+        val originalHost = chain.call().request().url.host
+        val guarded = if (url.host != originalHost && request.header("X-Wearsic-Key") != null) {
+            request.newBuilder().removeHeader("X-Wearsic-Key").build()
+        } else {
+            request
+        }
+        chain.proceed(guarded)
+    }
+
     private val mutationFreshnessInterceptor = Interceptor { chain ->
         val request = if (System.currentTimeMillis() < mutationFreshUntilMs) {
             chain.request().newBuilder()
@@ -229,6 +254,7 @@ object WearsicHttp {
         .addInterceptor(authInterceptor)
         .addInterceptor(mutationFreshnessInterceptor)
         .addInterceptor(retryInterceptor)
+        .addNetworkInterceptor(redirectGuardInterceptor)
 
     @Volatile
     private var cacheInstalled = false

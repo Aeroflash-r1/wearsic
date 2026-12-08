@@ -26,6 +26,8 @@ BUILD SUCCESSFUL
 > Task :app:compileDebugKotlin
 token=ghp_12345678901234567890123456789012
 Authorization: Bearer eyJhbGciOiJIUzI1NiJ9.secret
+Bearer abcdefghijklmnopqrstuvwxyz123456
+Basic dXNlcjpwYXNzd29yZDEyMzQ1Njc4OTA=
 AIzaSyDummyKey000000000000000000000000000
 plain line that must survive
 EOF
@@ -33,9 +35,12 @@ EOF
 bash "$SCRIPT" "$WORK/out"
 
 REDACTED="$(grep -c 'REDACTED' "$WORK/out/gradle.out")"
-check "gradle.out token rows redacted" 3 "$REDACTED"
+# token=, Authorization: Bearer, bare Bearer, Basic, AIza → five rows.
+check "gradle.out token rows redacted" 5 "$REDACTED"
 check "gradle.out ghp_ gone" 0 "$(grep -c 'ghp_' "$WORK/out/gradle.out")"
 check "gradle.out AIza gone" 0 "$(grep -c 'AIzaSy' "$WORK/out/gradle.out")"
+check "gradle.out bare Bearer gone" 0 "$(grep -c 'Bearer abc' "$WORK/out/gradle.out")"
+check "gradle.out Basic gone" 0 "$(grep -c 'Basic dXNl' "$WORK/out/gradle.out")"
 check "gradle.out plain text survives" 1 "$(grep -c 'plain line that must survive' "$WORK/out/gradle.out")"
 
 # --- 2. xml test results are still scrubbed ---

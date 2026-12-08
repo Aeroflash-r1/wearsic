@@ -639,6 +639,16 @@ jobs:
             -out "$ZIP.sig"
           [ -s "$ZIP.sig" ] || { echo "::error::signing produced an empty .sig"; exit 1; }
           ls -la "$ZIP.sig"
+          # Same authenticity guarantee for the WATCH APK. SHA-256 alone is
+          # trust-on-first-use (both values come from the same GitHub
+          # release); a detached Ed25519 signature lets the server verify the
+          # APK against the key pinned in its build.
+          APK="dist/Wearsic-${RELEASE_REF}.apk"
+          [ -f "$APK" ] || { echo "::error::$APK not found"; exit 1; }
+          openssl pkeyutl -sign -inkey /tmp/wearsic-sign-key.pem -rawin -in "$APK" \
+            -out "$APK.sig"
+          [ -s "$APK.sig" ] || { echo "::error::signing produced an empty APK .sig"; exit 1; }
+          ls -la "$APK.sig"
 
       - name: Create GitHub Release
         # Only version tags publish a GitHub Release — plain main pushes build,
@@ -678,6 +688,10 @@ jobs:
             echo "::error::release package signature (.zip.sig) is missing — refusing to publish."
             exit 1
           fi
+          if [ ! -s "dist/Wearsic-${RELEASE_REF}.apk.sig" ]; then
+            echo "::error::watch APK signature (.apk.sig) is missing — refusing to publish."
+            exit 1
+          fi
           # The whole publish is retried as a unit: a transient GitHub-side
           # 403 ("Resource not accessible by integration") has been seen on
           # an otherwise fully verified release. The cleanup loop runs again
@@ -707,6 +721,7 @@ jobs:
               --generate-notes \
               "dist/Wearsic-${RELEASE_REF}.apk" \
               "dist/Wearsic-${RELEASE_REF}.apk.sha256" \
+              "dist/Wearsic-${RELEASE_REF}.apk.sig" \
               "dist/wearsic-server-termux-${RELEASE_REF}.zip" \
               "dist/wearsic-server-termux-${RELEASE_REF}.zip.sha256" \
               "dist/wearsic-server-termux-${RELEASE_REF}.zip.sig" \

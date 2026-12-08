@@ -972,7 +972,19 @@ EOF
 # the server's per-client rate limit makes brute force impractical. For
 # public/tunnel setups set a longer key with: wearsic api-key <key>
 generate_api_key() {
-  local alphabet="23456789abcdefghjkmnpqrstuvwxyz" key="" r n
+  # 192-bit default. The key guards publicly tunnelled servers, and
+  # `wearsic pair` delivers it over adb, so it no longer has to be short
+  # enough to type on a watch. The old 8-char alphabet survives only as a
+  # last-resort fallback when neither openssl nor /dev/urandom exists.
+  local key="" alphabet="23456789abcdefghjkmnpqrstuvwxyz" r n
+  if command -v openssl >/dev/null 2>&1; then
+    key="$(openssl rand -hex 24 2>/dev/null || true)"
+  fi
+  if [ -z "$key" ] && [ -r /dev/urandom ]; then
+    key="$(od -An -N24 -tx1 /dev/urandom 2>/dev/null | tr -d ' \n')"
+  fi
+  case "$key" in ''|*[!A-Za-z0-9]*) key="" ;; esac
+  if [ -n "$key" ]; then printf '%s' "$key"; return 0; fi
   n="${#alphabet}"
   while [ "${#key}" -lt 8 ]; do
     r="$(od -An -N1 -tu1 /dev/urandom 2>/dev/null | tr -d ' \n')"

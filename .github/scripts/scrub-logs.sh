@@ -18,7 +18,7 @@ scrub_file() {
   local f="$1"
   [ -f "$f" ] || return 0
   sed -E \
-    -e 's/(ghp_[A-Za-z0-9]{20,}|github_pat_[A-Za-z0-9_]{20,}|x-access-token:[^[:space:]]+|Bear[[:space:]]+[A-Za-z0-9._~+/-]{20,}|AKIA[0-9A-Z]{16}|AIza[0-9A-Za-z_-]{30,})/REDACTED/g' \
+    -e 's/(ghp_[A-Za-z0-9]{20,}|github_pat_[A-Za-z0-9_]{20,}|x-access-token:[^[:space:]]+|(Bearer|Basic)[[:space:]]+[A-Za-z0-9._~+/-]{20,}|AKIA[0-9A-Z]{16}|AIza[0-9A-Za-z_-]{30,})/REDACTED/g' \
     -e 's/(Authorization:[^,{}\n]*|X-Wearsic-Key:[^,{}\n]*|X-API-Key:[^,{}\n]*)/Authorization: REDACTED/g' \
     "$f" > "$f.scrubbed" && mv "$f.scrubbed" "$f"
 }

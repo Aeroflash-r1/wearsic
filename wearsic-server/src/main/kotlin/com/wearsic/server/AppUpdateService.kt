@@ -484,7 +484,11 @@ class AppUpdateService(
                 ?.split(',')
                 ?.map { it.trim() }
                 ?.filter { it.isNotEmpty() }
-                ?: emptyList()
+                ?.takeIf { it.isNotEmpty() }
+                // Pinned by default: the release workflow signs the APK with
+                // the same Ed25519 key as the server package. The override
+                // exists for deployments that publish their own builds.
+                ?: EngineUpdater.DEFAULT_PUBLIC_KEYS_BASE64
 
         /**
          * `Wearsic-v1.2.3.apk` / `Wearsic-1.2.3.apk` -> `1.2.3`. Returns null

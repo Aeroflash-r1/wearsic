@@ -47,10 +47,21 @@ object ServerUrlPolicy {
 
         val parts = h.split('.')
         if (parts.size == 4 && parts.all { it.isNotEmpty() && it.all(Char::isDigit) }) {
+            // Leading-zero octets are ambiguous: java.net.URI reads "010" as
+            // ten, OkHttp reads it as octal (8). Refuse the ambiguous form
+            // rather than disagree with the actual HTTP stack.
+            if (parts.any { it.length > 1 && it.startsWith("0") }) return false
             return isPrivateIpv4(h)
         }
-        // Single-label hostname: a LAN name, not a public FQDN.
-        return parts.size == 1
+        // Single-label hostname: a LAN name, not a public FQDN. All-digit or
+        // hex-numeric labels are IPv4 shorthands ("http://134744072" is
+        // 8.8.8.8), never LAN names.
+        if (parts.size == 1) {
+            if (h.all(Char::isDigit)) return false
+            if (h.matches(Regex("0x[0-9a-f]+"))) return false
+            return true
+        }
+        return false
     }
 
     private fun isPrivateIpv4(host: String): Boolean {

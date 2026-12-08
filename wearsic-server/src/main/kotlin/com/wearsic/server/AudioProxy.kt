@@ -66,6 +66,13 @@ internal const val STREAM_CHUNK_BYTES = 64 * 1024
  * Host decisions are cached briefly so a per-chunk range request does not
  * pay a DNS lookup each time.
  *
+ * Residual risk (documented, not silently ignored): the Ktor CIO engine
+ * exposes no DNS hook, so the client resolves the name again when it
+ * connects; a hostile resolver could answer public for the check and
+ * private for the fetch (DNS rebinding). Every redirect hop is re-checked
+ * and all private ranges are denied, which bounds what a rebind could
+ * reach to the host it already claimed to be.
+ *
  * [allowPrivateForTests] exists solely for the loopback origins the proxy
  * tests stream from; production wiring always uses the default.
  */
@@ -95,9 +102,30 @@ class UpstreamUrlGuard internal constructor(
         } catch (_: Exception) {
             false
         }
-        decisions[host] = Decision(now, allowed)
+        storeDecision(host, Decision(now, allowed))
         return allowed
     }
+
+    /**
+     * Bounded insert: googlevideo hostnames rotate, so an unbounded map grows
+     * forever on a long-lived Termux server. Expired entries are swept first;
+     * a still-full map is cleared (decisions are a 60s optimisation, never
+     * correctness state).
+     */
+    private fun storeDecision(host: String, decision: Decision) {
+        if (decisions.size >= MAX_DECISIONS) {
+            val cutoff = decision.atMillis - DECISION_TTL_MS
+            for (key in decisions.keys) {
+                val value = decisions[key] ?: continue
+                if (value.atMillis < cutoff) decisions.remove(key, value)
+            }
+            if (decisions.size >= MAX_DECISIONS) decisions.clear()
+        }
+        decisions[host] = decision
+    }
+
+    /** Test/monitor hook: how many host decisions are currently cached. */
+    internal fun cachedHostCount(): Int = decisions.size
 
     /** Throws when [url] is not a safe upstream target. */
     fun requireAllowed(url: String) {
@@ -115,6 +143,9 @@ class UpstreamUrlGuard internal constructor(
     companion object {
         private const val DECISION_TTL_MS = 60_000L
 
+        /** Hard cap on cached host decisions (see [storeDecision]). */
+        internal const val MAX_DECISIONS = 256
+
         /** Public, routable address (not loopback/link-local/private/ULA). */
         fun isPublicAddress(address: java.net.InetAddress): Boolean {
             if (address.isAnyLocalAddress ||
@@ -125,10 +156,27 @@ class UpstreamUrlGuard internal constructor(
             ) {
                 return false
             }
+            val bytes = address.address
             // IPv6 unique-local fc00::/7 (isSiteLocalAddress only covers the
             // deprecated fec0::/10 range).
-            val bytes = address.address
             if (bytes.size == 16 && (bytes[0].toInt() and 0xfe) == 0xfc) return false
+            // 100.64.0.0/10 shared address space (CGNAT, Tailscale). Not
+            // internet-routable, but on a Tailscale-hosted server it reaches
+            // other tailnet devices, so it must never be an SSRF target.
+            if (bytes.size == 4) {
+                val first = bytes[0].toInt() and 0xff
+                val second = bytes[1].toInt() and 0xff
+                if (first == 100 && second in 64..127) return false
+            }
+            // IPv4-mapped IPv6: classify the embedded v4 address too.
+            if (bytes.size == 16 &&
+                bytes.take(10).all { it == 0.toByte() } &&
+                bytes[10] == 0xFF.toByte() && bytes[11] == 0xFF.toByte()
+            ) {
+                return isPublicAddress(
+                    java.net.InetAddress.getByAddress(bytes.copyOfRange(12, 16))
+                )
+            }
             return true
         }
     }
@@ -182,6 +230,7 @@ class AudioProxy(
             // Resolve/validate off the caller's thread: DNS may block.
             if (!upstreamGuard.isAllowed(url)) return@launch
             val startedAt = System.currentTimeMillis()
+            val startedNs = System.nanoTime()
             try {
                 withTimeoutOrNull(WARM_UPSTREAM_TIMEOUT_MS) {
                     client.prepareGet(url) {
@@ -603,6 +652,8 @@ class AudioProxy(
     ): Pair<Boolean, Long> {
         if (!upstreamGuard.isAllowed(url)) return false to 0L
         var written = 0L
+        val requestStartNs = System.nanoTime()
+        val upstreamStartNs = requestStartNs
         return try {
             var ok = false
             client.prepareGet(url) {

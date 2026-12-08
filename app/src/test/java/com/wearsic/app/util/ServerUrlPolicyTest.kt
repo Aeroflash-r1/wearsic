@@ -48,6 +48,18 @@ class ServerUrlPolicyTest {
     }
 
     @Test
+    fun `numeric ipv4 shorthands are never local hostnames`() {
+        // OkHttp canonicalizes these to real IPv4 addresses; "134744072" is
+        // 8.8.8.8 and "0x08080808" is the same public address.
+        assertFalse(ServerUrlPolicy.isLocalNetworkHost("134744072"))
+        assertFalse(ServerUrlPolicy.isLocalNetworkHost("0x08080808"))
+        // Leading-zero octets are read differently by URI and OkHttp.
+        assertFalse(ServerUrlPolicy.isLocalNetworkHost("010.0.0.1"))
+        // A plain single-label LAN name still works.
+        assertTrue(ServerUrlPolicy.isLocalNetworkHost("wearsic"))
+    }
+
+    @Test
     fun `cleartext is only allowed for local hosts`() {
         assertTrue(ServerUrlPolicy.isCleartextAllowed("http", "192.168.1.5"))
         assertTrue(ServerUrlPolicy.isCleartextAllowed("http", "localhost"))

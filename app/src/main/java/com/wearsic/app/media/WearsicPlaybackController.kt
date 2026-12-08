@@ -6,6 +6,7 @@ import android.os.SystemClock
 import androidx.media3.common.MediaItem
 import androidx.media3.common.PlaybackException
 import androidx.media3.common.Player
+import androidx.media3.common.util.UnstableApi
 import androidx.media3.session.MediaController
 import androidx.media3.session.SessionToken
 import com.wearsic.app.StartupDiagnostics
@@ -183,6 +184,10 @@ class WearsicPlaybackController(
          * an unrelated/restarted song because the previous item had already
          * vanished from the timeline.
          */
+        // PositionInfo.mediaItem is @UnstableApi; the index it reports is
+        // stable, and this callback only reads it to recognise the item that
+        // just ended.
+        @androidx.annotation.OptIn(UnstableApi::class)
         override fun onPositionDiscontinuity(
             oldPosition: Player.PositionInfo,
             newPosition: Player.PositionInfo,

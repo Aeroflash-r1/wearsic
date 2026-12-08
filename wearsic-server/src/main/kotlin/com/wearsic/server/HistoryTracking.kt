@@ -442,6 +442,7 @@ class HistoryTrackingService(
         var tracking: PlaybackTrackingInfo? = null
         var resolveStarted: Boolean = false
         var resolveFailed: Boolean = false
+        var atrQueued: Boolean = false
         var lastPosSec: Double = 0.0
         var lastEventNs: Long = startedAtNs
         var playing: Boolean = true
@@ -604,6 +605,18 @@ class HistoryTrackingService(
         if (!force && session.ranges.pendingSeconds() < config.pingIntervalSec) return
         val pairs = session.ranges.drainPairs() ?: return
         enqueueWatchtime(session, tracking, pairs.first, pairs.second)
+        if (!session.atrQueued && tracking.atrUrl != null) {
+            session.atrQueued = true
+            // ATR goes after the first watch-time ping, like the reference.
+            enqueue(
+                HistoryRequest(
+                    kind = "atr", method = "POST", url = tracking.atrUrl,
+                    params = listOf(HistoryParam("cpn", session.cpn)),
+                    videoId = session.videoId, cpn = session.cpn,
+                    visitorData = tracking.visitorData, createdAtMs = nowMs(),
+                )
+            )
+        }
     }
 
     private fun queueFinalLocked(session: Session) {

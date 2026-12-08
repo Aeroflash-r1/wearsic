@@ -99,6 +99,26 @@ normal listening with the feature on.
 
 ---
 
+## Step 2c (2026-12-08) - ATR after the first watch-time ping
+
+Real playback sent the ATR ping right after a watch-time ping:
+
+```
+atr host=s.youtube.com pathLen=14 params=[cpn]  HTTP 204
+```
+
+Five songs were streamed in this window (7Pqli0jTnSI, XmN4pI0oD88, Eorjaf0n-Gg,
+3_g2un5M350, mLaQwQHpP6A); every one appears in Today exactly once (15
+occurrences each). Full shape is now verified with real plays:
+
+- start:     `ver,c,cpn`
+- watchtime: `ver,c,cpn,st,et,cmt` (+ `final=1` on the closing ping)
+- atr:       `POST cpn`
+
+Compared with SimpMusic: the same start/ATR shape and the same `st`/`et`
+watch-time; the extra `cmt` and the closing `final=1` are deliberate additions
+verified here, and `rt` was dropped because SimpMusic does not send it.
+
 ## Step 2b (2026-12-08) - final=1 on the closing ping
 
 Real play of "Dhundhala" (Yashraj / Talwiinder, AnAs45V8CEg), not in this or

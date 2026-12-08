@@ -6373,9 +6373,24 @@ watch_connect_quiet() {
   fi
 
   # 2. Pairing window: the watch offers a pairing service only while the
-  #    code dialog is open. Reached when the connect above was refused or
-  #    absent (a new pair, or the device was removed on the watch).
-  pair_addr="$(mdns_wait_for pairing 8)"
+  #    code dialog is open (and the screen is on). Reached when the connect
+  #    above was refused or absent (a new pair, or the device was removed
+  #    on the watch).
+  pair_addr="$(mdns_wait_for pairing 4)"
+  if [ -z "$pair_addr" ] && [ -n "$addr" ]; then
+    # The watch answered mDNS (so it is awake) but refused adb: almost
+    # always an unpaired device. Give the dialog time to appear.
+    printf 'Waiting for the pairing dialog on the watch (open it now)…\n' >&2
+    pair_addr="$(mdns_wait_for pairing 12)"
+  fi
+  if [ -z "$pair_addr" ] && [ -t 0 ]; then
+    # mDNS missed it (dialog opened late, or the watch does not advertise):
+    # the IP:port is on the watch screen, so accept it by hand instead of
+    # failing with "nothing found".
+    printf 'Pairing address shown on the watch (ip:port, blank to skip): ' >&2
+    read -r pair_addr || pair_addr=""
+    pair_addr="$(printf '%s' "$pair_addr" | tr -d '[:space:]')"
+  fi
   if [ -n "$pair_addr" ]; then
     printf 'Pairing code shown on the watch (blank to cancel): ' >&2
     read -r code || code=""

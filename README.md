@@ -110,8 +110,9 @@ When this is enabled, the watch reports the true ExoPlayer position to the
 server, and the server registers the play and sends watch-time pings to
 YouTube with your existing account cookie.
 
-- **Off by default.** Server: `WEARSIC_SEND_HISTORY=1` (live) or
-  `WEARSIC_SEND_HISTORY=dry` (build and log the requests, send nothing).
+- **Off by default.** Server: `WEARSIC_SEND_HISTORY=1` (full), `start_only`
+  (register the play only, for a first history check), or `dry` (build and log
+  the requests, send nothing).
   Watch: Settings → "Listening sync".
 - Both gates must be on: the watch toggle controls event reporting, the
   server env decides whether anything is forwarded to YouTube.

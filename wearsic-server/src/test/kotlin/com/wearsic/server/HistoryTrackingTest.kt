@@ -9,6 +9,7 @@ import java.nio.file.Files
 import java.util.concurrent.CopyOnWriteArrayList
 import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.launch
 import kotlinx.coroutines.runBlocking
 import kotlin.test.Test
 import kotlin.test.assertEquals
@@ -43,14 +44,15 @@ class HistoryTrackingTest {
         var nowNs = 1_000_000_000L
         val queue = FileHistoryQueue(File(dir, "queue.jsonl"), cap = 50, ttlMs = 3_600_000)
         val sent = ArrayList<HistoryRequest>()
-        var sendResult: (HistoryRequest) -> HistorySendResult = { HistorySendResult(204) }
+        var sendResult: suspend (HistoryRequest) -> HistorySendResult = { HistorySendResult(204) }
         var resolved: PlaybackTrackingInfo? = tracking()
+        var resolveCalls: Int = 0
         val scope = CoroutineScope(Dispatchers.Unconfined)
         val service = HistoryTrackingService(
             config = config,
             queue = queue,
             scope = scope,
-            resolveTracking = { resolved },
+            resolveTracking = { resolveCalls++; resolved },
             send = { req -> sent += req; sendResult(req) },
             nowMs = { nowMs },
             nowNs = { nowNs },
@@ -70,6 +72,10 @@ class HistoryTrackingTest {
 
     private fun HistoryRequest.param(name: String): String? =
         params.firstOrNull { it.name == name }?.value
+
+    /** Watch-time pings that carry real media, without the closing marker. */
+    private fun Harness.watchtimeSegments() =
+        requests("watchtime").filter { it.param("st") != it.param("et") }
 
     // ------------------------------------------------------------------
     // cpn
@@ -109,24 +115,114 @@ class HistoryTrackingTest {
         h.tick(10); h.service.onProgress(vid, 80.0, "playing")
         h.service.onEnd(vid, 80.0, "skipped")
         h.drain()
-        val wt = h.requests("watchtime").last()
+        val wt = h.watchtimeSegments().last()
         assertEquals("0,70", wt.param("st"))
         assertEquals("10,80", wt.param("et"))
     }
 
     @Test
-    fun `seek back re-listen is its own segment, not dropped`() = runBlocking {
+    fun `seek back over a reported range adds no watch time`() = runBlocking {
         val h = Harness()
         h.service.onStart(vid, 100)
         h.tick(30); h.service.onProgress(vid, 30.0, "playing") // ping 0-30
         h.tick(1); h.service.onProgress(vid, 10.0, "playing")  // seek back
-        h.tick(15); h.service.onProgress(vid, 25.0, "playing")
+        h.tick(15); h.service.onProgress(vid, 25.0, "playing") // re-listen 10-25
         h.service.onEnd(vid, 25.0, "skipped")
+        h.drain()
+        // 10-25 is already inside the reported 0-30: reporting it again would
+        // inflate watch time.
+        val wt = h.watchtimeSegments()
+        assertEquals(1, wt.size)
+        assertEquals("0", wt[0].param("st")); assertEquals("30", wt[0].param("et"))
+    }
+
+    @Test
+    fun `cadence counts real played seconds, not server wall time`() = runBlocking {
+        val h = Harness()
+        h.service.onStart(vid, 100)
+        h.tick(19); h.service.onProgress(vid, 19.0, "playing")
+        h.drain()
+        assertTrue(h.requests("watchtime").isEmpty(), "19s of media must not ping yet")
+        h.tick(2); h.service.onProgress(vid, 21.0, "playing")
+        h.drain()
+        val wt = h.requests("watchtime").single()
+        assertEquals("0", wt.param("st")); assertEquals("21", wt.param("et"))
+    }
+
+    @Test
+    fun `buffering stall adds no played seconds`() = runBlocking {
+        val h = Harness()
+        h.service.onStart(vid, 100)
+        h.tick(10); h.service.onProgress(vid, 10.0, "playing")
+        h.tick(60); h.service.onProgress(vid, 10.0, "buffering") // 60s wall, 0s media
+        h.tick(1); h.service.onProgress(vid, 11.0, "playing")
+        h.drain()
+        // The 10s already played are flushed when buffering starts, but the
+        // 60s stall itself never becomes watch time.
+        val wt = h.requests("watchtime")
+        assertEquals(1, wt.size)
+        assertEquals("0", wt[0].param("st"))
+        assertEquals("10", wt[0].param("et"))
+    }
+
+    @Test
+    fun `start only mode registers the play and sends no watch time`() = runBlocking {
+        val h = Harness(config = HistoryConfig(mode = HistoryMode.START_ONLY))
+        h.service.onStart(vid, 100)
+        h.tick(30); h.service.onProgress(vid, 30.0, "playing")
+        h.service.onEnd(vid, 30.0, "skipped")
+        h.drain()
+        assertEquals(listOf("start"), h.sent.map { it.kind })
+    }
+
+    @Test
+    fun `feature off never resolves tracking or queues anything`() {
+        val h = Harness(config = HistoryConfig(mode = HistoryMode.OFF))
+        h.service.onStart(vid, 100)
+        h.service.onProgress(vid, 10.0, "playing")
+        h.service.onEnd(vid, 10.0, "stopped")
+        assertEquals(0, h.resolveCalls)
+        assertEquals(0, h.queue.count())
+    }
+
+    @Test
+    fun `a hanging tracking send never blocks the event API`() = runBlocking {
+        val h = Harness()
+        val entered = kotlinx.coroutines.CompletableDeferred<Unit>()
+        val gate = kotlinx.coroutines.CompletableDeferred<HistorySendResult>()
+        h.sendResult = { _: HistoryRequest -> entered.complete(Unit); gate.await() }
+        h.service.onStart(vid, 100)
+        val worker = launch(Dispatchers.Default) { h.service.processQueueOnce() }
+        entered.await() // the send is now hung inside the worker
+        val t0 = System.nanoTime()
+        h.service.onProgress(vid, 5.0, "playing")
+        h.service.onEnd(vid, 5.0, "skipped")
+        val status = h.service.status()
+        val elapsedMs = (System.nanoTime() - t0) / 1_000_000
+        assertTrue(elapsedMs < 500, "event API took ${elapsedMs}ms while a tracking send hung")
+        assertTrue(status.enabled)
+        gate.complete(HistorySendResult(204))
+        worker.join()
+    }
+
+    @Test
+    fun `periodic ping is final 0 and the closing ping is final 1 with real cmt`() = runBlocking {
+        val h = Harness()
+        h.service.onStart(vid, 100)
+        h.drain()
+        assertEquals("0", h.requests("start").single().param("final"))
+        h.tick(10); h.service.onProgress(vid, 10.0, "playing")
+        h.tick(10); h.service.onProgress(vid, 20.0, "playing")
+        h.service.onEnd(vid, 20.0, "skipped")
         h.drain()
         val wt = h.requests("watchtime")
         assertEquals(2, wt.size)
-        assertEquals("0", wt[0].param("st")); assertEquals("30", wt[0].param("et"))
-        assertEquals("10", wt[1].param("st")); assertEquals("25", wt[1].param("et"))
+        assertEquals("0", wt[0].param("final")); assertEquals("20", wt[0].param("cmt"))
+        assertEquals("1", wt[1].param("final")); assertEquals("20", wt[1].param("cmt"))
+        // Nothing new after the periodic ping: a zero-length marker, not a re-report.
+        assertEquals("20", wt[1].param("st")); assertEquals("20", wt[1].param("et"))
+        // rt is real elapsed seconds since the session started, not a guess.
+        assertEquals("20", wt[1].param("rt"))
     }
 
     @Test
@@ -169,7 +265,7 @@ class HistoryTrackingTest {
         h.tick(20); h.service.onProgress(vid, 20.0, "playing")
         h.service.onEnd(vid, 20.0, "skipped")
         h.drain()
-        val wt = h.requests("watchtime").last()
+        val wt = h.watchtimeSegments().last()
         assertEquals("0", wt.param("st"))
         assertEquals("20", wt.param("et"))
     }
@@ -190,7 +286,7 @@ class HistoryTrackingTest {
         assertTrue(second.accepted)
         assertEquals("no_session", second.reason)
         h.drain()
-        val wt = h.requests("watchtime").last()
+        val wt = h.watchtimeSegments().last()
         assertEquals("0", wt.param("st"))
         assertEquals("20", wt.param("et"))
     }
@@ -220,7 +316,7 @@ class HistoryTrackingTest {
         h.tick(61)
         h.service.sweepSessions()
         h.drain()
-        val wt = h.requests("watchtime").last()
+        val wt = h.watchtimeSegments().last()
         assertEquals("0", wt.param("st"))
         assertEquals("20", wt.param("et"))
         assertEquals(0, h.service.status().activeSessions)

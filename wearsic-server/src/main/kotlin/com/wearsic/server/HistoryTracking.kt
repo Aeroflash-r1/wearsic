@@ -62,13 +62,28 @@ data class HistoryStatus(
     val sent: Long,
     val failed: Long,
     val dropped: Long,
+    /** Last N tracking attempts, newest last. No URLs, no secrets. */
+    val recent: List<HistoryRecentEvent> = emptyList(),
+)
+
+/** One redacted tracking attempt for /history/status. */
+@Serializable
+data class HistoryRecentEvent(
+    /** start | watchtime | atr */
+    val kind: String,
+    /** HTTP status, "dry-run", "auth-expired", "timeout" or "error". */
+    val status: String,
+    val latencyMs: Long = 0,
+    val queueLen: Int = 0,
+    /** Short failure reason (never a URL or a token). */
+    val reason: String? = null,
 )
 
 // ---------------------------------------------------------------------------
 // Config
 // ---------------------------------------------------------------------------
 
-enum class HistoryMode { OFF, DRY, LIVE }
+enum class HistoryMode { OFF, DRY, LIVE, START_ONLY }
 
 data class HistoryConfig(
     val mode: HistoryMode = HistoryMode.OFF,
@@ -83,13 +98,19 @@ data class HistoryConfig(
 ) {
     val enabled: Boolean get() = mode != HistoryMode.OFF
     val dryRun: Boolean get() = mode == HistoryMode.DRY
+    /** Register the play but send no watch-time/ATR pings. */
+    val startOnly: Boolean get() = mode == HistoryMode.START_ONLY
 
     companion object {
-        /** WEARSIC_SEND_HISTORY: unset/0 = off, "dry" = dry-run, 1/true/live = live. */
+        /**
+         * WEARSIC_SEND_HISTORY: unset/0 = off, "dry" = build+log only,
+         * "start_only" = register the play only, 1/true/live = full reporting.
+         */
         fun fromEnv(value: String?): HistoryConfig {
             val mode = when (value?.trim()?.lowercase()) {
                 "1", "true", "yes", "on", "live" -> HistoryMode.LIVE
                 "dry" -> HistoryMode.DRY
+                "start_only", "start-only" -> HistoryMode.START_ONLY
                 else -> HistoryMode.OFF
             }
             return HistoryConfig(mode = mode)
@@ -144,55 +165,89 @@ internal object Cpn {
  */
 class PlayedRanges(private val maxSegments: Int = 500) {
     private data class Span(val from: Double, val to: Double)
-    private val spans = ArrayList<Span>()
-    private var reported = 0
+    private val pending = ArrayList<Span>()
+    private val reported = ArrayList<Span>()
 
     fun add(from: Double, to: Double) {
         if (to <= from) return
-        val last = spans.lastOrNull()
-        if (last != null && spans.size > reported && from <= last.to + 0.75) {
-            spans[spans.size - 1] = Span(last.from, max(last.to, to))
+        val last = pending.lastOrNull()
+        if (last != null && from <= last.to + 0.75) {
+            pending[pending.size - 1] = Span(last.from, max(last.to, to))
         } else {
-            spans.add(Span(from, to))
+            pending.add(Span(from, to))
         }
-        // Bound memory on a pathological session: forget the oldest spans
-        // (reported ones first, they can never be needed again).
-        while (spans.size > maxSegments) {
-            spans.removeAt(0)
-            if (reported > 0) reported--
-        }
+        if (pending.size > maxSegments) pending.removeAt(0)
     }
 
-    fun hasUnreported(): Boolean = reported < spans.size
+    /** Seconds accumulated since the last drain (upper bound; drain dedups). */
+    fun pendingSeconds(): Double = pending.sumOf { it.to - it.from }
 
-    /** Unreported segments as the st/et pair lists the API expects. Marks them reported. */
-    fun drainPairs(): Pair<List<Double>, List<Double>>? {
-        if (!hasUnreported()) return null
-        val fresh = spans.subList(reported, spans.size)
-        val st = fresh.map { round2(it.from) }
-        val et = fresh.map { round2(it.to) }
-        reported = spans.size
-        return st to et
+    fun hasUnreported(): Boolean = pending.isNotEmpty()
+
+    /**
+     * Pending listening that was not already reported, as st/et lists.
+     *
+     * New segments are subtracted from everything reported before, so
+     * re-listening to a range (seek back) adds no watch time - exactly the
+     * guarantee against inflated history. Returns null when everything
+     * pending is already covered.
+     */
+    fun drainPairs(minSegmentSec: Double = 1.0): Pair<List<Double>, List<Double>>? {
+        if (pending.isEmpty()) return null
+        val candidates = merge(pending)
+        pending.clear()
+        val fresh = candidates.flatMap { subtractReported(it) }
+            .filter { it.to - it.from >= minSegmentSec }
+        reported += fresh
+        if (reported.size > maxSegments * 4) {
+            val merged = merge(reported)
+            reported.clear()
+            reported += merged
+        }
+        if (fresh.isEmpty()) return null
+        return fresh.map { round2(it.from) } to fresh.map { round2(it.to) }
     }
 
-    /** Seconds of distinct media actually played so far. */
-    fun playedSeconds(): Double {
-        if (spans.isEmpty()) return 0.0
-        val sorted = spans.sortedBy { it.from }
-        var total = 0.0
-        var curFrom = sorted[0].from
-        var curTo = sorted[0].to
-        for (s in sorted.drop(1)) {
-            if (s.from <= curTo) {
-                curTo = max(curTo, s.to)
-            } else {
-                total += curTo - curFrom
-                curFrom = s.from
-                curTo = s.to
+    private fun subtractReported(segment: Span): List<Span> {
+        var remaining = listOf(segment)
+        for (covered in reported) {
+            remaining = remaining.flatMap { candidate ->
+                when {
+                    covered.to <= candidate.from || covered.from >= candidate.to -> listOf(candidate)
+                    covered.from <= candidate.from && covered.to >= candidate.to -> emptyList()
+                    covered.from <= candidate.from -> listOf(Span(covered.to, candidate.to))
+                    covered.to >= candidate.to -> listOf(Span(candidate.from, covered.from))
+                    else -> listOf(
+                        Span(candidate.from, covered.from),
+                        Span(covered.to, candidate.to),
+                    )
+                }
             }
         }
-        return total + (curTo - curFrom)
+        return remaining
     }
+
+    private fun merge(spans: List<Span>): List<Span> {
+        if (spans.isEmpty()) return emptyList()
+        val sorted = spans.sortedBy { it.from }
+        val out = ArrayList<Span>()
+        var from = sorted[0].from
+        var to = sorted[0].to
+        for (span in sorted.drop(1)) {
+            if (span.from <= to + 0.75) {
+                to = max(to, span.to)
+            } else {
+                out.add(Span(from, to))
+                from = span.from
+                to = span.to
+            }
+        }
+        out.add(Span(from, to))
+        return out
+    }
+
+    /** Seconds of distinct media listened to so far. */
+    fun playedSeconds(): Double = merge(reported + pending).sumOf { it.to - it.from }
 
     private fun round2(v: Double): Double = kotlin.math.round(v * 100.0) / 100.0
 }
@@ -369,7 +424,7 @@ class HistoryTrackingService(
     private val nowMs: () -> Long = System::currentTimeMillis,
     private val nowNs: () -> Long = System::nanoTime,
 ) {
-    private class Session(val videoId: String, val cpn: String, startedAtNs: Long) {
+    private class Session(val videoId: String, val cpn: String, val startedAtNs: Long) {
         var lengthSec: Int = 0
         val ranges = PlayedRanges()
         var tracking: PlaybackTrackingInfo? = null
@@ -379,7 +434,8 @@ class HistoryTrackingService(
         var lastPosSec: Double = 0.0
         var lastEventNs: Long = startedAtNs
         var playing: Boolean = true
-        var lastPingNs: Long = 0L
+        /** False until the first real position is known (lazy-adopted session). */
+        var anchored: Boolean = false
         var finalized: Boolean = false
         var finalReason: String? = null
     }
@@ -392,6 +448,16 @@ class HistoryTrackingService(
     @Volatile private var authExpired: Boolean = false
     @Volatile private var authExpiredCookieHash: String? = null
 
+    private val recentLock = Any()
+    private val recent = ArrayDeque<HistoryRecentEvent>()
+
+    private fun recordRecent(event: HistoryRecentEvent) {
+        synchronized(recentLock) {
+            recent.addLast(event)
+            while (recent.size > RECENT_MAX) recent.removeFirst()
+        }
+    }
+
     val enabled: Boolean get() = config.enabled
 
     // ------------------------------------------------------------------
@@ -401,7 +467,7 @@ class HistoryTrackingService(
     fun onStart(videoId: String, lengthSec: Int): HistoryEventAck {
         if (!config.enabled) return HistoryEventAck(false, "disabled")
         if (!YoutubeGateway.VIDEO_ID_RE.matches(videoId)) return HistoryEventAck(false, "invalid_video")
-        val session = sessions.computeIfAbsent(videoId) { Session(videoId, Cpn.generate(), nowNs()) }
+        val session = sessionFor(videoId, fromStart = true)
         synchronized(session) {
             if (lengthSec > 0) session.lengthSec = lengthSec
             session.lastEventNs = nowNs()
@@ -416,7 +482,7 @@ class HistoryTrackingService(
         if (!YoutubeGateway.VIDEO_ID_RE.matches(videoId)) return HistoryEventAck(false, "invalid_video")
         // Out-of-order / post-restart progress: adopt it as a session rather
         // than dropping real data. A later start only fills in the length.
-        val session = sessions.computeIfAbsent(videoId) { Session(videoId, Cpn.generate(), nowNs()) }
+        val session = sessionFor(videoId, fromStart = false)
         synchronized(session) {
             accountLocked(session, positionSec, state)
             // A pause/seek flushes what was really played; playing pings on cadence.
@@ -470,11 +536,18 @@ class HistoryTrackingService(
         sent = sent.get(),
         failed = failed.get(),
         dropped = dropped.get(),
+        recent = synchronized(recentLock) { recent.toList() },
     )
 
     // ------------------------------------------------------------------
     // Session accounting
     // ------------------------------------------------------------------
+
+    private fun sessionFor(videoId: String, fromStart: Boolean): Session {
+        sessions[videoId]?.let { return it }
+        val fresh = Session(videoId, Cpn.generate(), nowNs()).also { it.anchored = fromStart }
+        return sessions.putIfAbsent(videoId, fresh) ?: fresh
+    }
 
     /**
      * Folds one real position into the session's played ranges.
@@ -489,6 +562,15 @@ class HistoryTrackingService(
         val elapsedSec = (now - session.lastEventNs) / 1_000_000_000.0
         val pos = positionSec.coerceAtLeast(0.0)
         val playingNow = state == "playing"
+        if (!session.anchored) {
+            // Adopted from a progress event after a restart: the first position
+            // is an anchor, never a played range from byte 0.
+            session.anchored = true
+            session.lastPosSec = pos
+            session.lastEventNs = now
+            session.playing = playingNow
+            return
+        }
         val delta = pos - session.lastPosSec
         if (session.playing && delta > 0 && delta <= elapsedSec * 1.5 + 3.0) {
             session.ranges.add(session.lastPosSec, pos)
@@ -498,14 +580,19 @@ class HistoryTrackingService(
         session.playing = playingNow
     }
 
+    /**
+     * Cadence is driven by REAL played media seconds accumulated from the
+     * watch's progress events - never by server wall time - so a pause, a
+     * buffering stall or a seek can neither trigger nor inflate a ping.
+     * [force] is used for pause/seek/end, where the reference also flushes.
+     */
     private fun maybeQueueWatchtimeLocked(session: Session, force: Boolean) {
+        if (config.startOnly) return
         val tracking = session.tracking ?: return
         if (!session.ranges.hasUnreported()) return
-        val now = nowNs()
-        if (!force && (now - session.lastPingNs) / 1_000_000_000.0 < config.pingIntervalSec) return
+        if (!force && session.ranges.pendingSeconds() < config.pingIntervalSec) return
         val pairs = session.ranges.drainPairs() ?: return
-        session.lastPingNs = now
-        enqueueWatchtime(session, tracking, pairs.first, pairs.second)
+        enqueueWatchtime(session, tracking, pairs.first, pairs.second, final = false)
         if (!session.atrQueued && tracking.atrUrl != null) {
             session.atrQueued = true
             // ATR goes after the first watch-time ping, like the reference.
@@ -520,15 +607,21 @@ class HistoryTrackingService(
     }
 
     private fun queueFinalLocked(session: Session) {
+        if (config.startOnly) return
         val tracking = session.tracking ?: return
         val length = session.lengthSec
         val completed = session.finalReason == "completed" ||
             (length > 0 && session.lastPosSec >= length - 2.0)
         if (completed && length > 0) {
             // The reference sends st=len&et=len on a completed play.
-            enqueueWatchtime(session, tracking, listOf(length.toDouble()), listOf(length.toDouble()))
+            enqueueWatchtime(session, tracking, listOf(length.toDouble()), listOf(length.toDouble()), final = true)
         } else {
-            maybeQueueWatchtimeLocked(session, force = true)
+            // Same as Metrolist's finish: the closing ping is always sent.
+            // When everything was already reported it is a zero-length
+            // marker at the real position (no inflated watch time).
+            val pairs = session.ranges.drainPairs()
+                ?: (listOf(session.lastPosSec) to listOf(session.lastPosSec))
+            enqueueWatchtime(session, tracking, pairs.first, pairs.second, final = true)
         }
     }
 
@@ -558,6 +651,9 @@ class HistoryTrackingService(
                             HistoryParam("ver", "2"),
                             HistoryParam("c", "WEB_REMIX"),
                             HistoryParam("cpn", session.cpn),
+                            HistoryParam("cmt", fmt(session.lastPosSec)),
+                            HistoryParam("rt", fmt((nowNs() - session.startedAtNs) / 1e9)),
+                            HistoryParam("final", "0"),
                         ),
                         videoId = session.videoId, cpn = session.cpn, createdAtMs = nowMs(),
                     )
@@ -572,6 +668,7 @@ class HistoryTrackingService(
         tracking: PlaybackTrackingInfo,
         st: List<Double>,
         et: List<Double>,
+        final: Boolean,
     ) {
         if (st.isEmpty() || st.size != et.size) return
         enqueue(
@@ -583,6 +680,13 @@ class HistoryTrackingService(
                     HistoryParam("cpn", session.cpn),
                     HistoryParam("st", st.joinToString(",") { fmt(it) }),
                     HistoryParam("et", et.joinToString(",") { fmt(it) }),
+                    // Real values, same client params as Metrolist/innertubex:
+                    // cmt = media position now, rt = real seconds since start,
+                    // final = 1 only on the closing ping. `len` is already in
+                    // the tracking URL from the player response.
+                    HistoryParam("cmt", fmt(session.lastPosSec)),
+                    HistoryParam("rt", fmt((nowNs() - session.startedAtNs) / 1e9)),
+                    HistoryParam("final", if (final) "1" else "0"),
                 ),
                 videoId = session.videoId, cpn = session.cpn, createdAtMs = nowMs(),
             )
@@ -634,6 +738,7 @@ class HistoryTrackingService(
         val req = item.request
         if (config.dryRun) {
             logRedacted(req, status = "dry-run", ms = 0, queueLen = queue.count())
+            recordRecent(HistoryRecentEvent(req.kind, "dry-run", 0, queue.count()))
             queue.remove(item.id)
             return true
         }
@@ -649,12 +754,16 @@ class HistoryTrackingService(
                 queue.remove(item.id)
                 sent.incrementAndGet()
                 logRedacted(req, status = result.status.toString(), ms = ms, queueLen = queue.count())
+                recordRecent(HistoryRecentEvent(req.kind, result.status.toString(), ms, queue.count()))
             }
             result.authExpired -> {
                 authExpired = true
                 authExpiredCookieHash = currentCookieHash()
                 failed.incrementAndGet()
                 queue.retry(item.id, nowMs() + 60_000, "auth expired")
+                recordRecent(
+                    HistoryRecentEvent(req.kind, "auth-expired", ms, queue.count(), "cookie rejected (HTTP ${result.status})"),
+                )
                 historyLog.warn(
                     "history auth expired (HTTP {}); pausing sends until the cookie changes. queue={}",
                     result.status, queue.count(),
@@ -664,6 +773,9 @@ class HistoryTrackingService(
                 failed.incrementAndGet()
                 val backoff = min(15 * 60_000L, 2_000L * (1L shl (item.attempts + 1)))
                 queue.retry(item.id, nowMs() + backoff, "http ${result.status}")
+                recordRecent(
+                    HistoryRecentEvent(req.kind, result.status.toString(), ms, queue.count(), "retry in ${backoff}ms"),
+                )
                 historyLog.info(
                     "history retry {} in {}ms (HTTP {}, attempts {}/{}) queue={}",
                     req.kind, backoff, result.status, item.attempts + 1, config.maxAttempts, queue.count(),
@@ -672,6 +784,9 @@ class HistoryTrackingService(
             else -> {
                 queue.remove(item.id)
                 dropped.incrementAndGet()
+                recordRecent(
+                    HistoryRecentEvent(req.kind, result.status.toString(), ms, queue.count(), "dropped"),
+                )
                 historyLog.warn(
                     "history dropped {} after {} attempt(s): HTTP {} queue={}",
                     req.kind, item.attempts + 1, result.status, queue.count(),
@@ -703,6 +818,9 @@ class HistoryTrackingService(
     }
 
     companion object {
+        /** How many recent attempts /history/status keeps. */
+        const val RECENT_MAX = 20
+
         internal fun sha256Short(value: String): String =
             MessageDigest.getInstance("SHA-256").digest(value.toByteArray())
                 .take(8).joinToString("") { "%02x".format(it) }

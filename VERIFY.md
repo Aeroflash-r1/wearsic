@@ -1,116 +1,123 @@
 # VERIFY.md — real-account verification of listening-history reporting
 
-This page is both the result of the verification I could run here and the
-exact procedure to finish it on a device that can actually play a song.
+This page is both the result of the verification run in this environment and the
+exact procedure to finish it on a watch that can actually play a song.
 
-**Status in this environment: NOT fully verified.** The agent runs on the
-server phone inside proot/Termux: no watch is connected over adb, and there
-is no audio output device, so a *real* play cannot be produced. Sending a
-play ping without playback would be fake data, which the feature explicitly
-never does. What WAS verified is listed at the bottom.
+**Status here: NOT fully verified.** The agent runs on the server phone inside
+proot/Termux: no watch is connected over adb and there is no audio output device,
+so a *real* play cannot be produced. Sending a play ping without playback would be
+fake data, which this feature never does (hard rule). What WAS verified is at the
+bottom.
 
 ## Prerequisites
 
-1. The server runs a build with this feature and the real YouTube Music
-   cookie is configured (`wearsic cookies` or Settings → Account).
-2. The watch app is installed and connected to the server.
-3. History is enabled on both sides:
-   - server `.env`: `WEARSIC_SEND_HISTORY=1` (use `dry` for step 0), then restart
-   - watch: Settings → "Listening sync" → On
+1. Server runs a build with this feature; the real YouTube Music cookie is set
+   (`wearsic cookies` or Settings → Account).
+2. Watch app installed and connected; Settings → "Listening sync" → On.
+3. The server env decides what is forwarded; restart the engine after changing it.
 
-## 0. Dry run (safe, nothing reaches YouTube)
-
-With `WEARSIC_SEND_HISTORY=dry`, play any song for ~30 s. In the server log:
-
-```
-history start host=music.youtube.com pathLen=... params=[ver,c,cpn] status=dry-run
-history watchtime host=... params=[ver,c,cpn,st,et] status=dry-run
-```
-
-No request leaves the server. This proves the tracking URLs resolved and the
-parameters were built.
-
-## 1. One full song, real send
-
-With `WEARSIC_SEND_HISTORY=1`, play one song to the end. Then:
+## Reading `/history/status`
 
 ```bash
-# queue/status counters (authenticated like the rest of the API)
-curl -s -H "X-Wearsic-Key: $WEARSIC_API_KEY" http://127.0.0.1:8080/history/status
+curl -s -H "X-Wearsic-Key: $WEARSIC_API_KEY" http://<server>:8080/history/status
 ```
 
-Expected: `activeSessions` back to 0, `sent` increased, `authExpired=false`,
-and a log line per request with its HTTP status (204 = accepted):
-
+```json
+{
+  "enabled": true, "mode": "live", "authExpired": false,
+  "activeSessions": 1, "queued": 0, "sent": 3, "failed": 0, "dropped": 0,
+  "recent": [
+    {"kind": "start",    "status": "204", "latencyMs": 210, "queueLen": 0},
+    {"kind": "watchtime","status": "204", "latencyMs": 180, "queueLen": 0},
+    {"kind": "watchtime","status": "204", "latencyMs": 175, "queueLen": 0}
+  ]
+}
 ```
-history start   host=music.youtube.com pathLen=... params=[ver,c,cpn] status=204 ms=...
-history watchtime ... params=[ver,c,cpn,st,et] status=204
-history watchtime ... params=[ver,c,cpn,st,et] status=204
-```
 
-Then open <https://music.youtube.com/history> on another device and look for
-the song. Allow a few minutes. Alternatively, the server can browse the
-account history with the same cookie (`FEmusic_history`); check for the
-videoId there.
+`recent` keeps the last 20 attempts (newest last): kind, HTTP status (or
+`dry-run` / `auth-expired` / `timeout` / `error`), latency, queue length and a short
+reason. It never contains URLs, cookies or tokens.
 
-## 2. Skip at ~20 s
+## Step 0 — start-only (confirm the song appears before watch time)
 
-Start a song, skip at ~20 s. Expect one watchtime ping with a short `st`/`et`
-range (e.g. `st=0&et=20`) and no full-length ping. The song must appear as a
-partial listen, with no error in the log.
+1. Server `.env`: `WEARSIC_SEND_HISTORY=start_only`, restart.
+2. Play one song on the watch for ~30 s.
+3. `history/status` → `"mode": "start_only"` and one `{"kind":"start","status":"204"}`
+   in `recent`. No `watchtime` entries.
+4. Open <https://music.youtube.com/history> on another device. The song should
+   appear within a few minutes.
 
-## 3. Feature off sends nothing
+If it does not, stop and use the diagnosis order at the bottom.
 
-Set `WEARSIC_SEND_HISTORY=0` (or toggle the watch setting off), restart, play
-a song. Expect zero `history` request lines and an unchanged `sent` counter.
+## Step 1 — full mode (watch time)
 
-## 4. Server stops mid-song
+1. `.env`: `WEARSIC_SEND_HISTORY=1`, restart.
+2. Play a song for at least 60 s (keep it playing).
+3. `history/status` → `start` 204, then `watchtime` 204 entries roughly every 20 s
+   of *real played media* (pauses and buffering do not produce pings).
+4. Server log (redacted names only):
+   ```
+   history start    host=music.youtube.com pathLen=… params=[ver,c,cpn,cmt,rt,final] status=204
+   history watchtime host=… params=[ver,c,cpn,st,et,cmt,rt,final] status=204
+   history atr      host=… params=[cpn] status=204
+   ```
 
-Kill the server while a song plays. Expect either a final ping queued before
-exit, or the queue file keeping the pending events for the next start
-(`<state>/history-queue.jsonl`). After restart, `/history/status` must show no
-stuck session (`activeSessions=0` after the 120 s watchdog at the latest).
+## Step 2 — skip test
 
-## 5. If history does NOT update, check in this order
+Play ~25 s and skip to the next song. Expected in `recent`: a `watchtime` 204 with
+`st=0&et≈25` and `final=1`, and no full-length ping. No errors.
 
-1. Watch history is not paused/cleared on the account
+## Step 3 — feature off sends nothing
+
+Set `WEARSIC_SEND_HISTORY=0` (or toggle the watch setting off), restart, play a song.
+`history/status` shows `"enabled": false`; `sent` does not change; no `history`
+request lines.
+
+## Step 4 — server stops mid-song
+
+Kill the engine while a song plays. Either a final ping was queued before exit, or
+the pending events survive in `<state>/history-queue.jsonl`. After restart,
+`activeSessions` must return to 0 (the 120 s watchdog at the latest) with no stuck
+session.
+
+## If history does NOT update, check in this order
+
+1. Watch history paused/cleared on the account
    (<https://myactivity.google.com/product/youtube>).
-2. The player response carried `playbackTracking` (the log says
-   `history resolve failed` if not).
-3. The cookie is valid (`/api/account/status` → connected) and SAPISIDHASH is
-   accepted (a 401/403 sets `authExpired=true` and pauses sends).
-4. Parameters differ from the reference: compare the logged parameter NAMES
-   (`ver,c,cpn,st,et`) with STUDY.md.
-5. The cpn is constant for the whole play (16 URL-safe chars) and never
-   regenerated between pings.
+2. The player response carried `playbackTracking` (log: `history resolve failed`).
+3. Cookie valid (`/api/account/status` → connected) and SAPISIDHASH accepted
+   (`authExpired: true` means a 401/403 and sends are paused until the cookie changes).
+4. Parameter names differ from the reference (`ver,c,cpn,st,et,cmt,rt,final`; `len`
+   is already in the tracking URL).
+5. `cpn` is constant for the whole play (16 URL-safe chars).
 
-## 6. Recommendations over time
+## Recommendations over time
 
-Immediate verification is impossible: recommendations adapt over days. To
-observe it: watch the Home feed, "Listen again", "Mixed for you" and radio
-seeds before/after a week of normal listening, and compare which artists
-appear. Keep the feature on for the comparison.
+Immediate verification is impossible: recommendations adapt over days. Watch the
+Home feed, "Listen again", "Mixed for you" and radio seeds before/after a week of
+normal listening with the feature on.
 
 ---
 
-## What was actually verified here
+## What was verified in this environment
 
-- Protocol grounded in real source: SimpMusic (`core` pinned commit) and
-  ytmusicapi's `add_history_item` (see STUDY.md).
-- Live with the real account: the authenticated VISIONOS player response
-  contains `playbackTracking.videostatsPlaybackUrl`,
-  `videostatsWatchtimeUrl` and `atrUrl` (host `s.youtube.com`, no cpn bound;
-  the client adds `ver=2&c=WEB_REMIX&cpn=`).
-- Unit + integration tests: cpn, played ranges (normal/seek/back/pause),
-  completed vs skipped pings, queue persistence/cap/TTL, duplicate and
-  out-of-order events, auth expiry, dry-run, and an exact wire-request test
-  against a local recording endpoint (method, all query params, auth headers).
-- Dry-run through the real server with real tracking URLs (see the final
-  summary) — nothing was sent to YouTube.
+- Protocol grounded in three real implementations: SimpMusic (`core` pinned commit),
+  ytmusicapi `add_history_item`, Metrolist + innertubex (`registerPlayback` /
+  `registerWatchtime`, params `ver,c,cpn,st,et,cmt,rt,final,fmt`).
+- Live with the real account: the authenticated VISIONOS player response contains
+  `playbackTracking.videostatsPlaybackUrl`, `videostatsWatchtimeUrl` and `atrUrl`
+  (host `s.youtube.com`, `len` already present, no `cpn`; the client adds it).
+- Unit + integration tests: cpn, real played ranges (normal/seek/seek-back/pause/
+  buffering), dedup against already-reported ranges, completed vs skipped final
+  pings, `final=0/1`, `cmt`/`rt`, queue persistence/cap/TTL, duplicates,
+  out-of-order, auth expiry, dry-run, start-only, a hanging send that never blocks
+  the event API, and an exact wire-request test against a local recording endpoint.
+- Feature off: no tracking resolve and no queue writes (tested).
+- Dry run through the real server with real tracking URLs (nothing sent to YouTube).
 
 ## What was NOT verified
 
-- A real play reaching YouTube and appearing in the account's history
-  (no watch/adb and no audio output in this environment).
-- Watch-time acceptance by YouTube's servers beyond the mocked 204.
-- Whether recommendations actually change (cannot be verified immediately).
+- A real play reaching YouTube and appearing in the account's history (no watch/adb,
+  no audio output here).
+- Watch-time acceptance by YouTube beyond the mocked 204.
+- Whether recommendations change (cannot be verified immediately).

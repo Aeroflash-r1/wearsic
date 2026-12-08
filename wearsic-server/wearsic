@@ -6361,9 +6361,21 @@ watch_connect_quiet() {
     # without mDNS (Termux), where nothing could rediscover it.
   fi
 
-  # Pairing window: the watch offers a pairing service only while the code
-  # dialog is open. Pair it, then the connect service becomes available.
-  pair_addr="$(mdns_wait_for pairing 6)"
+  # 1. A usable connect service: fast path when the watch is already paired.
+  addr="$(mdns_wait_for connect 4)"
+  if [ -n "$addr" ] && adb connect "$addr" >/dev/null 2>&1; then
+    sleep 1
+    if adb devices 2>/dev/null | awk 'NR > 1 && $2 == "device" { found=1 } END { exit !found }'; then
+      mkdir -p "$(dirname "$last_file")" 2>/dev/null || true
+      printf '%s\n' "$addr" > "$last_file" 2>/dev/null || true
+      return 0
+    fi
+  fi
+
+  # 2. Pairing window: the watch offers a pairing service only while the
+  #    code dialog is open. Reached when the connect above was refused or
+  #    absent (a new pair, or the device was removed on the watch).
+  pair_addr="$(mdns_wait_for pairing 8)"
   if [ -n "$pair_addr" ]; then
     printf 'Pairing code shown on the watch (blank to cancel): ' >&2
     read -r code || code=""
@@ -6372,7 +6384,8 @@ watch_connect_quiet() {
     sleep 2
   fi
 
-  addr="$(mdns_wait_for connect 12)"
+  # 3. Connect again (the port can change right after pairing).
+  addr="$(mdns_wait_for connect 8)"
   [ -n "$addr" ] || return 1
   adb connect "$addr" >/dev/null 2>&1 || return 1
   mkdir -p "$(dirname "$last_file")" 2>/dev/null || true

@@ -755,6 +755,23 @@ class LibraryViewModel(application: Application) : AndroidViewModel(application)
     private var _recommendationsRefreshNonce = 0
 
     /**
+     * Every track id this session has already shown in "Made for you". A
+     * refresh excludes them, so pressing refresh cannot hand back the same
+     * list (the engine's candidate pool is finite and its ranking stable).
+     */
+    private val recommendationsShown = mutableSetOf<String>()
+
+    /**
+     * Load "Made for you" only when there is nothing to show. Opening the
+     * screen used to force a full rebuild every time, which read as endless
+     * loading for the same list; the explicit refresh button still forces one.
+     */
+    fun ensureRecommendations() {
+        if (_recommendationsState.value.tracks.isNotEmpty()) return
+        refreshRecommendations()
+    }
+
+    /**
      * Heuristic genre/vibe hints from listening history. Used to bias both
      * the recommendations and AI playlist builds — never the sole signal.
      */
@@ -814,12 +831,15 @@ class LibraryViewModel(application: Application) : AndroidViewModel(application)
                 .sortedByDescending { it.value.size }
                 .take(5)
                 .map { it.value.first().artist.trim() }
-            val exclude = favs.map { it.id }.toList()
+            // Exclude what this session already showed: without it a refresh
+            // rebuilt the same ranked list from the same finite pool.
+            val exclude = (favs.map { it.id } + recommendationsShown).distinct()
             val genres = listeningGenres()
             val result = musicRepository.getRecommendations(
                 seeds, artists, exclude, refreshNonce = _recommendationsRefreshNonce, genres = genres
             )
             result.onSuccess { tracks ->
+                recommendationsShown += tracks.map { it.id }
                 _recommendationsState.value = RecommendationsUiState(tracks = tracks)
             }.onFailure { err ->
                 _recommendationsState.value = RecommendationsUiState(
@@ -855,12 +875,13 @@ class LibraryViewModel(application: Application) : AndroidViewModel(application)
             // candidate pool is finite, so asking for a bigger top-N returned
             // the SAME songs and "Show more" appended nothing. Excluding the
             // loaded ids makes the server hand back the NEXT unseen picks.
-            val exclude = favs.map { it.id } + current.tracks.map { it.id }
+            val exclude = (favs.map { it.id } + current.tracks.map { it.id } + recommendationsShown).distinct()
             val result = musicRepository.getRecommendations(
-                seeds, artists, exclude, limit = 20, genres = listeningGenres()
+                seeds, artists, exclude, limit = 25, genres = listeningGenres()
             )
             result.onSuccess { more ->
                 val fresh = more.filterNot { t -> current.tracks.any { it.id == t.id } }
+                recommendationsShown += fresh.map { it.id }
                 _recommendationsState.update {
                     it.copy(tracks = it.tracks + fresh, isLoading = false, errorMessage = null)
                 }

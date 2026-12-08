@@ -77,6 +77,32 @@ class RecommendationEngineTest {
     }
 
     @Test
+    fun `engine tops up a short related pool with one taste search`() = runBlocking {
+        val base = FakeGateway()
+        val gateway = object : YoutubeMetadataClient by base {
+            override suspend fun search(query: String): List<TrackDto> = listOf(
+                TrackDto("s1", "Extra One", "ArtistA"),
+                TrackDto("a1", "Alpha One", "ArtistA"), // already in the pool
+            )
+        }
+        val engine = RecommendationEngine(gateway)
+
+        val result = engine.build(
+            RecommendationEngine.Seeds(
+                trackIds = listOf("seed1"),
+                artists = setOf("ArtistA"),
+                exclude = setOf("a2"),
+            ),
+            limit = 5,
+        )
+
+        // Related gave a1 + b1 (a2 excluded); the search added s1 and the
+        // duplicate a1 was ignored. Never more than the requested limit.
+        assertEquals(listOf("a1", "b1", "s1"), result.map { it.videoId }.sorted())
+        assertEquals(3, result.size)
+    }
+
+    @Test
     fun `engine excludes known tracks`() = runBlocking {
         val engine = RecommendationEngine(FakeGateway())
         val result = engine.build(

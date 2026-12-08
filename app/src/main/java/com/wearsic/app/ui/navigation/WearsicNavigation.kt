@@ -323,7 +323,7 @@ fun WearsicApp(
                                     onOpenFavorites = { navController.navigate(Screen.Favorites.route) },
                                     onOpenArtists = { navController.navigate(Screen.Artists.route) },
                                     onOpenRecommendations = {
-                                        libraryVM.refreshRecommendations()
+                                        libraryVM.ensureRecommendations()
                                         navController.navigate(Screen.MadeForYou.route)
                                     },
                                     onOpenSettings = { navController.navigate(Screen.Settings.route) },

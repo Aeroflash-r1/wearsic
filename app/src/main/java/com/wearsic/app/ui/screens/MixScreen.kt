@@ -186,10 +186,11 @@ fun MixScreen(
                     ) {
                         pair.forEach { mix ->
                             WearsicAlbumTile(
-                                // Only the "Mix · Artist" line: the leading
-                                // song name of a radio card is noise next to
-                                // the mix name the user picks by.
-                                title = mix.subtitle ?: mix.title,
+                                // Title is the mix NAME ("My Supermix", …) with
+                                // the artist line under it, like the YT Music
+                                // app; the old code showed only the subtitle.
+                                title = mix.title,
+                                subtitle = mix.subtitle,
                                 artworkUrl = mix.thumbnailUrl,
                                 onClick = { onOpenMix(mix.id) },
                                 modifier = Modifier.weight(1f),

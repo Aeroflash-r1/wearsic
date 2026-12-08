@@ -706,8 +706,11 @@ class WearsicHttpApiClient(
     override suspend fun getAccountLiked(baseUrl: String, limit: Int): Result<List<TrackDto>> =
         accountTracks(baseUrl, "/api/account/liked?limit=${limit.coerceIn(1, 100)}")
 
-    override suspend fun getAccountHome(baseUrl: String, limit: Int): Result<List<TrackDto>> =
-        accountTracks(baseUrl, "/api/account/home?limit=${limit.coerceIn(1, 100)}")
+    override suspend fun getAccountHome(baseUrl: String, limit: Int, refresh: Boolean): Result<List<TrackDto>> =
+        accountTracks(
+            baseUrl,
+            "/api/account/home?limit=${limit.coerceIn(1, 100)}" + if (refresh) "&refresh=1" else "",
+        )
 
     override suspend fun getAccountMixes(baseUrl: String, limit: Int): Result<List<AccountMixDto>> =
         accountCall(baseUrl, "/api/account/mixes?limit=${limit.coerceIn(1, 30)}") { body ->

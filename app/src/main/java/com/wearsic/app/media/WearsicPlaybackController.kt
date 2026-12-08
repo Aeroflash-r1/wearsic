@@ -67,12 +67,14 @@ class WearsicPlaybackController(
     private var lastPreviousTapTimeMs = 0L
     private var pendingPreviousTap = false
     private var lastTrackIndex = -1
+    private var stallWatchdogJob: Job? = null
+    private var stallRetries = 0
 
     /**
      * Last stable playback snapshot (index, id, position, duration) seen
-     * while playing — the evidence for the early-end guard in
-     * onMediaItemTransition. Position updates every state emission, so this
-     * lags reality by at most one tick (~2s): plenty for a 15s threshold.
+     * while playing. The early-end guard now takes its POSITION from the
+     * player's exact PositionInfo; this snapshot is only a duration fallback
+     * (keyed by id) and the source for the UI's progress.
      */
     private var lastStable = Quad(-1, "", 0L, 0L)
 
@@ -91,6 +93,18 @@ class WearsicPlaybackController(
         private const val MAX_RECONNECT_ATTEMPTS = 5
         private const val MAX_PLAYBACK_RETRIES = 3
         private const val PREVIOUS_DOUBLE_TAP_WINDOW_MS = 1500L
+
+        /**
+         * A buffering player whose position has not moved for this long is
+         * wedged (half-open socket, dead CDN connection) rather than merely
+         * slow: its own read timeout is 60s, so without this the watch sits
+         * silent for a minute. Re-issuing prepare/play opens a fresh request
+         * at the same position.
+         */
+        private const val STALL_TIMEOUT_MS = 25_000L
+
+        /** Bounded so a genuinely dead stream cannot loop forever. */
+        private const val MAX_STALL_RETRIES = 2
 
         /**
          * Bound on how long storage code waits for the session connection
@@ -153,6 +167,15 @@ class WearsicPlaybackController(
          * (fresh HTTP request; throttle windows are seconds-long) instead
          * of skipping. Second early end falls through to the normal path.
          *
+         * Uses [onPositionDiscontinuity]'s OLD PositionInfo instead of the
+         * periodic UI snapshot: that snapshot only advances while the player
+         * is audibly playing, so with the screen off (doze), during a long
+         * buffer, or at a crossfade hand-off it could lag tens of seconds
+         * behind. A stale position at a NORMAL song end made this guard pull
+         * the finished song back and replay it from 0:00 right after the next
+         * one had started ("next song plays 1 second, then the old one
+         * restarts"). PositionInfo is exact and reported by the player itself.
+         *
          * The finished track always STAYS in the queue (it is never removed):
          * Previous keeps working — a song that just finished is still one
          * double-tap away — and the queue shows the playback history, like
@@ -160,14 +183,32 @@ class WearsicPlaybackController(
          * an unrelated/restarted song because the previous item had already
          * vanished from the timeline.
          */
-        override fun onMediaItemTransition(mediaItem: MediaItem?, reason: Int) {
-            if (reason != Player.MEDIA_ITEM_TRANSITION_REASON_AUTO) return
+        override fun onPositionDiscontinuity(
+            oldPosition: Player.PositionInfo,
+            newPosition: Player.PositionInfo,
+            reason: Int,
+        ) {
+            if (reason != Player.DISCONTINUITY_REASON_AUTO_TRANSITION) return
+            // A new item starts with a fresh stall budget.
+            stallRetries = 0
             val controller = mediaController ?: return
-            val (prevIndex, prevId, prevPos, prevDur) = lastStable
-            if (prevIndex < 0 || prevId.isBlank()) return
+            val prevIndex = oldPosition.mediaItemIndex
+            val prevId = oldPosition.mediaItem?.mediaId.orEmpty()
+            if (prevId.isBlank() || prevIndex < 0 || prevIndex >= controller.mediaItemCount) return
+            val prevPos = oldPosition.positionMs.coerceAtLeast(0L)
+            // Never "replay" something that barely started: a player hand-off
+            // (crossfade swaps the session player) can report the incoming
+            // item at 0, and that is not a truncated stream.
+            if (prevPos < 5_000L) return
+            if (prevId == newPosition.mediaItem?.mediaId.orEmpty()) return
+            // Duration: the queue's own metadata when known, else the last
+            // snapshot for THE SAME item (a duration never shrinks, so even a
+            // stale snapshot is safe as a length source).
+            val queueDur = _uiState.value.playlist.getOrNull(prevIndex)?.durationMs ?: 0L
+            val snapshotDur = lastStable.takeIf { it.id == prevId }?.dur ?: 0L
+            val prevDur = maxOf(queueDur, snapshotDur)
 
             if (autoTransitionAction(prevDur, prevPos, prevId, earlyEndRetried) != AutoTransitionAction.RETRY_ONCE) return
-            if (prevIndex >= controller.mediaItemCount) return
             controller.seekTo(prevIndex, 0L)
             controller.prepare()
             controller.play()
@@ -448,6 +489,9 @@ class WearsicPlaybackController(
             // every collector recompose, which burns battery on the watch.
             if (next != current) next else current
         }
+        // Wedged-buffer watchdog: buffering with a frozen position is not a
+        // slow network, it is a dead request. See STALL_TIMEOUT_MS.
+        if (isBuffering) armStallWatchdog(currentPos)
         // Snapshot for the early-end guard while genuinely progressing.
         if (isPlaying && currentPos > 0) {
             val id = if (currentIdx in activePlaylist.indices) {
@@ -456,6 +500,37 @@ class WearsicPlaybackController(
                 currentMediaItem?.mediaId.orEmpty()
             }
             lastStable = Quad(currentIdx, id, currentPos, duration)
+        }
+    }
+
+    /**
+     * Arms one watchdog per stall episode. It only acts when the player is
+     * STILL buffering at the same position after [STALL_TIMEOUT_MS], so a
+     * healthy slow start is untouched; retries are bounded per episode and
+     * reset as soon as playback makes progress.
+     */
+    private fun armStallWatchdog(positionAtArm: Long) {
+        if (stallWatchdogJob?.isActive == true) return
+        stallWatchdogJob = scope.launch {
+            delay(STALL_TIMEOUT_MS)
+            val controller = mediaController
+            if (controller != null &&
+                // playWhenReady: a PAUSED song sitting in BUFFERING must not
+                // be resumed by the watchdog.
+                controller.playWhenReady &&
+                controller.playbackState == Player.STATE_BUFFERING &&
+                controller.currentPosition <= positionAtArm + 500L &&
+                stallRetries < MAX_STALL_RETRIES
+            ) {
+                stallRetries++
+                StartupDiagnostics.log(
+                    context,
+                    "playback-stall-retry $stallRetries pos=$positionAtArm",
+                )
+                controller.prepare()
+                controller.play()
+            }
+            stallWatchdogJob = null
         }
     }
 
@@ -469,6 +544,8 @@ class WearsicPlaybackController(
                 if (controller != null && controller.isPlaying) {
                     idleTicks = 0
                     val pos = controller.currentPosition.coerceAtLeast(0L)
+                    // Real progress: the stall budget is fresh again.
+                    if (pos > _uiState.value.currentPositionMs) stallRetries = 0
                     val dur = if (controller.duration > 0) controller.duration else _uiState.value.durationMs
                     // 2s cadence + same-second dedupe: halves recompositions
                     // (3600→1800/hr) and Canvas redraws. 2s steps are invisible
@@ -516,6 +593,7 @@ class WearsicPlaybackController(
         // Fresh queue, fresh early-end budget.
         earlyEndRetried.clear()
         lastStable = Quad(-1, "", 0L, 0L)
+        stallRetries = 0
 
         // A fresh queue is not shuffled — drop any retained pre-shuffle order.
         originalQueueOrder = emptyList()

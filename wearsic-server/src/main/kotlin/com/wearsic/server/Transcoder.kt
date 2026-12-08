@@ -658,3 +658,15 @@ class Transcoder(
         return m.groupValues[1].toLongOrNull() ?: 0L
     }
 }
+/**
+ * User+system CPU of a live process from /proc/<pid>/stat (clock ticks →
+ * milliseconds). -1 when unavailable. Used only by tracing.
+ */
+private fun readProcessCpuMs(process: Process): Long = try {
+    val fields = File("/proc/${process.pid()}/stat").readText().substringAfterLast(')').split(' ')
+    // After the comm field: state is index 0, utime 11, stime 12.
+    val ticks = fields[11].toLong() + fields[12].toLong()
+    ticks * 1000L / 100L // USER_HZ is 100 on Linux
+} catch (_: Throwable) {
+    -1L
+}

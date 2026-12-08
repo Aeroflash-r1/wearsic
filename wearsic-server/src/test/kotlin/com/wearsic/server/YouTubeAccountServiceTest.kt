@@ -166,6 +166,16 @@ class YouTubeAccountServiceTest {
     }
 
     @Test
+    fun `mixes prefer the real YT Music mix cards over song-seeded radios`() {
+        val service = YouTubeAccountService()
+        // HOME_FIXTURE carries one real mix card (VLPLtestmix). The old
+        // implementation ignored it and built RDAMVM radios from home songs,
+        // which is why every mix looked generic and repeated.
+        val mixes = service.mixesFromPage(HOME_FIXTURE, 10)
+        assertEquals(listOf("VLPLtestmix"), mixes.map { it.id })
+    }
+
+    @Test
     fun `findAccountName returns the account chip name`() {
         val service = YouTubeAccountService()
         val root = service.let {

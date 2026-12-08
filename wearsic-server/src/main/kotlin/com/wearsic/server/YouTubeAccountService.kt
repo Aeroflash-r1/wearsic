@@ -219,6 +219,13 @@ class YouTubeAccountService(
      */
     private val homePages = TtlLoaderCache<String, String>(2)
 
+    /**
+     * Drops the short-lived shared Home copy. A USER-initiated refresh must
+     * reach YouTube instead of being answered by the 60s cache (the "pull to
+     * refresh does nothing" report).
+     */
+    fun invalidateHomePage() = homePages.clear()
+
     private suspend fun homePage(cookie: String, authUser: Int = YoutubeSession.authUser): String {
         val key = "$authUser:${cookie.hashCode()}"
         return homePages.getOrLoad(key, HOME_PAGE_TTL_MS) {
@@ -464,7 +471,20 @@ class YouTubeAccountService(
      */
     suspend fun mixes(limit: Int = 10): List<AccountMix> {
         val cookie = YoutubeSession.cookie ?: return emptyList()
-        return mixesFromHome(homePage(cookie), limit)
+        return mixesFromPage(homePage(cookie), limit)
+    }
+
+    /** Pure half of [mixes] (unit-tested against recorded fixtures). */
+    internal fun mixesFromPage(body: String, limit: Int): List<AccountMix> {
+        // Prefer YouTube Music's OWN mix cards ("My Supermix", "Your favorite
+        // artists mix", …): they are the real curated queues the YT Music app
+        // shows, so Wearsic no longer fabricates one radio per home song (those
+        // radios overlap heavily, which read as the same songs repeating).
+        val cards = parseHomeMixes(body, limit)
+        if (cards.isNotEmpty()) return cards
+        // A home feed without mix cards (fresh account): keep the old
+        // song-seeded fallback so the screen is never empty.
+        return mixesFromHome(body, limit)
     }
 
     /** Pure half of [mixes] (unit-tested). */

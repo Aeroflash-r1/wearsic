@@ -154,7 +154,7 @@ they answer `403`.
 | GET | `/api/account/liked?limit=` | 1–100, default 50 |
 | GET | `/api/account/home-feed?shelves=&limit=` | 1–12 shelves (default 6), 1–30 per shelf (default 20) |
 | POST | `/api/account/rate` | `{ "videoId": "…", "rating": "LIKE\|DISLIKE\|INDIFFERENT" }` |
-| GET | `/api/account/home?limit=` | 1–100, default 25 |
+| GET | `/api/account/home?limit=&refresh=` | 1–100, default 25; `refresh=1` bypasses the 60s Home page cache |
 | GET | `/api/account/mixes?limit=` | 1–30, default 10 |
 | GET | `/api/account/mix?id=&limit=` | 1–100, default 50 |
 | GET | `/api/account/playlists?limit=` | 1–100, default 25 |

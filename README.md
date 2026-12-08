@@ -70,6 +70,9 @@ unauthenticated caller only gets `{"status":"ok"}`.
   volume bar on the bottom edge, synced lyrics you can tap to seek.
 - **Account** — optional YouTube Music sign-in for liked songs, the home
   feed, mixes and playlists.
+- **Listening sync** (opt-in) — real plays, watch time and skips are reported
+  back to YouTube Music through the server, so recommendations learn from
+  what you actually listen to.
 - **Themes** — dark OLED by default ("Aurora Nocturne"), optional white theme
   in Settings. Type is set in Plus Jakarta Sans, Outfit and JetBrains Mono.
 - **Offline** — downloaded tracks play without a connection.

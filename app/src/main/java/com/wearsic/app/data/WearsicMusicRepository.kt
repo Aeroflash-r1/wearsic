@@ -187,9 +187,9 @@ class WearsicMusicRepository(
             .map { dtoList -> dtoList.map { it.toDomainTrack() } }
     }
 
-    suspend fun getAccountHome(limit: Int = 25): Result<List<Track>> {
+    suspend fun getAccountHome(limit: Int = 25, refresh: Boolean = false): Result<List<Track>> {
         val currentUrl = getServerUrl()
-        return httpApiClient.getAccountHome(currentUrl, limit)
+        return httpApiClient.getAccountHome(currentUrl, limit, refresh)
             .map { dtoList -> dtoList.map { it.toDomainTrack() } }
     }
 

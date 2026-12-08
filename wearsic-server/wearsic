@@ -1918,7 +1918,28 @@ lan_ip() {
   # Only a plain dotted quad leaves this function.
   if printf '%s' "$ip" | grep -qE '^([0-9]{1,3}\.){3}[0-9]{1,3}$'; then
     printf '%s' "$ip"
+    return 0
   fi
+
+  # 7. Bounded retry: right after install/boot the Wi-Fi link is often still
+  #    associating, so the first probe sees no address while a start a few
+  #    seconds later finds it (the reported "first start has no IP, restart
+  #    works"). Retry only on the error path, three times, one second apart.
+  if [ "${LAN_IP_RETRIED:-0}" = "0" ]; then
+    LAN_IP_RETRIED=1
+    local attempt
+    for attempt in 1 2 3; do
+      sleep 1
+      ip="$(lan_ip)"
+      if [ -n "$ip" ]; then
+        LAN_IP_RETRIED=0
+        printf '%s' "$ip"
+        return 0
+      fi
+    done
+    LAN_IP_RETRIED=0
+  fi
+  return 0
 }
 
 write_env_key() {  # $1 = key
@@ -5566,6 +5587,15 @@ cf_start() {
   shim_wait "Cloudflare  waiting for the tunnel + the Worker front door" 240 cf_state_settled "Cloudflare  waiting for the tunnel…"
   st="$(cf_state_get status || true)"
   if [ "$st" != "live" ]; then
+    # First-time setup also creates the tunnel, uploads the Worker and waits
+    # for DNS; four minutes can be tight on a slow phone/hotspot. The old
+    # workaround was "run the command again and it works" — that was really
+    # just waiting longer, so wait here instead of asking the user to retype.
+    say "Not live yet — giving it one more window (first setup can take a few minutes)…"
+    shim_wait "Cloudflare  still waiting for the tunnel…" 180 cf_state_settled "Cloudflare  waiting for the tunnel…"
+    st="$(cf_state_get status || true)"
+  fi
+  if [ "$st" != "live" ]; then
     err="$(cf_state_get last_error || true)"
     say ""
     say "The front door did not come up yet."
@@ -5598,7 +5628,17 @@ cf_start() {
     return 0
   fi
   say ""
+  local verified=0
   if cf_verify "$perm"; then
+    verified=1
+  else
+    # A freshly deployed Worker route can take a few seconds to propagate;
+    # the old behavior was to fail here and succeed when the user retyped.
+    say "Verification failed once — retrying in a few seconds (fresh Worker route)…"
+    sleep 5
+    cf_verify "$perm" && verified=1
+  fi
+  if [ "$verified" = 1 ]; then
     say ""
     cf_watch_box "$perm"
     return 0
@@ -6186,10 +6226,29 @@ EOF
 #   List of discovered mdns services
 #   adb-XXXX-YYYY._adb-tls-connect._tcp.   ...   192.168.1.37:38331
 #   adb-XXXX-ZZZZ._adb-tls-pairing._tcp.   ...   192.168.1.37:41235
+# Last wireless-debugging address that worked, so a watch that is already
+# paired reconnects without waiting for mDNS discovery.
+ADB_LAST_FILE="${DEST:-$HOME/wearsic-server}/.adb-last-address"
+
 # Prints the address for a service kind ("connect" / "pairing").
 mdns_addr_for() {
   adb mdns services 2>/dev/null \
     | awk -v kind="_adb-tls-$1._tcp" 'index($0, kind) { print $NF; exit }'
+}
+
+# Polls mDNS until the service appears (discovery is asynchronous: the first
+# `adb mdns services` right after enabling wireless debugging is usually
+# empty, which made `wearsic connect` claim nothing was found).
+# $1 = connect|pairing, $2 = seconds (default 10).
+mdns_wait_for() {
+  local kind="$1" limit="${2:-10}" i=0 addr=""
+  while [ "$i" -lt "$limit" ]; do
+    addr="$(mdns_addr_for "$kind")"
+    if [ -n "$addr" ]; then printf '%s' "$addr"; return 0; fi
+    sleep 1
+    i=$((i + 1))
+  done
+  return 1
 }
 
 # Best-effort: connect the watch (pairing first when it is offering a code).
@@ -6197,19 +6256,44 @@ mdns_addr_for() {
 # failure so the caller can print its own guide.
 watch_connect_quiet() {
   command -v adb >/dev/null 2>&1 || return 1
+  adb start-server >/dev/null 2>&1 || true
+  # Enables the mDNS backend where the platform supports it; harmless when
+  # it is already on or unavailable.
+  adb mdns check >/dev/null 2>&1 || true
   local addr pair_addr code
-  addr="$(mdns_addr_for connect)"
-  pair_addr="$(mdns_addr_for pairing)"
-  if [ -z "$addr" ] && [ -n "$pair_addr" ]; then
+  # Self-contained default: this helper is also extracted verbatim by
+  # tests/watch-connect-test.sh, where DEST is not defined.
+  local last_file="${ADB_LAST_FILE:-${DEST:-$HOME/wearsic-server}/.adb-last-address}"
+
+  # Remembered address first: wireless debugging keeps its connect port
+  # until the watch reboots or the toggle is flipped.
+  if [ -f "$last_file" ]; then
+    addr="$(cat "$last_file" 2>/dev/null | tr -d '\r')"
+    if [ -n "$addr" ] && adb connect "$addr" >/dev/null 2>&1; then
+      sleep 1
+      if adb devices 2>/dev/null | awk 'NR > 1 && $2 == "device" { found=1 } END { exit !found }'; then
+        return 0
+      fi
+    fi
+    rm -f "$last_file" 2>/dev/null
+  fi
+
+  # Pairing window: the watch offers a pairing service only while the code
+  # dialog is open. Pair it, then the connect service becomes available.
+  pair_addr="$(mdns_wait_for pairing 6)"
+  if [ -n "$pair_addr" ]; then
     printf 'Pairing code shown on the watch (blank to cancel): ' >&2
     read -r code || code=""
     [ -n "$code" ] || return 1
     adb pair "$pair_addr" "$code" >/dev/null 2>&1 || return 1
     sleep 2
-    addr="$(mdns_addr_for connect)"
   fi
+
+  addr="$(mdns_wait_for connect 12)"
   [ -n "$addr" ] || return 1
   adb connect "$addr" >/dev/null 2>&1 || return 1
+  mkdir -p "$(dirname "$last_file")" 2>/dev/null || true
+  printf '%s\n' "$addr" > "$last_file" 2>/dev/null || true
   sleep 1
   adb devices 2>/dev/null | awk 'NR > 1 && $2 == "device" { found=1 } END { exit !found }'
 }
@@ -6217,10 +6301,30 @@ watch_connect_quiet() {
 # `wearsic connect` — link the watch over wireless debugging without
 # remembering adb addresses. Same rules in sideload/pair use this quietly.
 cmd_connect() {
+  local forget=0
+  while [ $# -gt 0 ]; do
+    case "$1" in
+      --forget|--reset) forget=1; shift ;;
+      -h|--help) usage; return 0 ;;
+      *) die "Unknown option for 'wearsic connect': $1 (try: wearsic connect --forget)" ;;
+    esac
+  done
   brand "connect"
   section "Watch over adb"
   command -v adb >/dev/null 2>&1 \
     || die "adb is not installed — in Termux run: pkg install android-tools"
+
+  if [ "$forget" = 1 ]; then
+    # Disconnect every known adb endpoint and drop the remembered address,
+    # so a stale device can never win the next connect.
+    adb devices 2>/dev/null | awk 'NR > 1 && NF >= 2 { print $1 }' | while read -r d; do
+      [ -n "$d" ] && adb disconnect "$d" >/dev/null 2>&1 || true
+    done
+    rm -f "$ADB_LAST_FILE" 2>/dev/null
+    ok "adb devices disconnected and the saved watch address cleared"
+    say "Turn wireless debugging on again on the watch, then: wearsic connect"
+    return 0
+  fi
 
   local devices
   devices="$(adb devices 2>/dev/null | awk 'NR > 1 && $2 == "device" { print $1 }')"
@@ -7289,7 +7393,7 @@ usage() {
   item "url" "server URL + key" "server URL + key to enter on the watch"
   item "ip" "this phone's WiFi IP" "this phone's WiFi IP — or save one: wearsic ip 192.168.x.y"
   item "api-key [new]" "show or set the API key" "show or set the API key"
-  item "connect" "link the watch (adb)" "find + connect the watch over wireless debugging"
+  item "connect" "link the watch (adb)" "find + connect the watch over wireless debugging (--forget to reset)"
   item "sideload [tag]" "install the watch app" "install the release app on the watch (adb)"
   item "pair [URL]" "send to the watch (adb)" "send address + key to the watch (adb, no typing)"
 

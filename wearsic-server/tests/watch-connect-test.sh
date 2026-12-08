@@ -18,6 +18,7 @@ mkdir -p "$WORK/bin"
 
 # The shipped functions, verbatim.
 sed -n '/^mdns_addr_for() {/,/^}/p' "$CLI" > "$WORK/fn.sh"
+sed -n '/^mdns_wait_for() {/,/^}/p' "$CLI" >> "$WORK/fn.sh"
 sed -n '/^watch_connect_quiet() {/,/^}/p' "$CLI" >> "$WORK/fn.sh"
 grep -q "mdns_addr_for" "$WORK/fn.sh" && grep -q "watch_connect_quiet" "$WORK/fn.sh" \
   || { echo "FAIL could not extract the connect helpers from the CLI"; exit 1; }
@@ -47,6 +48,9 @@ FAKEADB
 chmod +x "$WORK/bin/adb"
 
 export PATH="$WORK/bin:$PATH" CALLS="$WORK/calls" STATE="$WORK/state"
+# The remembered-address cache is per scenario; a leftover from an earlier
+# case would short-circuit discovery.
+export ADB_LAST_FILE="$WORK/last-address"
 # The helper's settle pauses must not slow the test down.
 sleep() { :; }
 export -f sleep 2>/dev/null || true
@@ -63,7 +67,7 @@ check() { # name expected actual
 }
 
 # 1. Already advertising a connect service -> auto connect.
-: > "$CALLS"; : > "$STATE"
+: > "$CALLS"; : > "$STATE"; rm -f "$ADB_LAST_FILE"
 MDNS_CONNECT="192.168.1.37:38331" MDNS_PAIR="" DEVICES="192.168.1.37:38331"
 export MDNS_CONNECT MDNS_PAIR DEVICES
 watch_connect_quiet; rc=$?
@@ -72,7 +76,7 @@ check "connect called" 1 "$(grep -c '^ADB connect 192.168.1.37:38331' "$CALLS")"
 check "no pairing" 0 "$(grep -c '^ADB pair' "$CALLS")"
 
 # 2. Pairing-only watch -> pair with the typed code, then connect.
-: > "$CALLS"; : > "$STATE"
+: > "$CALLS"; : > "$STATE"; rm -f "$ADB_LAST_FILE"
 MDNS_CONNECT="" MDNS_PAIR="192.168.1.37:41235" DEVICES="192.168.1.37:38331" MDNS_AFTER_PAIR="192.168.1.37:38331"
 export MDNS_CONNECT MDNS_PAIR DEVICES MDNS_AFTER_PAIR
 printf '123456\n' | watch_connect_quiet; rc=$?
@@ -81,12 +85,21 @@ check "paired" 1 "$(grep -c '^ADB pair 192.168.1.37:41235 123456' "$CALLS")"
 check "connected after pair" 1 "$(grep -c '^ADB connect 192.168.1.37:38331' "$CALLS")"
 
 # 3. Nothing advertised -> failure, no adb connect.
-: > "$CALLS"; : > "$STATE"
+: > "$CALLS"; : > "$STATE"; rm -f "$ADB_LAST_FILE"
 MDNS_CONNECT="" MDNS_PAIR="" DEVICES=""
 export MDNS_CONNECT MDNS_PAIR DEVICES
 watch_connect_quiet; rc=$?
 check "nothing rc" 1 "$rc"
 check "no connect" 0 "$(grep -c '^ADB connect' "$CALLS")"
+
+# 4. A previously used address reconnects without waiting for mDNS.
+: > "$CALLS"; : > "$STATE"
+printf '%s\n' "192.168.1.37:38331" > "$ADB_LAST_FILE"
+MDNS_CONNECT="" MDNS_PAIR="" DEVICES="192.168.1.37:38331"
+export MDNS_CONNECT MDNS_PAIR DEVICES
+watch_connect_quiet; rc=$?
+check "remembered rc" 0 "$rc"
+check "remembered connect" 1 "$(grep -c '^ADB connect 192.168.1.37:38331' "$CALLS")"
 
 echo "watch-connect-test: $pass passed, $fail failed"
 [ "$fail" -eq 0 ]

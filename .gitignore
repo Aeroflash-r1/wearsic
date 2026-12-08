@@ -53,3 +53,6 @@ wearsic-server/wearsic.aot.new
 
 # Local release signing keystore (never commit)
 *.jks
+
+# Generated perf artifacts (trace.jsonl, results, baselines)
+perf/out/

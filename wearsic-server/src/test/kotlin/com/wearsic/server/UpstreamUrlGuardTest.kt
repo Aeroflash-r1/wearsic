@@ -38,6 +38,30 @@ class UpstreamUrlGuardTest {
     }
 
     @Test
+    fun `cgnat and tailscale shared space is blocked`() {
+        // 100.64.0.0/10 is not internet-routable, but a Tailscale-hosted
+        // server can reach other tailnet devices through it.
+        for (address in listOf("100.64.0.1", "100.127.255.254")) {
+            assertFalse(
+                guard(address).isAllowed("https://$address/audio"),
+                "$address must be blocked",
+            )
+        }
+    }
+
+    @Test
+    fun `decision cache is bounded on a long-lived server`() {
+        val g = guard("142.250.1.1")
+        for (i in 0 until 2000) {
+            g.isAllowed("https://rotating-$i.googlevideo.com/audio")
+        }
+        assertTrue(
+            g.cachedHostCount() <= UpstreamUrlGuard.MAX_DECISIONS,
+            "cache grew to ${g.cachedHostCount()} (cap ${UpstreamUrlGuard.MAX_DECISIONS})",
+        )
+    }
+
+    @Test
     fun `ipv6 unique-local is blocked`() {
         assertFalse(guard("fd00::1").isAllowed("https://[fd00::1]/audio"))
         assertFalse(guard("fc00::1").isAllowed("https://[fc00::1]/audio"))

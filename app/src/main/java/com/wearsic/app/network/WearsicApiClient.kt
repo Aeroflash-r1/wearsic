@@ -69,7 +69,7 @@ interface WearsicApiClient {
     // YouTube Music account (cookie-backed, read-only)
     suspend fun getAccountStatus(baseUrl: String): Result<AccountStatusDto>
     suspend fun getAccountLiked(baseUrl: String, limit: Int = 50): Result<List<TrackDto>>
-    suspend fun getAccountHome(baseUrl: String, limit: Int = 25): Result<List<TrackDto>>
+    suspend fun getAccountHome(baseUrl: String, limit: Int = 25, refresh: Boolean = false): Result<List<TrackDto>>
     suspend fun getAccountMixes(baseUrl: String, limit: Int = 10): Result<List<AccountMixDto>>
     suspend fun getAccountHomeFeed(baseUrl: String): Result<List<AccountShelfDto>>
     /** Rates a song on YouTube Music: LIKE / DISLIKE / INDIFFERENT. */

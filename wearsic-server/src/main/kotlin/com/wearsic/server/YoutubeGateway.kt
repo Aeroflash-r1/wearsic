@@ -1826,7 +1826,7 @@ fun orderByDominantArtist(tracks: List<TrackDto>): List<TrackDto> {
         return attemptExtraction(videoId, !mode)
     }
 
-    private fun attemptExtraction(videoId: String, useIos: Boolean): List<AudioStream> =
+    private suspend fun attemptExtraction(videoId: String, useIos: Boolean): List<AudioStream> =
         try {
             resolveAudioStreams(videoId, useIosClient = useIos)
         } catch (cancelled: CancellationException) {

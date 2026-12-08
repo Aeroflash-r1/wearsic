@@ -101,7 +101,7 @@ class AccountViewModel(application: Application) : AndroidViewModel(application)
     private suspend fun loadMusic(serverUrl: String) {
         val liked = musicRepository.getAccountLiked(limit = 50)
         val home = musicRepository.getAccountHome(limit = 25)
-        val mixes = musicRepository.getAccountMixes(limit = 10)
+        val mixes = musicRepository.getAccountMixes(limit = 30)
         val playlists = musicRepository.getAccountPlaylists(limit = 25)
         val recommended = musicRepository.getAccountRecommendedPlaylists(limit = 10)
         val artists = musicRepository.getAccountArtists(limit = 25)
@@ -149,7 +149,7 @@ class AccountViewModel(application: Application) : AndroidViewModel(application)
     fun refreshPicks() {
         if (_uiState.value.status?.connected != true) return
         viewModelScope.launch {
-            val home = musicRepository.getAccountHome(limit = 25)
+            val home = musicRepository.getAccountHome(limit = 25, refresh = true)
             val shelves = musicRepository.getAccountHomeFeed()
             _uiState.update { state ->
                 state.copy(

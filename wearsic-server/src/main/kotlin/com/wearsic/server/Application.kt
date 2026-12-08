@@ -1595,6 +1595,8 @@ fun Application.module(
             }
             get("/account/home") {
                 if (!call.requireAccountKey(apiKey)) return@get
+                // A user refresh bypasses the shared 60s Home page copy.
+                if (call.request.queryParameters["refresh"] == "1") accountService.invalidateHomePage()
                 val limit = call.request.queryParameters["limit"]?.toIntOrNull()?.coerceIn(1, 100) ?: 25
                 call.respond(accountService.homeFeed(limit).map { ytmusic.toTrackDto(it) })
             }

@@ -33,6 +33,13 @@ class RecommendationEngine(
         const val MAX_SEEDS = 6
         const val DEFAULT_LIMIT = 25
 
+        /**
+         * Budget for the fill-up search below. It runs only when the related
+         * pool is smaller than the requested page, so the normal path pays
+         * nothing; when it runs it must never outlast the request.
+         */
+        private const val FILL_SEARCH_TIMEOUT_MS = 4_000L
+
         /** Base score every candidate starts with. */
         private const val BASE_SCORE = 10
 
@@ -114,6 +121,33 @@ class RecommendationEngine(
             }.forEach { deferred ->
                 val related = deferred.await()
                 for (track in related) {
+                    if (track.videoId.isBlank() || track.videoId in seen) continue
+                    if (track.videoId in seeds.exclude) continue
+                    seen.add(track.videoId)
+                    scored.add(score(track, seeds) to track)
+                }
+            }
+        }
+
+        // The related rail for a handful of seeds is finite (often ~10 rows
+        // after exclusions), which is why "Made for you" kept showing a short
+        // page. When the pool cannot fill the requested page, ONE bounded
+        // search over the strongest taste signal tops it up. Searching only
+        // on a shortfall keeps the common path at zero extra upstream calls.
+        if (scored.size < limit) {
+            val query = (seeds.artists.take(1) + seeds.genres.take(2))
+                .joinToString(" ")
+                .trim()
+            if (query.isNotEmpty()) {
+                val extra = try {
+                    withTimeoutOrNull(FILL_SEARCH_TIMEOUT_MS) { gateway.search(query) }
+                        ?: emptyList()
+                } catch (cancelled: CancellationException) {
+                    throw cancelled
+                } catch (_: Exception) {
+                    emptyList()
+                }
+                for (track in extra) {
                     if (track.videoId.isBlank() || track.videoId in seen) continue
                     if (track.videoId in seeds.exclude) continue
                     seen.add(track.videoId)

@@ -13,6 +13,7 @@
 #   wearsic update            update to the latest release (verified + rollback)
 #   wearsic sideload [tag]    install the release watch app onto the watch (adb)
 #   wearsic connect [addr]    find + connect the watch (wireless debugging)
+#   wearsic device [delete]   list adb devices, or remove stale ones
 #   wearsic pair [url]        send address + key to the watch (adb, no typing)
 #   wearsic doctor            check the whole setup (exit 0 = READY)
 #
@@ -6464,6 +6465,81 @@ cmd_connect() {
   exit 1
 }
 
+# `wearsic device [delete [serial]]` - list adb endpoints, or prune the
+# stale ones (offline / unauthorized) that pile up when the watch's
+# wireless-debugging port changes. With a serial, removes exactly that one.
+cmd_device() {
+  local action="${1:-list}" serial=""
+  case "$action" in
+    list|ls|"") action=list ;;
+    delete|remove|rm)
+      action=delete
+      shift || true
+      serial="${1:-}"
+      ;;
+    -h|--help) usage; return 0 ;;
+    *) action=delete; serial="$action" ;;
+  esac
+  command -v adb >/dev/null 2>&1 \
+    || die "adb is not installed — in Termux run: pkg install android-tools"
+
+  local rows
+  rows="$(adb devices 2>/dev/null | awk 'NR > 1 && NF >= 2 { print $1 "\t" $2 }')"
+  if [ "$action" = list ]; then
+    if [ -z "$rows" ]; then
+      say "no adb devices"
+      return 0
+    fi
+    printf '%s\n' "$rows" | while IFS="$(printf '\t')" read -r d st; do
+      printf '   %-24s %s\n' "$d" "$st"
+    done
+    return 0
+  fi
+
+  local targets
+  if [ -n "$serial" ]; then
+    if ! printf '%s\n' "$rows" | awk -F'\t' -v s="$serial" '$1 == s { found=1 } END { exit !found }'; then
+      say "$serial is not connected"
+      return 0
+    fi
+    targets="$serial"
+  else
+    # Default: every endpoint that is not a usable device. The connected
+    # watch is never touched unless its serial is passed explicitly.
+    targets="$(printf '%s\n' "$rows" | awk -F'\t' '$2 != "device" { print $1 }')"
+    if [ -z "$targets" ]; then
+      ok "nothing to delete (no offline or unauthorized adb devices)"
+      return 0
+    fi
+  fi
+  local d
+  for d in $targets; do
+    adb disconnect "$d" >/dev/null 2>&1 || true
+    # adb drops the entry asynchronously; give it a moment before calling
+    # the removal a failure (it briefly still lists the endpoint).
+    local i=0 still=1
+    while [ "$i" -lt 8 ]; do
+      if ! adb devices 2>/dev/null | awk -v s="$d" 'NR > 1 && $1 == s { found=1 } END { exit found }'; then
+        still=0
+        break
+      fi
+      sleep 1
+      i=$((i + 1))
+    done
+    if [ "$still" = 1 ]; then
+      # adb keeps an endpoint while its pending connection attempt is
+      # still running; it drops by itself when that times out.
+      say "$d is still listed by adb (pending connection) — it drops on its own"
+      continue
+    fi
+    ok "removed $d"
+    if [ -f "$ADB_LAST_FILE" ] && [ "$(cat "$ADB_LAST_FILE" 2>/dev/null | tr -d '\r')" = "$d" ]; then
+      rm -f "$ADB_LAST_FILE" 2>/dev/null
+      say "   (also cleared the saved watch address)"
+    fi
+  done
+}
+
 cmd_sideload() {
   local repo tag apk device download_only=0
   repo="${WEARSIC_REPO:-Aeroflash-r1/wearsic}"
@@ -7565,6 +7641,7 @@ case "${1:-}" in
       update)  shift 2; cmd_update "$@" ;;
       sideload) shift 2; cmd_sideload "$@" ;;
       connect)  shift 2; cmd_connect "$@" ;;
+      device)   shift 2; cmd_device "$@" ;;
       pair)     shift 2; cmd_pair "$@" ;;
       doctor)  cmd_doctor ;;
       aot)     shift 2; cmd_aot "$@" ;;
@@ -7598,6 +7675,7 @@ case "${1:-}" in
   update)    shift; cmd_update "$@" ;;
   sideload)  shift; cmd_sideload "$@" ;;
   connect)   shift; cmd_connect "$@" ;;
+  device)    shift; cmd_device "$@" ;;
   pair)      shift; cmd_pair "$@" ;;
   doctor)    cmd_doctor ;;
   aot)       shift; cmd_aot "$@" ;;

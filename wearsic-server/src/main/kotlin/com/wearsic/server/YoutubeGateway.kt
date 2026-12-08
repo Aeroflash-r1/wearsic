@@ -34,6 +34,8 @@ import java.net.URI
 import java.net.http.HttpRequest
 import java.net.http.HttpResponse
 import java.time.Duration
+import java.time.LocalDate
+import java.time.ZoneOffset
 import kotlinx.serialization.json.intOrNull
 import kotlinx.serialization.json.jsonArray
 import kotlinx.serialization.json.jsonObject
@@ -198,6 +200,9 @@ class YoutubeGateway(
             "com.google.ios.youtube/21.03.2 (iPhone16,2; U; CPU iOS 18_7_2 like Mac OS X; en_US)"
         private const val IOS_PLAYER_URL =
             "https://www.youtube.com/youtubei/v1/player?prettyPrint=false"
+        /** WEB_REMIX player, used only to obtain history tracking URLs. */
+        private const val WEB_REMIX_PLAYER_URL =
+            "https://music.youtube.com/youtubei/v1/player?prettyPrint=false"
         /** Lean related-rail endpoint — see [leanRelated]. */
         private const val NEXT_URL =
             "https://www.youtube.com/youtubei/v1/next?prettyPrint=false"
@@ -1715,10 +1720,13 @@ fun orderByDominantArtist(tracks: List<TrackDto>): List<TrackDto> {
     }
 
     /**
-     * `playbackTracking` URLs for one play, from the same authenticated
-     * VISIONOS player call the lean path uses (verified live: VISIONOS with
-     * the session cookie returns videostatsPlaybackUrl, videostatsWatchtimeUrl
-     * and atrUrl; no WEB_REMIX player or PO token needed).
+     * `playbackTracking` URLs for one play, from an authenticated WEB_REMIX
+     * player call - the same client the ytmusicapi control uses.
+     *
+     * WEB_REMIX needs a CURRENT `signatureTimestamp` (days since the Unix
+     * epoch minus one, computed here at call time); a stale value answers
+     * UNPLAYABLE "The page needs to be reloaded." It needs no PO token.
+     * VISIONOS stays the streaming client; this is only for history pings.
      *
      * Called only by [HistoryTrackingService] from a background coroutine -
      * never on the audio path. Null when the response carries no tracking
@@ -1726,32 +1734,40 @@ fun orderByDominantArtist(tracks: List<TrackDto>): List<TrackDto> {
      */
     suspend fun playbackTracking(videoId: String): PlaybackTrackingInfo? {
         if (!VIDEO_ID_RE.matches(videoId)) return null
-        val profile = LEAN_CLIENTS.first()
         val visitor = currentVisitorData()
-        val visitorField = visitor?.let { ""","visitorData":"$it"""" } ?: ""
+        val clientVersion = YTMusicService.clientVersion()
+        // ytmusicapi: get_datestamp() - 1, where get_datestamp() is days since
+        // 1970-01-01. Never hardcode it: YouTube rejects a stale value.
+        val signatureTimestamp = LocalDate.now(ZoneOffset.UTC).toEpochDay() - 1
         val payload =
-            """{"videoId":"$videoId","contentCheckOk":true,"racyCheckOk":true,""" +
-                """"context":{"client":{""" +
-                """"clientName":"${profile.clientName}","clientVersion":"${profile.clientVersion}",""" +
-                profile.contextFields +
-                """"hl":"en","gl":"US"$visitorField},"user":{}}}"""
-        val builder = HttpRequest.newBuilder(URI.create(IOS_PLAYER_URL))
+            """{"videoId":"$videoId","context":{"client":{""" +
+                """"clientName":"WEB_REMIX","clientVersion":"$clientVersion",""" +
+                """"hl":"en","gl":"US"}},"playbackContext":{"contentPlaybackContext":{""" +
+                """"signatureTimestamp":$signatureTimestamp}}}"""
+        val builder = HttpRequest.newBuilder(URI.create(WEB_REMIX_PLAYER_URL))
             .timeout(Duration.ofMillis(LEAN_HTTP_TIMEOUT_MS))
             .header("Content-Type", "application/json")
             .header("Accept", "*/*")
-            .header("User-Agent", profile.userAgent)
+            .header("User-Agent", HISTORY_USER_AGENT)
+            .header("Origin", "https://music.youtube.com")
+            .header("X-Goog-AuthUser", YoutubeSession.authUser.toString())
             .POST(HttpRequest.BodyPublishers.ofString(payload))
-        YoutubeSession.cookie?.let { builder.header("Cookie", it) }
+        visitor?.let { builder.header("X-Goog-Visitor-Id", it) }
+        YoutubeSession.cookie?.let { cookie ->
+            builder.header("Cookie", cookie)
+            YouTubeAccountService.sapisidHash(cookie, "https://music.youtube.com", System.currentTimeMillis() / 1000)
+                ?.let { builder.header("Authorization", it) }
+        }
         val resp = try {
             leanHttp.sendAsync(builder.build(), HttpResponse.BodyHandlers.ofString()).await()
         } catch (cancelled: CancellationException) {
             throw cancelled
         } catch (t: Throwable) {
-            logger.info("Tracking resolve ({}) failed for {}: {}", profile.clientName, videoId, t.message)
+            logger.info("Tracking resolve (WEB_REMIX) failed for {}: {}", videoId, t.message)
             return null
         }
         if (resp.statusCode() != 200) {
-            logger.info("Tracking resolve ({}) for {}: HTTP {}", profile.clientName, videoId, resp.statusCode())
+            logger.info("Tracking resolve (WEB_REMIX) for {}: HTTP {}", videoId, resp.statusCode())
             return null
         }
         val root = runCatching { Json.parseToJsonElement(resp.body()).jsonObject }.getOrNull() ?: return null
@@ -1762,7 +1778,7 @@ fun orderByDominantArtist(tracks: List<TrackDto>): List<TrackDto> {
         val watchtime = base("videostatsWatchtimeUrl") ?: return null
         val length = root["videoDetails"]?.jsonObject?.get("lengthSeconds")
             ?.jsonPrimitive?.contentOrNull?.toIntOrNull() ?: 0
-        return PlaybackTrackingInfo(playback, watchtime, base("atrUrl"), length)
+        return PlaybackTrackingInfo(playback, watchtime, base("atrUrl"), length, visitor)
     }
 
     /** One client's audio formats; empty on any failure. */

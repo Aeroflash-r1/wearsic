@@ -64,18 +64,26 @@ class YouTubeAccountService(
          * in JS; without it the API answers as a guest even with a valid
          * cookie (verified against ytmusicapi's implementation).
          */
-        internal fun sapisidHash(cookie: String, origin: String, nowMs: Long): String? {
+        /**
+         * Builds Google's SAPISIDHASH proof for [origin].
+         *
+         * [timestamp] is embedded verbatim in the header. Google's browser
+         * auth (and the ytmusicapi control) uses SECONDS; the browse path
+         * passes milliseconds, which those endpoints accept. The caller
+         * picks the unit.
+         */
+        internal fun sapisidHash(cookie: String, origin: String, timestamp: Long): String? {
             val sapisid = cookie.split(';')
                 .map { it.trim() }
                 .firstOrNull { it.startsWith("SAPISID=", ignoreCase = true) }
                 ?.substringAfter('=')
                 ?.takeIf { it.isNotBlank() }
                 ?: return null
-            val payload = "$nowMs $sapisid $origin"
+            val payload = "$timestamp $sapisid $origin"
             val digest = java.security.MessageDigest.getInstance("SHA-1")
                 .digest(payload.toByteArray(Charsets.UTF_8))
             val hex = digest.joinToString("") { "%02x".format(it) }
-            return "SAPISIDHASH ${nowMs}_$hex"
+            return "SAPISIDHASH ${timestamp}_$hex"
         }
 
         private const val USER_AGENT =

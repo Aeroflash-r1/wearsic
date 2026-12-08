@@ -22,6 +22,10 @@ import kotlin.math.min
 
 private val historyLog = LoggerFactory.getLogger("history")
 
+/** Browser identity used by the ytmusicapi control; shared with the player call. */
+internal const val HISTORY_USER_AGENT =
+    "Mozilla/5.0 (Windows NT 10.0; Win64; x64; rv:88.0) Gecko/20100101 Firefox/88.0"
+
 // ---------------------------------------------------------------------------
 // Wire models (watch <-> server)
 // ---------------------------------------------------------------------------
@@ -133,6 +137,11 @@ data class PlaybackTrackingInfo(
     val watchtimeUrl: String,
     val atrUrl: String? = null,
     val lengthSec: Int = 0,
+    /**
+     * Visitor id the resolving player call used. The reference sends it as
+     * `X-Goog-Visitor-Id` on the tracking requests; never logged.
+     */
+    val visitorData: String? = null,
 )
 
 // ---------------------------------------------------------------------------
@@ -269,6 +278,8 @@ data class HistoryRequest(
     val params: List<HistoryParam> = emptyList(),
     val videoId: String,
     val cpn: String,
+    /** Visitor id used by the resolving player call; sent as X-Goog-Visitor-Id. */
+    val visitorData: String? = null,
     val createdAtMs: Long,
 )
 
@@ -405,8 +416,9 @@ data class HistorySendResult(
  * player response's `playbackTracking` URLs with `ver=2&c=WEB_REMIX&cpn=...`
  * (start), `st`/`et` (watch time) and the ATR ping; ytmusicapi's
  * `add_history_item` does the start ping alone and treats 204 as success.
- * The URLs are obtained from the SAME authenticated VISIONOS player call
- * Wearsic already uses, so no PO token or WEB_REMIX player is needed.
+ * The URLs come from an authenticated WEB_REMIX player call in the background
+ * (VISIONOS stays the streaming client); the start ping is deliberately
+ * identical to the ytmusicapi control that was measured to register history.
  *
  * Everything here runs off the audio path: the endpoints only mutate a small
  * in-memory session and the sends happen on a serialized background worker.
@@ -600,7 +612,8 @@ class HistoryTrackingService(
                 HistoryRequest(
                     kind = "atr", method = "POST", url = tracking.atrUrl,
                     params = listOf(HistoryParam("cpn", session.cpn)),
-                    videoId = session.videoId, cpn = session.cpn, createdAtMs = nowMs(),
+                    videoId = session.videoId, cpn = session.cpn,
+                    visitorData = tracking.visitorData, createdAtMs = nowMs(),
                 )
             )
         }
@@ -647,15 +660,15 @@ class HistoryTrackingService(
                 enqueue(
                     HistoryRequest(
                         kind = "start", method = "GET", url = info.playbackUrl,
+                        // Exactly the control's start ping (ytmusicapi
+                        // add_history_item): ver, c, cpn - nothing else.
                         params = listOf(
                             HistoryParam("ver", "2"),
                             HistoryParam("c", "WEB_REMIX"),
                             HistoryParam("cpn", session.cpn),
-                            HistoryParam("cmt", fmt(session.lastPosSec)),
-                            HistoryParam("rt", fmt((nowNs() - session.startedAtNs) / 1e9)),
-                            HistoryParam("final", "0"),
                         ),
-                        videoId = session.videoId, cpn = session.cpn, createdAtMs = nowMs(),
+                        videoId = session.videoId, cpn = session.cpn,
+                        visitorData = info.visitorData, createdAtMs = nowMs(),
                     )
                 )
                 if (session.finalized) queueFinalLocked(session) else maybeQueueWatchtimeLocked(session, force = true)
@@ -688,7 +701,8 @@ class HistoryTrackingService(
                     HistoryParam("rt", fmt((nowNs() - session.startedAtNs) / 1e9)),
                     HistoryParam("final", if (final) "1" else "0"),
                 ),
-                videoId = session.videoId, cpn = session.cpn, createdAtMs = nowMs(),
+                videoId = session.videoId, cpn = session.cpn,
+                visitorData = tracking.visitorData, createdAtMs = nowMs(),
             )
         )
     }
@@ -836,9 +850,10 @@ class HistoryTrackingService(
 
 /**
  * Posts one tracking request to YouTube with the stored cookie and a fresh
- * SAPISIDHASH. The tracking URLs point at s.youtube.com; the reference
- * rewrites them to music.youtube.com before calling, and the hash origin is
- * music.youtube.com, so the same rewrite is applied here.
+ * SAPISIDHASH. The signed tracking URL is used exactly as returned by the
+ * player response (`s.youtube.com`): the control that was measured to register
+ * history does not rewrite it, so neither do we. The hash origin is
+ * music.youtube.com and its timestamp is in seconds, like the control.
  *
  * Time-boxed to [HistoryConfig.requestTimeoutMs]; never throws to the caller.
  */
@@ -849,17 +864,19 @@ internal suspend fun sendHistoryRequest(
     http: java.net.http.HttpClient = InnerTubeHttp.client,
 ): HistorySendResult {
     if (cookie.isNullOrBlank()) return HistorySendResult(401, authExpired = true)
-    val base = request.url.replace("https://s.youtube.com", "https://music.youtube.com")
-    val url = appendParams(base, request.params)
+    val url = appendParams(request.url, request.params)
     val builder = HttpRequest.newBuilder(URI.create(url))
         .timeout(Duration.ofMillis(config.requestTimeoutMs))
         .header("Accept", "*/*")
         .header("Origin", "https://music.youtube.com")
+        .header("User-Agent", HISTORY_USER_AGENT)
         .header("X-Goog-AuthUser", YoutubeSession.authUser.toString())
-        .header("X-YouTube-Client-Name", "67")
-        .header("X-YouTube-Client-Version", YTMusicService.clientVersion())
         .header("Cookie", cookie)
-    YouTubeAccountService.sapisidHash(cookie, "https://music.youtube.com", System.currentTimeMillis())
+    request.visitorData?.let { builder.header("X-Goog-Visitor-Id", it) }
+    // Browser auth proof: Google's own web client (and the ytmusicapi control)
+    // embeds a SECONDS timestamp; milliseconds are accepted elsewhere but are
+    // a needless difference from the request that was measured to work.
+    YouTubeAccountService.sapisidHash(cookie, "https://music.youtube.com", System.currentTimeMillis() / 1000)
         ?.let { builder.header("Authorization", it) }
     if (request.method == "POST") {
         builder.POST(HttpRequest.BodyPublishers.noBody())

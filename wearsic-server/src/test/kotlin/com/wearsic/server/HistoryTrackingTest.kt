@@ -33,6 +33,7 @@ class HistoryTrackingTest {
         watchtimeUrl = "https://s.youtube.com/api/stats/watchtime?docid=$vid&len=$length",
         atrUrl = "https://s.youtube.com/api/stats/atr?docid=$vid&len=$length",
         lengthSec = length,
+        visitorData = "Cg-visitor-test",
     )
 
     private inner class Harness(
@@ -210,7 +211,9 @@ class HistoryTrackingTest {
         val h = Harness()
         h.service.onStart(vid, 100)
         h.drain()
-        assertEquals("0", h.requests("start").single().param("final"))
+        // The start ping is exactly the control's: ver, c, cpn - no cmt/rt/final.
+        assertEquals(listOf("ver", "c", "cpn"), h.requests("start").single().params.map { it.name })
+        assertEquals("Cg-visitor-test", h.requests("start").single().visitorData)
         h.tick(10); h.service.onProgress(vid, 10.0, "playing")
         h.tick(10); h.service.onProgress(vid, 20.0, "playing")
         h.service.onEnd(vid, 20.0, "skipped")
@@ -427,7 +430,8 @@ class HistoryTrackingTest {
                     HistoryParam("st", "0,10"),
                     HistoryParam("et", "10,20"),
                 ),
-                videoId = vid, cpn = "abcdefghijklmnop", createdAtMs = 0,
+                videoId = vid, cpn = "abcdefghijklmnop",
+                visitorData = "Cg-wire-visitor", createdAtMs = 0,
             )
             val result = sendHistoryRequest(
                 request,
@@ -450,9 +454,15 @@ class HistoryTrackingTest {
             assertEquals("10,20", params["et"])
             assertEquals("100", params["len"]) // pre-existing URL param preserved
             assertTrue(headers.keys.any { it.equals("Authorization", ignoreCase = true) })
-            assertTrue(
-                headers.entries.first { it.key.equals("Authorization", ignoreCase = true) }
-                    .value.single().startsWith("SAPISIDHASH ")
+            val auth = headers.entries.first { it.key.equals("Authorization", ignoreCase = true) }
+                .value.single()
+            assertTrue(auth.startsWith("SAPISIDHASH "))
+            // Browser auth uses SECONDS (10 digits), not milliseconds.
+            val stamp = auth.removePrefix("SAPISIDHASH ").substringBefore('_').toLong()
+            assertTrue(stamp in 1_000_000_000L..9_999_999_999L, "timestamp is not seconds: $stamp")
+            assertEquals(
+                listOf("Cg-wire-visitor"),
+                headers.entries.first { it.key.equals("X-Goog-Visitor-Id", true) }.value,
             )
             assertEquals(listOf("0"), headers.entries.first { it.key.equals("X-Goog-AuthUser", true) }.value)
         } finally {

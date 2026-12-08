@@ -614,14 +614,14 @@ class HistoryTrackingService(
             (length > 0 && session.lastPosSec >= length - 2.0)
         if (completed && length > 0) {
             // The reference sends st=len&et=len on a completed play.
-            enqueueWatchtime(session, tracking, listOf(length.toDouble()), listOf(length.toDouble()))
+            enqueueWatchtime(session, tracking, listOf(length.toDouble()), listOf(length.toDouble()), final = true)
         } else {
             // Same as Metrolist's finish: the closing ping is always sent.
             // When everything was already reported it is a zero-length
             // marker at the real position (no inflated watch time).
             val pairs = session.ranges.drainPairs()
                 ?: (listOf(session.lastPosSec) to listOf(session.lastPosSec))
-            enqueueWatchtime(session, tracking, pairs.first, pairs.second)
+            enqueueWatchtime(session, tracking, pairs.first, pairs.second, final = true)
         }
     }
 
@@ -668,22 +668,26 @@ class HistoryTrackingService(
         tracking: PlaybackTrackingInfo,
         st: List<Double>,
         et: List<Double>,
+        final: Boolean = false,
     ) {
         if (st.isEmpty() || st.size != et.size) return
+        val params = mutableListOf(
+            HistoryParam("ver", "2"),
+            HistoryParam("c", "WEB_REMIX"),
+            HistoryParam("cpn", session.cpn),
+            HistoryParam("st", st.joinToString(",") { fmt(it) }),
+            HistoryParam("et", et.joinToString(",") { fmt(it) }),
+            // Real media position at send time; the reference
+            // (Metrolist/innertubex) includes it. `len` is already
+            // in the tracking URL from the player response.
+            HistoryParam("cmt", fmt(session.lastPosSec)),
+        )
+        // Only the closing ping carries final=1; periodic pings omit it.
+        if (final) params.add(HistoryParam("final", "1"))
         enqueue(
             HistoryRequest(
                 kind = "watchtime", method = "GET", url = tracking.watchtimeUrl,
-                params = listOf(
-                    HistoryParam("ver", "2"),
-                    HistoryParam("c", "WEB_REMIX"),
-                    HistoryParam("cpn", session.cpn),
-                    HistoryParam("st", st.joinToString(",") { fmt(it) }),
-                    HistoryParam("et", et.joinToString(",") { fmt(it) }),
-                    // Real media position at send time; the reference
-                    // (Metrolist/innertubex) includes it. `len` is already
-                    // in the tracking URL from the player response.
-                    HistoryParam("cmt", fmt(session.lastPosSec)),
-                ),
+                params = params,
                 videoId = session.videoId, cpn = session.cpn,
                 visitorData = tracking.visitorData, createdAtMs = nowMs(),
             )

@@ -99,6 +99,19 @@ normal listening with the feature on.
 
 ---
 
+## Step 2b (2026-12-08) - final=1 on the closing ping
+
+Real play of "Dhundhala" (Yashraj / Talwiinder, AnAs45V8CEg), not in this or
+last week's history:
+
+```
+watchtime ... params=[ver,c,cpn,st,et,cmt,final]  HTTP 204   (closing ping)
+```
+
+Periodic watch-time pings carry no `final` param (checked in the unit test);
+every closing ping in this run did. The song appears in Today exactly once
+(15 occurrences, same as the control). ATR still off.
+
 ## Step 2a (2026-12-08) - watch-time with st, et, cmt
 
 `rt` was dropped (SimpMusic does not send it), the `final` param was removed

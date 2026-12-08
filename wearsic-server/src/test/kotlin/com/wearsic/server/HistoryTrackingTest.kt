@@ -207,7 +207,7 @@ class HistoryTrackingTest {
     }
 
     @Test
-    fun `watch-time ping carries st, et and real cmt only`() = runBlocking {
+    fun `watch-time carries st, et, cmt and only the closing ping adds final 1`() = runBlocking {
         val h = Harness()
         h.service.onStart(vid, 100)
         h.drain()
@@ -224,6 +224,8 @@ class HistoryTrackingTest {
         assertEquals("20", wt[0].param("cmt"))
         assertNull(wt[0].param("final"))
         assertNull(wt[0].param("rt"))
+        // final=1 belongs to the closing ping only.
+        assertEquals("1", wt[1].param("final"))
         // Nothing new after the periodic ping: a zero-length marker, not a re-report.
         assertEquals("20", wt[1].param("st")); assertEquals("20", wt[1].param("et"))
         // Stage A sends no ATR ping.

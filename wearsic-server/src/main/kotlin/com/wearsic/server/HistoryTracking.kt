@@ -442,7 +442,6 @@ class HistoryTrackingService(
         var tracking: PlaybackTrackingInfo? = null
         var resolveStarted: Boolean = false
         var resolveFailed: Boolean = false
-        var atrQueued: Boolean = false
         var lastPosSec: Double = 0.0
         var lastEventNs: Long = startedAtNs
         var playing: Boolean = true
@@ -604,19 +603,7 @@ class HistoryTrackingService(
         if (!session.ranges.hasUnreported()) return
         if (!force && session.ranges.pendingSeconds() < config.pingIntervalSec) return
         val pairs = session.ranges.drainPairs() ?: return
-        enqueueWatchtime(session, tracking, pairs.first, pairs.second, final = false)
-        if (!session.atrQueued && tracking.atrUrl != null) {
-            session.atrQueued = true
-            // ATR goes after the first watch-time ping, like the reference.
-            enqueue(
-                HistoryRequest(
-                    kind = "atr", method = "POST", url = tracking.atrUrl,
-                    params = listOf(HistoryParam("cpn", session.cpn)),
-                    videoId = session.videoId, cpn = session.cpn,
-                    visitorData = tracking.visitorData, createdAtMs = nowMs(),
-                )
-            )
-        }
+        enqueueWatchtime(session, tracking, pairs.first, pairs.second)
     }
 
     private fun queueFinalLocked(session: Session) {
@@ -627,14 +614,14 @@ class HistoryTrackingService(
             (length > 0 && session.lastPosSec >= length - 2.0)
         if (completed && length > 0) {
             // The reference sends st=len&et=len on a completed play.
-            enqueueWatchtime(session, tracking, listOf(length.toDouble()), listOf(length.toDouble()), final = true)
+            enqueueWatchtime(session, tracking, listOf(length.toDouble()), listOf(length.toDouble()))
         } else {
             // Same as Metrolist's finish: the closing ping is always sent.
             // When everything was already reported it is a zero-length
             // marker at the real position (no inflated watch time).
             val pairs = session.ranges.drainPairs()
                 ?: (listOf(session.lastPosSec) to listOf(session.lastPosSec))
-            enqueueWatchtime(session, tracking, pairs.first, pairs.second, final = true)
+            enqueueWatchtime(session, tracking, pairs.first, pairs.second)
         }
     }
 
@@ -681,7 +668,6 @@ class HistoryTrackingService(
         tracking: PlaybackTrackingInfo,
         st: List<Double>,
         et: List<Double>,
-        final: Boolean,
     ) {
         if (st.isEmpty() || st.size != et.size) return
         enqueue(
@@ -693,13 +679,10 @@ class HistoryTrackingService(
                     HistoryParam("cpn", session.cpn),
                     HistoryParam("st", st.joinToString(",") { fmt(it) }),
                     HistoryParam("et", et.joinToString(",") { fmt(it) }),
-                    // Real values, same client params as Metrolist/innertubex:
-                    // cmt = media position now, rt = real seconds since start,
-                    // final = 1 only on the closing ping. `len` is already in
-                    // the tracking URL from the player response.
+                    // Real media position at send time; the reference
+                    // (Metrolist/innertubex) includes it. `len` is already
+                    // in the tracking URL from the player response.
                     HistoryParam("cmt", fmt(session.lastPosSec)),
-                    HistoryParam("rt", fmt((nowNs() - session.startedAtNs) / 1e9)),
-                    HistoryParam("final", if (final) "1" else "0"),
                 ),
                 videoId = session.videoId, cpn = session.cpn,
                 visitorData = tracking.visitorData, createdAtMs = nowMs(),

@@ -99,6 +99,21 @@ normal listening with the feature on.
 
 ---
 
+## Step 2a (2026-12-08) - watch-time with st, et, cmt
+
+`rt` was dropped (SimpMusic does not send it), the `final` param was removed
+and the ATR ping disabled, so only the new watch-time params were under test.
+Real plays through the test build sent:
+
+```
+watchtime host=s.youtube.com pathLen=20 params=[ver,c,cpn,st,et,cmt]  HTTP 204
+```
+
+Both songs played in that window - "Heartless" (s40BTpfAELs) and
+"DRAKE - QUEBEC" (-Ldb5xmtVEo) - appear in the Today shelf exactly once
+(15 occurrences in the browse response, the same count as the control's
+single entry). No duplication, no missing entry.
+
 ## Step 1 (2026-12-08) - control-exact start ping REGISTERS history
 
 Code: `54b39f3` (WEB_REMIX tracking resolve with a current signatureTimestamp,

@@ -12,7 +12,7 @@
 #   wearsic api-key [new]     show / change the API key
 #   wearsic update            update to the latest release (verified + rollback)
 #   wearsic sideload [tag]    install the release watch app onto the watch (adb)
-#   wearsic connect           find + connect the watch (wireless debugging)
+#   wearsic connect [addr]    find + connect the watch (wireless debugging)
 #   wearsic pair [url]        send address + key to the watch (adb, no typing)
 #   wearsic doctor            check the whole setup (exit 0 = READY)
 #
@@ -6230,10 +6230,89 @@ EOF
 # paired reconnects without waiting for mDNS discovery.
 ADB_LAST_FILE="${DEST:-$HOME/wearsic-server}/.adb-last-address"
 
+# Multicast-DNS fallback for adb builds without the mDNS host service
+# (Termux's adb is one: `adb mdns services` answers "mdns is not
+# supported by this version of adb"). Queries the _adb-tls-* service over
+# multicast DNS with python3's stdlib only, and prints "host:port".
+mdns_python_addr_for() {
+  local kind="$1" py
+  py="$(command -v python3 2>/dev/null)" || return 1
+  [ -n "$py" ] || return 1
+  "$py" - "$kind" <<'PY'
+import socket, struct, sys, time
+
+svc = "_adb-tls-%s._tcp.local" % sys.argv[1]
+
+def name(n):
+    return b"".join(bytes([len(l)]) + l.encode() for l in n.rstrip(".").split(".")) + b"\0"
+
+def read(d, o):
+    out, end, jump, seen = [], o, False, 0
+    while o < len(d) and seen < 64:
+        n = d[o]
+        if n & 0xC0 == 0xC0:
+            if not jump:
+                end, jump = o + 2, True
+            o = ((n & 0x3F) << 8) | d[o + 1]
+            seen += 1
+            continue
+        if n == 0:
+            if not jump:
+                end = o + 1
+            break
+        out.append(d[o + 1:o + 1 + n].decode("utf-8", "replace"))
+        o += 1 + n
+    return ".".join(out), end
+
+s = socket.socket(socket.AF_INET, socket.SOCK_DGRAM, socket.IPPROTO_UDP)
+s.setsockopt(socket.SOL_SOCKET, socket.SO_REUSEADDR, 1)
+s.bind(("", 0))
+s.setsockopt(socket.IPPROTO_IP, socket.IP_MULTICAST_TTL, 255)
+s.sendto(struct.pack("!HHHHHH", 0, 0, 1, 0, 0, 0) + name(svc) + struct.pack("!HH", 12, 1),
+         ("224.0.0.251", 5353))
+s.settimeout(0.4)
+services, hosts = {}, {}
+deadline = time.time() + 2
+while time.time() < deadline:
+    try:
+        d, _ = s.recvfrom(9000)
+    except socket.timeout:
+        continue
+    try:
+        _, _, qd, an, ns, ar = struct.unpack("!HHHHHH", d[:12])
+        o = 12
+        for _ in range(qd):
+            _, o = read(d, o)
+            o += 4
+        for _ in range(an + ns + ar):
+            nm, o = read(d, o)
+            t, c, ttl, ln = struct.unpack("!HHIH", d[o:o + 10])
+            o += 10
+            if t == 33 and svc in nm:
+                services[nm] = (struct.unpack("!H", d[o + 4:o + 6])[0], read(d, o + 6)[0])
+            elif t == 1:
+                hosts[nm] = socket.inet_ntoa(d[o:o + 4])
+            o += ln
+    except Exception:
+        pass
+for port, host in services.values():
+    if host in hosts:
+        print("%s:%d" % (hosts[host], port))
+        sys.exit(0)
+sys.exit(1)
+PY
+}
+
 # Prints the address for a service kind ("connect" / "pairing").
 mdns_addr_for() {
-  adb mdns services 2>/dev/null \
-    | awk -v kind="_adb-tls-$1._tcp" 'index($0, kind) { print $NF; exit }'
+  local kind="$1" addr
+  addr="$(adb mdns services 2>/dev/null \
+    | awk -v kind="_adb-tls-$kind._tcp" 'index($0, kind) { print $NF; exit }')"
+  if [ -n "$addr" ]; then
+    printf '%s' "$addr"
+    return 0
+  fi
+  command -v mdns_python_addr_for >/dev/null 2>&1 && mdns_python_addr_for "$kind"
 }
 
 # Polls mDNS until the service appears (discovery is asynchronous: the first
@@ -6275,7 +6354,10 @@ watch_connect_quiet() {
         return 0
       fi
     fi
-    rm -f "$last_file" 2>/dev/null
+    # Keep the address: a watch that is asleep, or wireless debugging
+    # toggled off for a moment, comes back on the SAME port. Deleting it
+    # here left the next run with no address at all on adb builds
+    # without mDNS (Termux), where nothing could rediscover it.
   fi
 
   # Pairing window: the watch offers a pairing service only while the code
@@ -6301,12 +6383,13 @@ watch_connect_quiet() {
 # `wearsic connect` — link the watch over wireless debugging without
 # remembering adb addresses. Same rules in sideload/pair use this quietly.
 cmd_connect() {
-  local forget=0
+  local forget=0 wanted=""
   while [ $# -gt 0 ]; do
     case "$1" in
       --forget|--reset) forget=1; shift ;;
       -h|--help) usage; return 0 ;;
-      *) die "Unknown option for 'wearsic connect': $1 (try: wearsic connect --forget)" ;;
+      -*) die "Unknown option for 'wearsic connect': $1 (try: wearsic connect --forget)" ;;
+      *) wanted="$1"; shift ;;
     esac
   done
   brand "connect"
@@ -6331,7 +6414,37 @@ cmd_connect() {
   if [ -n "$devices" ]; then
     ok "already connected"
     printf '%s\n' "$devices" | sed 's/^/   /'
+    # Remember a TCP endpoint: after a reboot or a dropped wireless-
+    # debugging session this is the only way back in on adb builds that
+    # cannot do mDNS discovery.
+    local tcp
+    tcp="$(printf '%s\n' "$devices" | grep -E ':[0-9]+$' | head -1)"
+    if [ -n "$tcp" ]; then
+      mkdir -p "$(dirname "$ADB_LAST_FILE")" 2>/dev/null || true
+      printf '%s\n' "$tcp" > "$ADB_LAST_FILE" 2>/dev/null || true
+    fi
     return 0
+  fi
+
+  # An address typed by the user (the watch shows IP:port under Wireless
+  # debugging) is tried first and remembered. This is the manual path when
+  # neither mDNS nor a previous address is available.
+  if [ -n "$wanted" ]; then
+    case "$wanted" in
+      *:*) ;;
+      *) wanted="$wanted:5555" ;;
+    esac
+    say "Connecting to $wanted…"
+    adb connect "$wanted" >/dev/null 2>&1 || true
+    sleep 1
+    if adb devices 2>/dev/null | awk 'NR > 1 && $2 == "device" { found=1 } END { exit !found }'; then
+      mkdir -p "$(dirname "$ADB_LAST_FILE")" 2>/dev/null || true
+      printf '%s\n' "$wanted" > "$ADB_LAST_FILE" 2>/dev/null || true
+      ok "connected: $wanted"
+      say "Now you can:  wearsic sideload   or   wearsic pair"
+      return 0
+    fi
+    err "could not connect to $wanted"
   fi
 
   say "Looking for the watch over wireless debugging…"
@@ -6347,6 +6460,7 @@ cmd_connect() {
   say "  2. Keep this phone and the watch on the same WiFi network."
   say "  3. Run this again:  wearsic connect"
   say "     (if the watch shows a pairing code, type it when asked)"
+  say "     or pass the address shown on the watch:  wearsic connect 192.168.1.37:42357"
   exit 1
 }
 

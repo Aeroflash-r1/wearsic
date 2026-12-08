@@ -6456,6 +6456,19 @@ cmd_connect() {
     return 0
   fi
 
+  # Discovery may have found the watch while adb still refused it: that is
+  # a different problem from "nothing found" (usually a device that was
+  # removed on the watch and must be paired again, or a sleeping watch).
+  local found
+  found="$(mdns_addr_for connect 2>/dev/null || true)"
+  if [ -n "$found" ]; then
+    err "found the watch at $found, but adb could not connect to it"
+    say "  ▸ wake the watch and keep the Wireless debugging screen open."
+    say "  ▸ if the device was removed on the watch, pair it again:"
+    say "      adb pair <ip>:<pair-port>     (type the code the watch shows)"
+    say "      wearsic connect"
+    exit 1
+  fi
   err "no watch found over adb"
   say "  1. On the watch: Settings → System → Developer options → Wireless debugging → ON"
   say "  2. Keep this phone and the watch on the same WiFi network."

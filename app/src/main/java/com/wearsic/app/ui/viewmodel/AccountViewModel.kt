@@ -37,6 +37,7 @@ class AccountViewModel(application: Application) : AndroidViewModel(application)
         val likedTracks: List<Track> = emptyList(),
         val homeTracks: List<Track> = emptyList(),
         val mixes: List<AccountMix> = emptyList(),
+        val newReleases: List<AccountMix> = emptyList(),
         val playlists: List<AccountPlaylist> = emptyList(),
         val recommendedPlaylists: List<AccountPlaylist> = emptyList(),
         val artists: List<AccountArtist> = emptyList(),
@@ -80,6 +81,7 @@ class AccountViewModel(application: Application) : AndroidViewModel(application)
                                 likedTracks = emptyList(),
                                 homeTracks = emptyList(),
                                 mixes = emptyList(),
+                                newReleases = emptyList(),
                                 playlists = emptyList(),
                                 recommendedPlaylists = emptyList(),
                                 artists = emptyList(),
@@ -98,10 +100,50 @@ class AccountViewModel(application: Application) : AndroidViewModel(application)
         }
     }
 
-    private suspend fun loadMusic(serverUrl: String) {
-        val liked = musicRepository.getAccountLiked(limit = 50)
+    /**
+     * "Show more" on the Mix screen: refetch with a bigger limit. The
+     * mixed-for-you page holds ~41 cards and the server caps at what YouTube
+     * returns, so asking for more is safe.
+     */
+    fun loadMoreMixes() {
+        val current = _uiState.value
+        if (current.loading || current.status?.connected != true) return
+        val nextLimit = (current.mixes.size + 30).coerceAtMost(100)
+        viewModelScope.launch {
+            _uiState.update { it.copy(loading = true) }
+            val more = musicRepository.getAccountMixes(limit = nextLimit)
+            _uiState.update {
+                it.copy(
+                    loading = false,
+                    mixes = more.getOrElse { _ -> it.mixes },
+                    error = more.exceptionOrNull()?.message ?: it.error,
+                )
+            }
+        }
+    }
+
+    /** "Show more" for the New releases shelf (same card shape as mixes). */
+    fun loadMoreNewReleases() {
+        val current = _uiState.value
+        if (current.loading || current.status?.connected != true) return
+        val nextLimit = (current.newReleases.size + 12).coerceAtMost(50)
+        viewModelScope.launch {
+            _uiState.update { it.copy(loading = true) }
+            val more = musicRepository.getAccountNewReleases(limit = nextLimit)
+            _uiState.update {
+                it.copy(
+                    loading = false,
+                    newReleases = more.getOrElse { _ -> it.newReleases },
+                    error = more.exceptionOrNull()?.message ?: it.error,
+                )
+            }
+        }
+    }
+
+    private suspend fun loadMusic(serverUrl: String) {        val liked = musicRepository.getAccountLiked(limit = 50)
         val home = musicRepository.getAccountHome(limit = 25)
         val mixes = musicRepository.getAccountMixes(limit = 30)
+        val newReleases = musicRepository.getAccountNewReleases(limit = 12)
         val playlists = musicRepository.getAccountPlaylists(limit = 25)
         val recommended = musicRepository.getAccountRecommendedPlaylists(limit = 10)
         val artists = musicRepository.getAccountArtists(limit = 25)
@@ -113,6 +155,7 @@ class AccountViewModel(application: Application) : AndroidViewModel(application)
                 likedTracks = likedTracks,
                 homeTracks = home.getOrElse { emptyList() },
                 mixes = mixes.getOrElse { emptyList() },
+                newReleases = newReleases.getOrElse { emptyList() },
                 playlists = playlists.getOrElse { emptyList() },
                 recommendedPlaylists = recommended.getOrElse { emptyList() },
                 artists = artists.getOrElse { emptyList() },

@@ -99,6 +99,8 @@ fun MixScreen(
     /** YouTube Music account mixes (empty when not connected). */
     accountMixes: List<AccountMix> = emptyList(),
     onOpenMix: (String) -> Unit = {},
+    mixesLoading: Boolean = false,
+    onLoadMoreMixes: () -> Unit = {},
     modifier: Modifier = Modifier
 ) {
     val listState = rememberScalingLazyListState(initialCenterItemIndex = 0)
@@ -202,8 +204,15 @@ fun MixScreen(
                         }
                     }
                 }
-                item { Spacer(modifier = Modifier.height(56.dp)) }
-                return@ScalingLazyColumn
+                // Show more: the mixed-for-you page holds more cards than the
+                // first batch; keep the recommendations below visible too.
+                item {
+                    WearsicShowMore(
+                        loading = mixesLoading,
+                        onClick = onLoadMoreMixes,
+                        testTag = "mix_show_more_account",
+                    )
+                }
             }
 
             // ---- Made for you (taste-ranked) ----
@@ -246,7 +255,7 @@ fun MixScreen(
                         )
                     }
                 }
-                recommendationsState.tracks.isEmpty() -> item {
+                recommendationsState.tracks.isEmpty() -> if (accountMixes.isEmpty()) item {
                     WearsicEmptyState(
                         title = "No mix yet",
                         message = "Play a few songs and this fills up",
@@ -269,42 +278,53 @@ fun MixScreen(
                     }
                     // Show more: load a fresh batch and append to the list.
                     item {
-                        Box(
-                            modifier = Modifier
-                                .fillMaxWidth()
-                                .clip(CircleShape)
-                                .background(LocalFlagshipColors.current.surface)
-                                .border(1.dp, LocalWearsicAccent.current.copy(alpha = 0.35f), CircleShape)
-                                .wearsicClickable(onClick = onLoadMoreRecommendations)
-                                .padding(horizontal = 16.dp, vertical = 12.dp),
-                            contentAlignment = Alignment.Center
-                        ) {
-                            if (recommendationsState.isLoading) {
-                                CircularProgressIndicator(modifier = Modifier.size(18.dp))
-                            } else {
-                                Row(verticalAlignment = Alignment.CenterVertically) {
-                                    Icon(
-                                        imageVector = Icons.Rounded.Refresh,
-                                        contentDescription = null,
-                                        tint = LocalWearsicAccent.current,
-                                        modifier = Modifier.size(15.dp)
-                                    )
-                                    Spacer(Modifier.width(7.dp))
-                                    Text(
-                                        text = "Show more",
-                                        color = LocalFlagshipColors.current.textPrimary,
-                                        fontFamily = FlagshipDisplayFont,
-                                        fontSize = 12.sp,
-                                        fontWeight = FontWeight.SemiBold
-                                    )
-                                }
-                            }
-                        }
+                        WearsicShowMore(
+                            loading = recommendationsState.isLoading,
+                            onClick = onLoadMoreRecommendations,
+                            testTag = "mix_show_more_recommendations",
+                        )
                     }
                 }
             }
             // Tail room so the final row reaches the readable centre.
             item { Spacer(modifier = Modifier.height(56.dp)) }
+        }
+    }
+}
+
+/** Shared "Show more" pill: account mixes and the recommendation list. */
+@Composable
+internal fun WearsicShowMore(loading: Boolean, onClick: () -> Unit, testTag: String) {
+    Box(
+        modifier = Modifier
+            .fillMaxWidth()
+            .clip(CircleShape)
+            .background(LocalFlagshipColors.current.surface)
+            .border(1.dp, LocalWearsicAccent.current.copy(alpha = 0.35f), CircleShape)
+            .wearsicClickable(onClick = onClick)
+            .padding(horizontal = 16.dp, vertical = 12.dp)
+            .testTag(testTag),
+        contentAlignment = Alignment.Center
+    ) {
+        if (loading) {
+            CircularProgressIndicator(modifier = Modifier.size(18.dp))
+        } else {
+            Row(verticalAlignment = Alignment.CenterVertically) {
+                Icon(
+                    imageVector = Icons.Rounded.Refresh,
+                    contentDescription = null,
+                    tint = LocalWearsicAccent.current,
+                    modifier = Modifier.size(15.dp)
+                )
+                Spacer(Modifier.width(7.dp))
+                Text(
+                    text = "Show more",
+                    color = LocalFlagshipColors.current.textPrimary,
+                    fontFamily = FlagshipDisplayFont,
+                    fontSize = 12.sp,
+                    fontWeight = FontWeight.SemiBold
+                )
+            }
         }
     }
 }

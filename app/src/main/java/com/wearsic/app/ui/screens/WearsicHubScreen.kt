@@ -13,6 +13,7 @@ import androidx.wear.compose.foundation.pager.HorizontalPager
 import com.wearsic.app.model.ArtistGroup
 import com.wearsic.app.model.PlaybackUiState
 import com.wearsic.app.model.Playlist
+import com.wearsic.app.model.AccountMix
 import com.wearsic.app.model.Track
 import com.wearsic.app.ui.theme.WearsicAppBackground
 import com.wearsic.app.ui.viewmodel.LibraryViewModel.AlbumsUiState
@@ -65,6 +66,13 @@ fun WearsicHubScreen(
     accountRecommendations: List<Track> = emptyList(),
     /** Refresh for the "New for you" shelf (account or engine). */
     onRefreshPicks: (() -> Unit)? = null,
+    /** Loads the next page of "New for you" recommendations. */
+    onLoadMoreRecommendations: () -> Unit = {},
+    /** New-release albums from the account; empty when not connected. */
+    newReleases: List<AccountMix> = emptyList(),
+    newReleasesLoading: Boolean = false,
+    onLoadMoreNewReleases: () -> Unit = {},
+    onOpenNewRelease: (String) -> Unit = {},
     favoriteTrackIds: Set<String>,
     onPlay: (List<Track>, Int) -> Unit,
     onPlayFavorites: () -> Unit,
@@ -151,6 +159,11 @@ fun WearsicHubScreen(
                         onOpenArtists = onOpenArtists,
                         onOpenFavorites = onOpenFavorites,
                         onRefreshPicks = onRefreshPicks,
+                        onLoadMoreRecommendations = onLoadMoreRecommendations,
+                        newReleases = newReleases,
+                        newReleasesLoading = newReleasesLoading,
+                        onLoadMoreNewReleases = onLoadMoreNewReleases,
+                        onOpenNewRelease = onOpenNewRelease,
                         offlineDownloads = offlineDownloads,
                     )
 

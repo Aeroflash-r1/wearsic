@@ -72,9 +72,11 @@ import androidx.compose.material.icons.rounded.AutoAwesome
 import androidx.compose.material.icons.rounded.SelfImprovement
 import androidx.wear.compose.material3.ScreenScaffold
 import androidx.wear.compose.foundation.lazy.rememberScalingLazyListState
+import com.wearsic.app.model.AccountMix
 import com.wearsic.app.model.Track
 import com.wearsic.app.ui.components.NowPlayingMiniCard
 import com.wearsic.app.ui.components.WearsicActionTile
+import com.wearsic.app.ui.components.WearsicAlbumTile
 import com.wearsic.app.ui.components.WearsicMoodChip
 import com.wearsic.app.ui.components.WearsicScreenHeader
 import com.wearsic.app.ui.components.WearsicSectionTitle
@@ -150,6 +152,13 @@ fun HomeScreen(
     /** Refreshes whichever source feeds "New for you" (account picks when
      *  connected, the engine picks otherwise). */
     onRefreshPicks: (() -> Unit)? = null,
+    /** Loads the next page of taste-ranked picks (same paging as the Mix tab). */
+    onLoadMoreRecommendations: () -> Unit = {},
+    /** New-release albums from the account; empty when not connected. */
+    newReleases: List<AccountMix> = emptyList(),
+    newReleasesLoading: Boolean = false,
+    onLoadMoreNewReleases: () -> Unit = {},
+    onOpenNewRelease: (String) -> Unit = {},
     offlineDownloads: List<Track> = emptyList(),
     modifier: Modifier = Modifier
 ) {
@@ -408,6 +417,54 @@ fun HomeScreen(
                         tracks = freshPicks,
                         onPlayTrack = onPlay,
                         placeholderIcon = Icons.Rounded.AutoAwesome
+                    )
+                }
+                item {
+                    WearsicShowMore(
+                        loading = recommendationsState.isLoading,
+                        onClick = onLoadMoreRecommendations,
+                        testTag = "home_show_more_picks",
+                    )
+                }
+            }
+
+            // ---- New releases: the account's album cards, same shelf the YT
+            //      Music home shows (empty when signed out). ----
+            if (newReleases.isNotEmpty()) {
+                item {
+                    WearsicSectionTitle(
+                        label = "New releases",
+                        icon = Icons.Rounded.Album,
+                        iconContentDescription = "New release albums"
+                    )
+                }
+                itemsIndexed(
+                    newReleases.chunked(2),
+                    key = { index, _ -> "new_release_row_$index" }
+                ) { _, pair ->
+                    Row(
+                        modifier = Modifier.fillMaxWidth(),
+                        horizontalArrangement = Arrangement.spacedBy(watchScaled(8.dp)),
+                        verticalAlignment = Alignment.Top
+                    ) {
+                        pair.forEach { release ->
+                            WearsicAlbumTile(
+                                title = release.title,
+                                subtitle = release.subtitle,
+                                artworkUrl = release.thumbnailUrl,
+                                onClick = { onOpenNewRelease(release.id) },
+                                modifier = Modifier.weight(1f),
+                                testTag = "new_release_${release.id}"
+                            )
+                        }
+                        if (pair.size == 1) Spacer(Modifier.weight(1f))
+                    }
+                }
+                item {
+                    WearsicShowMore(
+                        loading = newReleasesLoading,
+                        onClick = onLoadMoreNewReleases,
+                        testTag = "home_show_more_new_releases",
                     )
                 }
             }

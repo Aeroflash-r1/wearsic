@@ -160,6 +160,9 @@ class WearsicMockApiClient(private val context: Context) : WearsicApiClient {
     override suspend fun getAccountMixes(baseUrl: String, limit: Int): Result<List<AccountMixDto>> =
         Result.success(emptyList())
 
+    override suspend fun getAccountNewReleases(baseUrl: String, limit: Int): Result<List<AccountMixDto>> =
+        Result.success(emptyList())
+
     override suspend fun getAccountHomeFeed(baseUrl: String): Result<List<AccountShelfDto>> =
         Result.success(emptyList())
 

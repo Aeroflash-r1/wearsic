@@ -176,6 +176,16 @@ class YouTubeAccountServiceTest {
     }
 
     @Test
+    fun `parseNewReleases keeps album cards and drops artist cards`() {
+        val service = YouTubeAccountService()
+        val releases = service.parseNewReleases(NEW_RELEASES_FIXTURE, 10)
+        assertEquals(listOf("MPREb_newalbum"), releases.map { it.id })
+        assertEquals("New Album", releases[0].title)
+        assertEquals("Album Artist", releases[0].subtitle)
+        assertEquals("https://img/newalbum.jpg", releases[0].thumbnailUrl)
+    }
+
+    @Test
     fun `mixes prefer the real YT Music mix cards over song-seeded radios`() {
         val service = YouTubeAccountService()
         // HOME_FIXTURE carries one real mix card (VLPLtestmix). The old
@@ -745,6 +755,26 @@ class YouTubeAccountServiceTest {
             ] } }
           ] } } } } ] } }
         }
+        """
+
+        private const val NEW_RELEASES_FIXTURE = """
+        { "contents": { "singleColumnBrowseResultsRenderer": { "tabs": [ { "tabRenderer": { "content": { "sectionListRenderer": { "contents": [
+          { "musicCarouselShelfRenderer": { "contents": [
+            { "musicTwoRowItemRenderer": {
+                "title": { "runs": [ { "text": "New Album" } ] },
+                "subtitle": { "runs": [ { "text": "Album Artist" } ] },
+                "navigationEndpoint": { "browseEndpoint": { "browseId": "MPREb_newalbum" } },
+                "thumbnailRenderer": { "musicThumbnailRenderer": { "thumbnail": { "thumbnails": [
+                  { "url": "https://img/newalbum.jpg", "width": 600 }
+                ] } } }
+            } },
+            { "musicTwoRowItemRenderer": {
+                "title": { "runs": [ { "text": "New Artist" } ] },
+                "subtitle": { "runs": [ { "text": "Artist" } ] },
+                "navigationEndpoint": { "browseEndpoint": { "browseId": "UCnewartist" } }
+            } }
+          ] } }
+        ] } } } } ] } } }
         """
 
         private const val HOME_FIXTURE = """

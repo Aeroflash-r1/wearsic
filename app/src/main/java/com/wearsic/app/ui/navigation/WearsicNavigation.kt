@@ -289,6 +289,15 @@ fun WearsicApp(
                                     } else {
                                         { libraryVM.refreshRecommendations() }
                                     },
+                                    onLoadMoreRecommendations = { libraryVM.loadMoreRecommendations() },
+                                    newReleases = accountState.newReleases,
+                                    newReleasesLoading = accountState.loading,
+                                    onLoadMoreNewReleases = { playerViewModel.accountViewModel.loadMoreNewReleases() },
+                                    onOpenNewRelease = { id ->
+                                        navController.navigate(
+                                            Screen.PlaylistDetail.createRoute("account-mix:$id", "New release")
+                                        )
+                                    },
                                     favoriteTrackIds = remember(favoritesState.tracks, accountState.likedTracks) {
                                         (favoritesState.tracks.map { it.id } + accountState.likedTracks.map { it.id }).toSet()
                                     },
@@ -445,6 +454,10 @@ fun WearsicApp(
                                     onRefreshRecommendations = { libraryVM.refreshRecommendations() },
                                     onLoadMoreRecommendations = { libraryVM.loadMoreRecommendations() },
                                     accountMixes = accountState.mixes,
+                                    mixesLoading = accountState.loading,
+                                    onLoadMoreMixes = {
+                                        playerViewModel.accountViewModel.loadMoreMixes()
+                                    },
                                     onOpenMix = { mixId ->
                                         // Album-style: open the track list first.
                                         navController.navigate(

@@ -717,7 +717,12 @@ class WearsicHttpApiClient(
         )
 
     override suspend fun getAccountMixes(baseUrl: String, limit: Int): Result<List<AccountMixDto>> =
-        accountCall(baseUrl, "/api/account/mixes?limit=${limit.coerceIn(1, 30)}") { body ->
+        accountCall(baseUrl, "/api/account/mixes?limit=${limit.coerceIn(1, 100)}") { body ->
+            json.decodeFromString<List<AccountMixDto>>(body)
+        }
+
+    override suspend fun getAccountNewReleases(baseUrl: String, limit: Int): Result<List<AccountMixDto>> =
+        accountCall(baseUrl, "/api/account/new-releases?limit=${limit.coerceIn(1, 50)}") { body ->
             json.decodeFromString<List<AccountMixDto>>(body)
         }
 

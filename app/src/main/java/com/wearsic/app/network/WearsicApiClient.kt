@@ -72,6 +72,7 @@ interface WearsicApiClient {
     suspend fun getAccountLiked(baseUrl: String, limit: Int = 50): Result<List<TrackDto>>
     suspend fun getAccountHome(baseUrl: String, limit: Int = 25, refresh: Boolean = false): Result<List<TrackDto>>
     suspend fun getAccountMixes(baseUrl: String, limit: Int = 10): Result<List<AccountMixDto>>
+    suspend fun getAccountNewReleases(baseUrl: String, limit: Int = 12): Result<List<AccountMixDto>>
     suspend fun getAccountHomeFeed(baseUrl: String): Result<List<AccountShelfDto>>
     /** Rates a song on YouTube Music: LIKE / DISLIKE / INDIFFERENT. */
     suspend fun rateTrack(baseUrl: String, videoId: String, rating: String): Result<AccountRateResponseDto>

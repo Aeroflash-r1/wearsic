@@ -3,8 +3,32 @@
 Notable changes, newest first. The format is close to
 [Keep a Changelog](https://keepachangelog.com/).
 
-The current app and server are both **1.0.6** (`app/build.gradle.kts`,
+The current app and server are both **1.0.7** (`app/build.gradle.kts`,
 `ServerVersion.kt`).
+
+## 1.0.7 - 2026-12-08
+
+### Added
+
+- `wearsic device` lists adb endpoints, and `wearsic device delete` removes
+  the stale ones (offline entries or an old watch port). `wearsic shortcuts`
+  now also installs `/slash` commands in the shell (`/connect`, `/status`,
+  `/device delete`, …), so the `wearsic` prefix can be dropped.
+
+### Fixed
+
+- `wearsic connect` now finds the watch on adb builds without mDNS support
+  (Termux's adb is one), remembers the last working address, and falls back to
+  the pairing prompt (or the address shown on the watch) when the device has
+  to be paired again.
+- The like heart no longer silently writes a local-only favorite after one
+  failed account check: a stale account status is re-checked, and a missing
+  status is retried when the app returns to the foreground.
+
+### Changed
+
+- The account setup page states the accepted cookie formats and that a
+  signed-in cookie (`SID`, `SAPISID`, …) is required.
 
 ## 1.0.6 - 2026-12-08
 

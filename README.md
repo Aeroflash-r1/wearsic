@@ -27,7 +27,7 @@ wearsic url
 
 That prints the LAN address and API key for the watch.
 
-Grab `Wearsic-v1.0.6.apk` from the
+Grab `Wearsic-v1.0.7.apk` from the
 [latest release](https://github.com/Aeroflash-r1/wearsic/releases/latest) and
 install it with `wearsic sideload v1.0.6` or `adb install -r`. Then open the
 app, go to Settings → Server URL / API key, and enter both values.
@@ -38,7 +38,7 @@ debugging first. The app reads the file on the next launch and deletes it.
 Watch pairing was added in v1.0.0.
 
 If you'd rather not pipe a script into bash, download the single-file bundle
-`wearsic-server-v1.0.6.sh` from the same release, make it executable, and run
+`wearsic-server-v1.0.7.sh` from the same release, make it executable, and run
 it with the `install` argument. It does the same thing.
 
 To check that the server is alive:
@@ -48,7 +48,7 @@ curl http://localhost:8080/health
 ```
 
 ```json
-{ "status": "ok", "version": "1.0.6", "serverName": "Wearsic Engine" }
+{ "status": "ok", "version": "1.0.7", "serverName": "Wearsic Engine" }
 ```
 
 The real response carries more fields (extraction health, update state,
@@ -143,14 +143,14 @@ The repository currently carries the tags `v1.0.0` through `v1.0.6`.
 Pushing a new tag runs the release workflow:
 
 ```bash
-git tag v1.0.6 && git push origin v1.0.6
+git tag v1.0.7 && git push origin v1.0.7
 ```
 
 A release publishes `Wearsic-v<tag>.apk` (plus `.sha256`) and the server
 archive:
 
 ```
-WEARSIC_ZIP_URL=https://github.com/Aeroflash-r1/wearsic/releases/download/v1.0.6/wearsic-server-termux-v1.0.6.zip
+WEARSIC_ZIP_URL=https://github.com/Aeroflash-r1/wearsic/releases/download/v1.0.7/wearsic-server-termux-v1.0.7.zip
 ```
 
 There is also a single-file server bundle with the same version in its name.

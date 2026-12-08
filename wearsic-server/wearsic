@@ -5857,6 +5857,7 @@ cmd_shortcuts() {
     ip ws-ip
     pair ws-pair
     connect ws-connect
+    device ws-device
     update ws-update
     version ws-version
     dashboard ws-dashboard
@@ -5881,6 +5882,37 @@ cmd_shortcuts() {
     say "  ws-dashboard ws-doctor ws-cf ws-funnel ws-cookies"
     say ""
     say "Examples:  ws-start   ·   ws-cf status   ·   ws-status"
+  fi
+
+  # Slash commands: bash and zsh accept function names like /connect, so the
+  # "wearsic" prefix can be dropped entirely. Kept in a marked block so a
+  # re-run replaces it instead of stacking duplicates.
+  local begin="# >>> wearsic slash commands (managed by 'wearsic shortcuts') >>>"
+  local end="# <<< wearsic slash commands <<<"
+  local block f tmp
+  block="$begin"$'\n'
+  for (( i = 0; i < ${#pairs[@]}; i += 2 )); do
+    n="${pairs[$((i + 1))]}"
+    block="$block/${n#ws-}() { wearsic ${pairs[$i]} \"\$@\"; }"$'\n'
+  done
+  block="${block}${end}"
+  local installed_rc=""
+  for f in "$HOME/.bashrc" "$HOME/.zshrc"; do
+    [ -e "$f" ] || [ "$f" = "$HOME/.bashrc" ] || continue
+    touch "$f" 2>/dev/null || continue
+    [ -w "$f" ] || continue
+    tmp="$f.wearsic.tmp"
+    awk -v b="$begin" -v e="$end" '
+      $0 == b { skip = 1; next }
+      $0 == e { skip = 0; next }
+      !skip { print }
+    ' "$f" > "$tmp" 2>/dev/null || continue
+    printf '%s\n' "$block" >> "$tmp" && mv "$tmp" "$f" && installed_rc="$installed_rc $f"
+  done
+  if [ -n "$installed_rc" ]; then
+    ok "Slash commands installed in:${installed_rc}"
+    say "  /connect  /status  /pair  /device delete  /update  …"
+    say "  Open a new shell (or: source ~/.bashrc) to use them."
   fi
 }
 
@@ -7625,6 +7657,7 @@ usage() {
   item "ip" "this phone's WiFi IP" "this phone's WiFi IP — or save one: wearsic ip 192.168.x.y"
   item "api-key [new]" "show or set the API key" "show or set the API key"
   item "connect" "link the watch (adb)" "find + connect the watch over wireless debugging (--forget to reset)"
+  item "device [delete]" "adb devices / clean up" "list adb devices, or remove stale ones (offline or changed ports)"
   item "sideload [tag]" "install the watch app" "install the release app on the watch (adb)"
   item "pair [URL]" "send to the watch (adb)" "send address + key to the watch (adb, no typing)"
 
@@ -7646,7 +7679,7 @@ usage() {
 
   ICOL=16
   section "Shortcuts" green
-  item "shortcuts" "install ws-* links" "install 1-word aliases (ws-start, ws-stop, …) for this phone"
+  item "shortcuts" "install ws-* links" "install 1-word aliases (ws-start) and /slash commands (/connect) for this phone"
   item "update" "keep it current" "update to the latest release (verified, rollback-safe)"
 
   printf '\n'
@@ -7664,7 +7697,7 @@ usage() {
 # (`wearsic /start`) so a shortcut/alias that forwards a "/"-style
 # command (`/start`) never breaks.
 if [ $# -gt 0 ] && [ "${1:0:1}" = "/" ]; then
-  set -- "${1#/}" "$@"
+  set -- "${1#/}" "${@:2}"
 fi
 case "${1:-}" in
   server)

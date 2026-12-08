@@ -24,6 +24,7 @@
   .dot.ok { background: var(--ok); } .dot.err { background: var(--err); }
   .msg { margin-top: 8px; font-size: 13.5px; color: #9a9aae; white-space: pre-wrap; }
   .msg.ok { color: var(--ok); } .msg.err { color: var(--err); }
+  .hint { margin-top: 6px; font-size: 12.5px; color: #9a9aae; }
   details { color: #b6b6c8; font-size: 13.5px; }
   summary { cursor: pointer; color: var(--accent); }
   code { background: #0c0c10; padding: 1px 5px; border-radius: 6px; font-size: 12.5px; }
@@ -46,6 +47,7 @@
   <div class="card">
     <label for="cookie">YouTube Music cookie</label>
     <textarea id="cookie" placeholder="Paste the Cookie header, a full header block, a JSON export, or a Netscape cookies.txt"></textarea>
+    <div class="hint">Accepted: a <code>Cookie</code> header, a full header block, a JSON export (Cookie-Editor / EditThisCookie) or a Netscape <code>cookies.txt</code>. It must contain your signed-in cookies (<code>SID</code>, <code>SAPISID</code>, …) - a visitor-only cookie is rejected.</div>
     <div class="row">
       <button class="primary" id="save">Test &amp; save</button>
       <button class="ghost" id="clear">Clear login</button>

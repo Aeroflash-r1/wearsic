@@ -99,7 +99,33 @@ normal listening with the feature on.
 
 ---
 
-## Real-account run (2026-12-08) — history did NOT update
+## Control experiment (2026-12-08) — the account and cookie DO work
+
+`ytmusicapi.add_history_item` for "Meaningless Love" (1nonly, SOTIrT6Io68), a
+song absent from this week's and last week's history, returned 204 and the
+song appeared in the "Today" history shelf within ~1 minute. So the account,
+the cookie and the watch-history setting are fine; the problem is Wearsic's
+request or the tracking URLs it uses.
+
+Captured control request (empirical, secrets redacted):
+
+| Aspect | ytmusicapi control | Wearsic start ping |
+|---|---|---|
+| URL host | `s.youtube.com` (as returned) | `music.youtube.com` (rewritten) |
+| Params | `ver,c,cpn` (+ `docid,len` from the URL) | `ver,c,cpn,cmt,rt,final` |
+| Headers | `authorization (SAPISIDHASH)`, `cookie`, `origin`, `user-agent`, `x-goog-authuser`, `x-goog-visitor-id` | `authorization (SAPISIDHASH)`, `cookie`, `origin`, `user-agent`, `x-goog-authuser`, `x-youtube-client-name/version` |
+| SAPISIDHASH timestamp | seconds | milliseconds |
+
+## WEB_REMIX player: needs a CURRENT signatureTimestamp, not a PO token
+
+Probed with the real cookie against `music.youtube.com/youtubei/v1/player`:
+WEB_REMIX answers `UNPLAYABLE: "The page needs to be reloaded."` unless
+`playbackContext.contentPlaybackContext.signatureTimestamp` is a current
+value. Measured: `20794` (days since epoch) → OK with `playbackTracking`;
+`25000` → OK; `20073` → UNPLAYABLE; `19000` → UNPLAYABLE. VISIONOS/IOS
+streaming is unaffected and stays the streaming client.
+
+## Earlier real-account run (2026-12-08) — history did NOT update with Wearsic's pings
 
 A real watch (SM-L310, debug build beside the release app) played songs through
 the real server. The watch -> server half worked: real Media3 positions

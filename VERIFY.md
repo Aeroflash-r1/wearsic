@@ -1,13 +1,13 @@
-# VERIFY.md — real-account verification of listening-history reporting
+# VERIFY.md - real-account verification of listening-history reporting
 
-This page is both the result of the verification run in this environment and the
-exact procedure to finish it on a watch that can actually play a song.
+This page records what the verification run in this environment found, and
+how to finish it on a watch that can actually play a song.
 
-**Status here: NOT fully verified.** The agent runs on the server phone inside
-proot/Termux: no watch is connected over adb and there is no audio output device,
-so a *real* play cannot be produced. Sending a play ping without playback would be
-fake data, which this feature never does (hard rule). What WAS verified is at the
-bottom.
+**Status: not fully verified.** This runs on the server phone inside
+proot/Termux, with no watch connected over adb and no audio output device, so
+a real play cannot be produced here. Sending a play ping without playback
+would be fake data, and this feature never does that. What was verified is at
+the bottom.
 
 ## Prerequisites
 
@@ -38,7 +38,7 @@ curl -s -H "X-Wearsic-Key: $WEARSIC_API_KEY" http://<server>:8080/history/status
 `dry-run` / `auth-expired` / `timeout` / `error`), latency, queue length and a short
 reason. It never contains URLs, cookies or tokens.
 
-## Step 0 — start-only (confirm the song appears before watch time)
+## Step 0 - start-only (confirm the song appears before watch time)
 
 1. Server `.env`: `WEARSIC_SEND_HISTORY=start_only`, restart.
 2. Play one song on the watch for ~30 s.
@@ -49,7 +49,7 @@ reason. It never contains URLs, cookies or tokens.
 
 If it does not, stop and use the diagnosis order at the bottom.
 
-## Step 1 — full mode (watch time)
+## Step 1 - full mode (watch time)
 
 1. `.env`: `WEARSIC_SEND_HISTORY=1`, restart.
 2. Play a song for at least 60 s (keep it playing).
@@ -62,18 +62,18 @@ If it does not, stop and use the diagnosis order at the bottom.
    history atr      host=… params=[cpn] status=204
    ```
 
-## Step 2 — skip test
+## Step 2 - skip test
 
 Play ~25 s and skip to the next song. Expected in `recent`: a `watchtime` 204 with
 `st=0&et≈25` and `final=1`, and no full-length ping. No errors.
 
-## Step 3 — feature off sends nothing
+## Step 3 - feature off sends nothing
 
 Set `WEARSIC_SEND_HISTORY=0` (or toggle the watch setting off), restart, play a song.
 `history/status` shows `"enabled": false`; `sent` does not change; no `history`
 request lines.
 
-## Step 4 — server stops mid-song
+## Step 4 - server stops mid-song
 
 Kill the engine while a song plays. Either a final ping was queued before exit, or
 the pending events survive in `<state>/history-queue.jsonl`. After restart,
@@ -115,9 +115,9 @@ occurrences each). Full shape is now verified with real plays:
 - watchtime: `ver,c,cpn,st,et,cmt` (+ `final=1` on the closing ping)
 - atr:       `POST cpn`
 
-Compared with SimpMusic: the same start/ATR shape and the same `st`/`et`
-watch-time; the extra `cmt` and the closing `final=1` are deliberate additions
-verified here, and `rt` was dropped because SimpMusic does not send it.
+The start and ATR shapes match the reference client, and so do the `st`/`et`
+watch-time pairs. The extra `cmt` and the closing `final=1` are additions made
+here and verified with real plays. `rt` was dropped.
 
 ## Step 2b (2026-12-08) - final=1 on the closing ping
 
@@ -134,7 +134,7 @@ every closing ping in this run did. The song appears in Today exactly once
 
 ## Step 2a (2026-12-08) - watch-time with st, et, cmt
 
-`rt` was dropped (SimpMusic does not send it), the `final` param was removed
+`rt` was dropped, the `final` param was removed
 and the ATR ping disabled, so only the new watch-time params were under test.
 Real plays through the test build sent:
 
@@ -164,7 +164,7 @@ start ping params `ver,c,cpn` only).
   times in the browse response (the ytmusicapi control did exactly the same),
   so that is response shape, not multiple plays.
 
-## Control experiment (2026-12-08) — the account and cookie DO work
+## Control experiment (2026-12-08) - the account and cookie DO work
 
 `ytmusicapi.add_history_item` for "Meaningless Love" (1nonly, SOTIrT6Io68), a
 song absent from this week's and last week's history, returned 204 and the
@@ -190,7 +190,7 @@ value. Measured: `20794` (days since epoch) → OK with `playbackTracking`;
 `25000` → OK; `20073` → UNPLAYABLE; `19000` → UNPLAYABLE. VISIONOS/IOS
 streaming is unaffected and stays the streaming client.
 
-## Earlier real-account run (2026-12-08) — history did NOT update with Wearsic's pings
+## Earlier real-account run (2026-12-08) - history did NOT update with Wearsic's pings
 
 A real watch (SM-L310, debug build beside the release app) played songs through
 the real server. The watch -> server half worked: real Media3 positions
@@ -209,7 +209,7 @@ atr       params=[cpn]                     HTTP 204
   before the test), checked repeatedly over several minutes;
 - they did not appear in the plain YouTube watch history (`FEhistory`) either;
 - adding the cpn to the player call (so the tracking URLs are bound to the
-  session cpn, as SimpMusic does) and retrying changed nothing: all pings 204,
+  session cpn, as the reference client does) and retrying changed nothing: all pings 204,
   no history row.
 
 So the pings are accepted but the play is not attributed to the account. The
@@ -222,9 +222,9 @@ proven to work end to end.**
 
 ## What was verified in this environment
 
-- Protocol grounded in three real implementations: SimpMusic (`core` pinned commit),
-  ytmusicapi `add_history_item`, Metrolist + innertubex (`registerPlayback` /
-  `registerWatchtime`, params `ver,c,cpn,st,et,cmt,rt,final,fmt`).
+- Protocol grounded in real implementations: ytmusicapi `add_history_item`,
+  Metrolist + innertubex (`registerPlayback` / `registerWatchtime`, params
+  `ver,c,cpn,st,et,cmt,rt,final,fmt`).
 - Live with the real account: the authenticated VISIONOS player response contains
   `playbackTracking.videostatsPlaybackUrl`, `videostatsWatchtimeUrl` and `atrUrl`
   (host `s.youtube.com`, `len` already present, no `cpn`; the client adds it).

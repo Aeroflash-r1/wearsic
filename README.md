@@ -1,9 +1,9 @@
 # Wearsic
 
-Wearsic plays YouTube audio on a Wear OS watch. The watch doesn't talk to
-YouTube itself; it talks to a small server you run at home, on a phone or a
-Linux box. No maintainer-run cloud sits in the middle, and there's no account
-or subscription. The UI is built for round 40 to 44 mm screens.
+Wearsic plays YouTube audio on a Wear OS watch. The watch never talks to
+YouTube itself. It talks to a small server you run at home, on a phone or a
+Linux box, so there is no hosted service in the middle and nothing to
+subscribe to. The interface is made for round 40 to 44 mm screens.
 
 The app is Apache-2.0. The server is GPL-3.0-only.
 
@@ -18,7 +18,8 @@ curl -fsSL https://raw.githubusercontent.com/Aeroflash-r1/wearsic/main/install.s
 
 The script installs Java and the other tools it needs, downloads the latest
 signed release, adds the `wearsic` command to your PATH, writes a config with
-a generated API key, and starts the server. The first run takes a few minutes.
+a generated API key, and starts the server. The first run takes a few
+minutes.
 
 ```bash
 wearsic url
@@ -32,9 +33,9 @@ install it with `wearsic sideload v1.0.6` or `adb install -r`. Then open the
 app, go to Settings → Server URL / API key, and enter both values.
 
 Typing all that on a watch is no fun, so `wearsic pair` can push a pairing
-file over adb instead (or `wearsic connect` finds the watch over wireless
-debugging first). The app reads it on the next launch and deletes it. Watch
-pairing was added in v1.0.0.
+file over adb instead, and `wearsic connect` finds the watch over wireless
+debugging first. The app reads the file on the next launch and deletes it.
+Watch pairing was added in v1.0.0.
 
 If you'd rather not pipe a script into bash, download the single-file bundle
 `wearsic-server-v1.0.6.sh` from the same release, make it executable, and run
@@ -51,31 +52,32 @@ curl http://localhost:8080/health
 ```
 
 The real response carries more fields (extraction health, update state,
-latency); the snippet above is trimmed. When `WEARSIC_API_KEY` is set, an
+latency), so the snippet above is trimmed. When `WEARSIC_API_KEY` is set, an
 unauthenticated caller only gets `{"status":"ok"}`.
 
 ## Features
 
-- **Home** — a hero card that turns into the current track, shortcuts to
-  downloads/playlists/albums/artists, and shuffle over your favorites.
-- **Search** — tracks, suggestions and album search against the server.
-- **Mix** — picks based on what you've been playing. Refresh gives you a
+- **Home**: a hero card that turns into the current track, shortcuts to
+  downloads, playlists, albums and artists, and shuffle over your favorites.
+- **Search**: tracks, suggestions and album search against the server.
+- **Mix**: picks based on what you've been playing. Refresh gives you a
   different set, and Show more pages through the results.
-- **Albums & Artists** — search, plus an "Albums for you" shelf and artist
+- **Albums & Artists**: search, plus an "Albums for you" shelf and artist
   pages with their catalog.
-- **Library** — playlists, favorites and downloads in one place.
-- **Queue** — drag to reorder, clear without losing the current song, radio
+- **Library**: playlists, favorites and downloads in one place.
+- **Queue**: drag to reorder, clear without losing the current song, radio
   appends instead of replacing.
-- **Now Playing** — progress ring around the play button, plain prev/next, a
+- **Now Playing**: progress ring around the play button, plain prev/next, a
   volume bar on the bottom edge, synced lyrics you can tap to seek.
-- **Account** — optional YouTube Music sign-in for liked songs, the home
+- **Account**: optional YouTube Music sign-in for liked songs, the home
   feed, mixes and playlists.
-- **Listening sync** (opt-in) — real plays, watch time and skips are reported
+- **Listening sync** (opt-in): real plays, watch time and skips are reported
   back to YouTube Music through the server, so recommendations learn from
   what you actually listen to.
-- **Themes** — dark OLED by default ("Aurora Nocturne"), optional white theme
-  in Settings. Type is set in Plus Jakarta Sans, Outfit and JetBrains Mono.
-- **Offline** — downloaded tracks play without a connection.
+- **Themes**: dark OLED by default ("Aurora Nocturne"), an optional white
+  theme, and a black and glossy grey surface style in Settings. Type is set
+  in Plus Jakarta Sans, Outfit and JetBrains Mono.
+- **Offline**: downloaded tracks play without a connection.
 
 ## Screenshots
 
@@ -101,7 +103,7 @@ YouTube / YouTube Music
 The app is in `app/` (Compose, Wear Compose Material3, Media3/ExoPlayer). The
 server is in `wearsic-server/` (Ktor, NewPipeExtractor, SQLite JDBC). There's
 an optional AI re-ranker for "Made for you" that works with any
-OpenAI-compatible provider; it's off unless you configure it.
+OpenAI-compatible provider. It stays off unless you configure it.
 
 ## Listening history (opt-in)
 
@@ -111,21 +113,20 @@ server, and the server registers the play and sends watch-time pings to
 YouTube with your existing account cookie.
 
 - **Off by default.** Server: `WEARSIC_SEND_HISTORY=1` (full), `start_only`
-  (register the play only, for a first history check), or `dry` (build and log
-  the requests, send nothing).
-  Watch: Settings → "Listening sync".
-- Both gates must be on: the watch toggle controls event reporting, the
+  (register the play only, for a first history check), or `dry` (build and
+  log the requests, send nothing). Watch: Settings → "Listening sync".
+- Both gates must be on. The watch toggle controls event reporting, and the
   server env decides whether anything is forwarded to YouTube.
-- Only real data: positions come from Media3; seeks, pauses and skips shape
-  the reported ranges, and a completed play is reported as such.
-- The server queues events durably (state dir), retries with backoff and
+- Only real data goes out. Positions come from Media3, seeks, pauses and
+  skips shape the reported ranges, and a completed play is reported as such.
+- The server queues events durably (state dir), retries with backoff, and
   drops anything older than 24 h. Sends are serialized and never touch the
   audio path.
-- Watch → server API: `POST /history/start`, `POST /history/progress`,
+- Watch to server API: `POST /history/start`, `POST /history/progress`,
   `POST /history/end`, `GET /history/status` (same `X-Wearsic-Key` auth as
   the rest of the API).
 
-This uses YouTube's private playback-tracking endpoints; they can change
+This uses YouTube's private playback-tracking endpoints, which can change
 without notice. See `VERIFY.md` for how to confirm it works on your account.
 
 ## Build

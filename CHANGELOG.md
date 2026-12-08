@@ -4,30 +4,15 @@ Notable changes, newest first. The format is close to
 [Keep a Changelog](https://keepachangelog.com/).
 
 The current app and server are both **1.0.6** (`app/build.gradle.kts`,
-`ServerVersion.kt`). These are the tags present in this checkout, with the
-dates and subjects git records for them:
+`ServerVersion.kt`).
 
-| Tag | Date | Tag subject |
-|---|---|---|
-| `v1.0.6` | 2026-12-08 | Release 1.0.6: history sharing, real Mix cards, glossy grey style |
-| `v1.0.5` | 2026-12-07 | Release 1.0.5: security hardening, server speed, docs audit, new logo |
-| `v1.0.4` | 2026-12-04 | Wearsic 1.0.4 — screen-off battery work |
-| `v1.0.3` | 2026-12-03 | Release 1.0.3: in-app Wear OS updates |
-| `v1.0.2` | 2026-12-01 | Release 1.0.2: server album ranking + app search/queue fixes |
-| `v1.0.1` | 2026-11-29 | Audit round 2: diag gating, match-lookup IO, scrub fixture test, docs |
-| `v1.0.0` | 2026-11-29 | Security hardening per audit (rate limits, auth, signed updates, hygiene) |
-
-The tag subjects are the surviving per-release record. Longer notes are kept
-below where they exist; entries for 1.0.3 and 1.0.4 were consolidated rather
-than reconstructed.
-
-## 1.0.6 — 2026-12-08
+## 1.0.6 - 2026-12-08
 
 ### Added
 
 - Opt-in listening-history sharing: finished real plays are reported back to
-  the connected YouTube Music account (Settings → Share listening). Only
-  genuine playback is sent — never simulated plays.
+  the connected YouTube Music account (Settings -> Share listening). Only
+  genuine playback is sent, never simulated plays.
 - Mix tab uses YouTube Music's own "Mix for you" cards (with cover collages)
   when an account is connected, and pages through them with Show more.
 - Home "New for you" shelf: the picks carousel now ends with a Show more
@@ -35,7 +20,7 @@ than reconstructed.
 - "Grey surfaces" appearance option: black canvas with glossy neutral grey
   cards, the familiar Google-app dark look. Accent and text colours still
   come from Settings. The app-colour list gained pure White, which is now
-  the default; the default text tint is Orchid.
+  the default, and the default text tint is Orchid.
 
 ### Changed
 
@@ -47,7 +32,7 @@ than reconstructed.
 ### Fixed
 
 - Queue never seeds itself from search results, and related tracks are
-  deduplicated by song title so the same song cannot repeat from a
+  deduplicated by song title, so the same song cannot repeat from a
   different artist upload.
 - Home picks retry after the next real play instead of being pinned by a
   failed fetch, and no longer loop-retry.
@@ -56,7 +41,7 @@ than reconstructed.
   (`JAVA_HOME` first), so a newer `java` on PATH can no longer make every
   start fail with an unknown VM option.
 
-## 1.0.5 — 2026-12-07
+## 1.0.5 - 2026-12-07
 
 ### Added
 
@@ -122,16 +107,17 @@ than reconstructed.
 - In-app update downloads resume after a dropped WiFi connection instead of
   starting the 3 MB APK over, and stale APKs are cleaned from the cache.
 
-## 1.0.4 — 2026-12-04
+## 1.0.4 - 2026-12-04
 
-Tag subject: **"Wearsic 1.0.4 — screen-off battery work"**. See the release
-map at the top for the tag summary.
+Battery work for the screen-off case. The detailed notes were consolidated
+into the 1.0.5 entry.
 
-## 1.0.3 — 2026-12-03
+## 1.0.3 - 2026-12-03
 
-See the release map at the top for the tag summary.
+In-app Wear OS updates. The detailed notes were consolidated into the 1.0.5
+entry.
 
-## 1.0.2 — 2026-12-01
+## 1.0.2 - 2026-12-01
 
 ### Fixed
 
@@ -147,7 +133,7 @@ See the release map at the top for the tag summary.
   what broke Previous. The one-retry replay guard for truncated streams is
   unchanged.
 
-## 1.0.1 — 2026-11-29
+## 1.0.1 - 2026-11-29
 
 - Version bump. The fixes below first went out under the `1.0.0` tag without a
   version change, and the updater only installs strictly newer versions, so
@@ -176,7 +162,7 @@ See the release map at the top for the tag summary.
 - Failed auth attempts are throttled per peer. Authenticated buckets are
   keyed by peer + key.
 
-## 1.0.0 — 2026-11-29
+## 1.0.0 - 2026-11-29
 
 First public release. Internal markers (`matcher_version_wipe` = 1.4.4, the
 legacy `it:` id migration, tests mentioning 1.5.x/1.6.x) predate the public

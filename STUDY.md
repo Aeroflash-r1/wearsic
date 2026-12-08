@@ -1,8 +1,8 @@
-# STUDY.md — sending real listening history back to YouTube Music
+# STUDY.md - sending real listening history back to YouTube Music
 
-Phase 0 study. Sources read: this repository at branch `feature/send-history`, SimpMusic
-(`maxrave-dev/SimpMusic` + its pinned `core` submodule commit `36db877b583b`), and
-ytmusicapi (`sigma67/ytmusicapi`). Nothing was changed.
+Notes from reading this repository on branch `feature/send-history`,
+ytmusicapi (`sigma67/ytmusicapi`) and the scraper core of a public open-source
+YouTube Music client (commit `36db877b583b`) before writing any code.
 
 ---
 
@@ -58,7 +58,7 @@ listening-derived signal today is the opt-in auto-like:
   `accountViewModel.rate(track.id, "LIKE")` → `POST /api/account/rate`.
 - The comment at `:128` states the previous assumption: "YouTube's API accepts no raw
   play history, so what we CAN send is a like." That assumption is what this feature
-  revisits (SimpMusic demonstrably posts playback/watch-time pings).
+  revisits: real clients do post playback and watch-time pings.
 
 ### A.5 Watch app state available for real events
 
@@ -80,10 +80,10 @@ This is enough to emit real start/progress/pause/seek/end events with true posit
 
 ---
 
-## B. How SimpMusic does it (reference)
+## B. How the reference client does it
 
-SimpMusic's scraper lives in the pinned `core` submodule (`maxrave-dev/core@36db877b`);
-paths below are relative to that repo unless marked *SimpMusic*.
+Its scraper lives in a pinned `core` module (commit `36db877b`); the paths
+below are relative to that module.
 
 ### B.1 Where the tracking URLs come from
 
@@ -177,5 +177,5 @@ Cadence in `data/src/androidMain/.../mediaservice/MediaServiceHandlerImpl.kt:808
 
 Open questions to settle in Phase 1: whether the `/player` tracking call can reuse the
 existing lean response when it already carries `playbackTracking`; exact ping cadence
-(SimpMusic ~20 s vs the 10–30 s range requested); whether to send ATR; and how the
+(the reference client sends about every 20 s; the 10-30 s range was requested); whether to send ATR; and how the
 watch toggle should be surfaced now that the server has an env gate too.

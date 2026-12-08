@@ -112,7 +112,16 @@ case "${1:-}" in __aot_*) AOT_ENTRY=1 ;; esac
 # Older JDKs reject unknown options outright ("Unrecognized VM option"), so the
 # flag is added only when `java -version` reports 25 or newer.
 java_major_version() {
-  java -version 2>&1 | head -1 | sed -n 's/.*version "\([0-9][0-9]*\).*/\1/p'
+  # Match the JVM the generated start script will actually launch. When
+  # JAVA_HOME is set, Gradle's script uses "$JAVA_HOME/bin/java" — which can
+  # be an older JDK than the one first on PATH. Detecting the wrong one added
+  # JDK-25-only flags (UseCompactObjectHeaders) to a JDK-17 launch, and every
+  # start died with "Unrecognized VM option".
+  local bin=java
+  if [ -n "${JAVA_HOME:-}" ] && [ -x "$JAVA_HOME/bin/java" ]; then
+    bin="$JAVA_HOME/bin/java"
+  fi
+  "$bin" -version 2>&1 | head -1 | sed -n 's/.*version "\([0-9][0-9]*\).*/\1/p'
 }
 
 jvm_flags_for_java() {

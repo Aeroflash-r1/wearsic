@@ -1683,11 +1683,6 @@ fun Application.module(
                 val limit = call.request.queryParameters["limit"]?.toIntOrNull()?.coerceIn(1, 100) ?: 10
                 call.respond(accountService.mixes(limit))
             }
-            get("/account/new-releases") {
-                if (!call.requireAccountKey(apiKey)) return@get
-                val limit = call.request.queryParameters["limit"]?.toIntOrNull()?.coerceIn(1, 50) ?: 12
-                call.respond(accountService.newReleases(limit))
-            }
             get("/account/mix") {
                 if (!call.requireAccountKey(apiKey)) return@get
                 val id = call.request.queryParameters["id"]

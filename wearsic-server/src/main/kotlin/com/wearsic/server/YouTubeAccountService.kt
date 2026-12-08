@@ -41,8 +41,6 @@ class YouTubeAccountService(
         const val HOME_BROWSE_ID = "FEmusic_home"
         /** The YT Music app's "Mix for you" page (curated mix cards). */
         const val MIXED_FOR_YOU_BROWSE_ID = "FEmusic_mixed_for_you"
-        /** New-release albums page (same shelf SimpMusic's home shows). */
-        const val NEW_RELEASES_BROWSE_ID = "FEmusic_new_releases"
         /** The account's own playlists live on this library shelf. */
         const val PLAYLISTS_BROWSE_ID = "FEmusic_liked_playlists"
         /** The account's saved/subscribed artists. */
@@ -53,6 +51,7 @@ class YouTubeAccountService(
 
         /** A cookie check is reused for this long unless someone forces one. */
         const val STATUS_TTL_MS: Long = 5 * 60 * 1000L
+        private const val MIXES_PAGE_TTL_MS: Long = 60_000L
 
         /** Home page reuse window: Home, Mixes and shelves open together. */
         private const val HOME_PAGE_TTL_MS = 60_000L
@@ -230,6 +229,14 @@ class YouTubeAccountService(
      * never read the previous account's page.
      */
     private val homePages = TtlLoaderCache<String, String>(2)
+
+    /**
+     * The "Mixed for you" grid, shared by every `/account/mixes` call for
+     * [MIXES_PAGE_TTL_MS]. The watch asks for the first page when Mix opens
+     * and a bigger page on "Show more"; without this cache that was two
+     * identical YouTube browse round trips ~seconds apart.
+     */
+    private val mixedForYouPages = TtlLoaderCache<String, String>(2)
 
     /**
      * Drops the short-lived shared Home copy. A USER-initiated refresh must
@@ -486,8 +493,11 @@ class YouTubeAccountService(
      */
     suspend fun mixes(limit: Int = 10): List<AccountMix> {
         val cookie = YoutubeSession.cookie ?: return emptyList()
+        val key = "${YoutubeSession.authUser}:${cookie.hashCode()}"
         val page = runCatching {
-            browse(MIXED_FOR_YOU_BROWSE_ID, continuation = null, cookie = cookie)
+            mixedForYouPages.getOrLoad(key, MIXES_PAGE_TTL_MS) {
+                browse(MIXED_FOR_YOU_BROWSE_ID, continuation = null, cookie = cookie)
+            }
         }.getOrNull()
         val cards = page?.let { parseMixedForYou(it, limit) }.orEmpty()
         if (cards.isNotEmpty()) return cards
@@ -501,32 +511,6 @@ class YouTubeAccountService(
         return parseHomeMixes(body, limit + 1)
             .filterNot { it.id == LIKED_BROWSE_ID }
             .take(limit)
-    }
-
-    /**
-     * New-release albums, the same shelf SimpMusic shows on its home:
-     * `FEmusic_new_releases` cards (album browse ids, artist subtitles,
-     * square cover art). Empty when signed out or the page has no cards.
-     */
-    suspend fun newReleases(limit: Int = 12): List<AccountMix> {
-        if (limit <= 0) return emptyList()
-        val cookie = YoutubeSession.cookie ?: return emptyList()
-        val page = runCatching {
-            browse(NEW_RELEASES_BROWSE_ID, continuation = null, cookie = cookie)
-        }.getOrNull() ?: return emptyList()
-        return parseNewReleases(page, limit)
-    }
-
-    /** Pure half of [newReleases] (unit-tested). */
-    internal fun parseNewReleases(body: String, limit: Int): List<AccountMix> {
-        if (limit <= 0) return emptyList()
-        val root = runCatching { json.parseToJsonElement(body) }.getOrNull() ?: return emptyList()
-        val out = mutableListOf<AccountMix>()
-        val seen = HashSet<String>()
-        // Album/EP/single cards use MPRE… browse ids; radio and artist cards
-        // must never appear in the New releases shelf.
-        collectMixCards(root, out, limit, seen) { it.startsWith("MPRE") }
-        return out
     }
 
     /** Pure half of [mixes] (unit-tested against recorded fixtures). */
@@ -1416,15 +1400,13 @@ class YouTubeAccountService(
         out: MutableList<AccountMix>,
         limit: Int,
         seen: MutableSet<String>,
-        /** Which browse ids count as a card; defaults to playlists/radios. */
-        accept: (String) -> Boolean = { it.startsWith("VL") || it.startsWith("RD") },
     ) {
         if (out.size >= limit) return
         val obj = (element as? JsonObject) ?: return
         obj.getObject("musicTwoRowItemRenderer")?.let { renderer ->
             val browseId = renderer.getObject("navigationEndpoint")
                 ?.getObject("browseEndpoint")?.getString("browseId")
-            if (browseId != null && accept(browseId)) {
+            if (browseId != null && (browseId.startsWith("VL") || browseId.startsWith("RD"))) {
                 val title = renderer.getObject("title")?.getArray("runs")
                     ?.mapNotNull { it.asObject()?.getString("text") }
                     ?.joinToString("")?.trim()?.takeIf { it.isNotEmpty() }
@@ -1444,9 +1426,9 @@ class YouTubeAccountService(
             if (out.size >= limit) break
             if (key == "musicTwoRowItemRenderer") continue
             runCatching {
-                for (item in child.jsonArray) collectMixCards(item, out, limit, seen, accept)
+                for (item in child.jsonArray) collectMixCards(item, out, limit, seen)
             }.getOrNull() ?: runCatching {
-                collectMixCards(child, out, limit, seen, accept)
+                collectMixCards(child, out, limit, seen)
             }
         }
     }

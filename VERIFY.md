@@ -99,6 +99,36 @@ normal listening with the feature on.
 
 ---
 
+## Real-account run (2026-12-08) — history did NOT update
+
+A real watch (SM-L310, debug build beside the release app) played songs through
+the real server. The watch -> server half worked: real Media3 positions
+produced sessions, and every ping was accepted:
+
+```
+start     params=[ver,c,cpn,cmt,rt,final]   HTTP 204  (141 ms)
+watchtime params=[ver,c,cpn,st,et,cmt,rt,final] HTTP 204
+atr       params=[cpn]                     HTTP 204
+```
+
+14 requests across several songs, 0 failures, no auth expiry. Yet:
+
+- the songs did not appear in the account's YouTube Music history
+  (`FEmusic_history`: "This week"/"Last week" shelves, newest entry from
+  before the test), checked repeatedly over several minutes;
+- they did not appear in the plain YouTube watch history (`FEhistory`) either;
+- adding the cpn to the player call (so the tracking URLs are bound to the
+  session cpn, as SimpMusic does) and retrying changed nothing: all pings 204,
+  no history row.
+
+So the pings are accepted but the play is not attributed to the account. The
+remaining differences from the references are: they use a WEB_REMIX player
+response (this server's WEB_REMIX player answers UNPLAYABLE "The page needs to
+be reloaded", likely a PO-token requirement), and the account's history setting
+could not be inspected directly from here (the existing "This week" entries
+suggest it is on, but a recent pause cannot be ruled out). **The feature is not
+proven to work end to end.**
+
 ## What was verified in this environment
 
 - Protocol grounded in three real implementations: SimpMusic (`core` pinned commit),
@@ -117,7 +147,8 @@ normal listening with the feature on.
 
 ## What was NOT verified
 
-- A real play reaching YouTube and appearing in the account's history (no watch/adb,
-  no audio output here).
+- A real play reaching YouTube and appearing in the account's history: attempted
+  with a real watch and real playback; pings were accepted but no history entry
+  appeared (see above).
 - Watch-time acceptance by YouTube beyond the mocked 204.
 - Whether recommendations change (cannot be verified immediately).

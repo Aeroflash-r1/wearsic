@@ -3,12 +3,13 @@
 Notable changes, newest first. The format is close to
 [Keep a Changelog](https://keepachangelog.com/).
 
-The current app and server are both **1.0.5** (`app/build.gradle.kts`,
+The current app and server are both **1.0.6** (`app/build.gradle.kts`,
 `ServerVersion.kt`). These are the tags present in this checkout, with the
 dates and subjects git records for them:
 
 | Tag | Date | Tag subject |
 |---|---|---|
+| `v1.0.6` | 2026-12-08 | Release 1.0.6: history sharing, real Mix cards, glossy grey style |
 | `v1.0.5` | 2026-12-07 | Release 1.0.5: security hardening, server speed, docs audit, new logo |
 | `v1.0.4` | 2026-12-04 | Wearsic 1.0.4 — screen-off battery work |
 | `v1.0.3` | 2026-12-03 | Release 1.0.3: in-app Wear OS updates |
@@ -19,6 +20,41 @@ dates and subjects git records for them:
 The tag subjects are the surviving per-release record. Longer notes are kept
 below where they exist; entries for 1.0.3 and 1.0.4 were consolidated rather
 than reconstructed.
+
+## 1.0.6 — 2026-12-08
+
+### Added
+
+- Opt-in listening-history sharing: finished real plays are reported back to
+  the connected YouTube Music account (Settings → Share listening). Only
+  genuine playback is sent — never simulated plays.
+- Mix tab uses YouTube Music's own "Mix for you" cards (with cover collages)
+  when an account is connected, and pages through them with Show more.
+- Home "New for you" shelf: the picks carousel now ends with a Show more
+  card, and a Settings toggle turns the whole shelf off.
+- "Grey surfaces" appearance option: black canvas with glossy neutral grey
+  cards, the familiar Google-app dark look. Accent and text colours still
+  come from Settings. The app-colour list gained pure White, which is now
+  the default; the default text tint is Orchid.
+
+### Changed
+
+- Account data (liked songs, mixes, playlists, artists, Home shelves) loads
+  in parallel instead of one request after another.
+- The server caches the "Mixed for you" page for 60 seconds, so opening Mix
+  and then Show more no longer repeats the same YouTube request.
+
+### Fixed
+
+- Queue never seeds itself from search results, and related tracks are
+  deduplicated by song title so the same song cannot repeat from a
+  different artist upload.
+- Home picks retry after the next real play instead of being pinned by a
+  failed fetch, and no longer loop-retry.
+- The New releases shelf was removed from Home and the server API.
+- `run-termux.sh` now detects the JDK that actually launches the server
+  (`JAVA_HOME` first), so a newer `java` on PATH can no longer make every
+  start fail with an unknown VM option.
 
 ## 1.0.5 — 2026-12-07
 

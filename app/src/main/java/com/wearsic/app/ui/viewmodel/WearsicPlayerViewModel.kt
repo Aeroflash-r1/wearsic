@@ -8,6 +8,7 @@ import androidx.lifecycle.AndroidViewModel
 import androidx.lifecycle.viewModelScope
 import com.wearsic.app.WearsicApp
 import com.wearsic.app.data.ListeningHistoryReporter
+import com.wearsic.app.data.relatedQueueFor
 import com.wearsic.app.data.db.WearsicDownloadEntity
 import com.wearsic.app.model.PlaybackUiState
 import com.wearsic.app.model.Track
@@ -400,13 +401,8 @@ class WearsicPlayerViewModel(
                 return@launch
             }
 
-            val results = searchState.value.results
-            val resultIndex = results.indexOfFirst { it.id == trackToPlay.id }
-            if (resultIndex >= 0) {
-                playbackViewModel.playTracks(results, resultIndex)
-                return@launch
-            }
-
+            // Never reuse the search result list as the queue: tapping one song
+            // must not enqueue every similar-named hit from other artists.
             playbackViewModel.playTrack(trackToPlay)
         }
     }
@@ -442,10 +438,7 @@ class WearsicPlayerViewModel(
                     title = trackToPlay.title.takeIf { it.isNotBlank() },
                 )
             }.getOrNull()?.getOrNull().orEmpty()
-            val filtered = related
-                .filter { it.id != trackToPlay.id }
-                .distinctBy { it.id }
-                .take(15)
+            val filtered = relatedQueueFor(trackToPlay, related)
             if (filtered.isNotEmpty()) {
                 playbackViewModel.addToQueue(filtered)
             }

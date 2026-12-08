@@ -105,6 +105,7 @@ fun WearsicApp(
     val dynamicColorEnabled by settingsVM.dynamicColorEnabled.collectAsStateWithLifecycle()
     val userAccent by settingsVM.userAccent.collectAsStateWithLifecycle()
     val textColor by settingsVM.textColor.collectAsStateWithLifecycle()
+    val glossyGrey by settingsVM.glossyGrey.collectAsStateWithLifecycle()
 
     val rotaryDirectionInverted by settingsVM.rotaryDirectionInverted.collectAsStateWithLifecycle()
 
@@ -132,13 +133,13 @@ fun WearsicApp(
     val shellAccent = if (savedAccent != null && savedAccentIsAurora && !artworkModeSelected) {
         savedAccent
     } else {
-        com.wearsic.app.ui.theme.FlagshipColors.Cyan
+        com.wearsic.app.ui.theme.WearsicDefaultAccent
     }
     val effectiveAccent = when {
         (dynamicColorEnabled || artworkModeSelected) && artworkColors.fromArtwork ->
             artworkColors.accent
         savedAccent != null && savedAccentIsAurora && !artworkModeSelected -> savedAccent
-        else -> com.wearsic.app.ui.theme.FlagshipColors.Cyan
+        else -> com.wearsic.app.ui.theme.WearsicDefaultAccent
     }
 
     // Lyric results belong to one track; drop them when the track changes.
@@ -190,6 +191,7 @@ fun WearsicApp(
                     // Now Playing screen (which is restored to WearsicTheme below).
                     com.wearsic.app.ui.theme.FlagshipTheme(
                         light = false,
+                        grey = glossyGrey,
                         textColor = textColor?.let { Color(it) },
                     ) {
                     SwipeDismissableNavHost(
@@ -201,6 +203,7 @@ fun WearsicApp(
                             // library refresh never recomposes the other screens.
                             composable(Screen.Hub.route) {
                                 val accountState by playerViewModel.accountViewModel.uiState.collectAsStateWithLifecycle()
+                                val showNewForYou by settingsVM.showNewForYou.collectAsStateWithLifecycle()
                                 // Account picks age slowly; refresh once per return
                                 // to the foreground (throttled in the ViewModel).
                                 LifecycleEventEffect(Lifecycle.Event.ON_RESUME) {
@@ -283,21 +286,9 @@ fun WearsicApp(
                                     failoverServerName = failoverServerName,
                                     offlineReason = offlineReason,
                                     offlineDownloads = offlineDownloads,
-                                    accountRecommendations = accountState.homeTracks,
-                                    onRefreshPicks = if (accountState.status?.connected == true) {
-                                        { playerViewModel.accountViewModel.refreshPicks() }
-                                    } else {
-                                        { libraryVM.refreshRecommendations() }
-                                    },
+                                    onRefreshPicks = { libraryVM.refreshRecommendations() },
                                     onLoadMoreRecommendations = { libraryVM.loadMoreRecommendations() },
-                                    newReleases = accountState.newReleases,
-                                    newReleasesLoading = accountState.loading,
-                                    onLoadMoreNewReleases = { playerViewModel.accountViewModel.loadMoreNewReleases() },
-                                    onOpenNewRelease = { id ->
-                                        navController.navigate(
-                                            Screen.PlaylistDetail.createRoute("account-mix:$id", "New release")
-                                        )
-                                    },
+                                    showNewForYou = showNewForYou,
                                     favoriteTrackIds = remember(favoritesState.tracks, accountState.likedTracks) {
                                         (favoritesState.tracks.map { it.id } + accountState.likedTracks.map { it.id }).toSet()
                                     },
@@ -637,6 +628,7 @@ fun WearsicApp(
                                 val appUpdateState by settingsVM.appUpdateState.collectAsStateWithLifecycle()
                                 val accountState by playerViewModel.accountViewModel.uiState.collectAsStateWithLifecycle()
                                 val shareListeningEnabled by settingsVM.shareListening.collectAsStateWithLifecycle()
+                                val showNewForYouEnabled by settingsVM.showNewForYou.collectAsStateWithLifecycle()
                                 val eightDEnabled by settingsVM.eightDEnabled.collectAsStateWithLifecycle()
                                 val eightDRotationMs by settingsVM.eightDRotationMs.collectAsStateWithLifecycle()
 
@@ -722,6 +714,10 @@ fun WearsicApp(
                                         navController.navigate(Screen.Account.route)
                                     },
                                     shareListeningEnabled = shareListeningEnabled,
+                                    showNewForYouEnabled = showNewForYouEnabled,
+                                    onShowNewForYouToggled = { settingsVM.setShowNewForYou(it) },
+                                    glossyGreySurfaces = glossyGrey,
+                                    onGlossyGreyToggled = { settingsVM.setGlossyGrey(it) },
                                     onShareListeningToggled = { settingsVM.setShareListening(it) },
                                     eightDEnabled = eightDEnabled,
                                     onEightDToggled = { settingsVM.setEightDEnabled(it) },

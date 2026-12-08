@@ -205,7 +205,7 @@ fun MixScreen(
                     }
                 }
                 // Show more: the mixed-for-you page holds more cards than the
-                // first batch; keep the recommendations below visible too.
+                // first batch.
                 item {
                     WearsicShowMore(
                         loading = mixesLoading,
@@ -213,6 +213,10 @@ fun MixScreen(
                         testTag = "mix_show_more_account",
                     )
                 }
+                // With a connected account the curated mixes ARE the Mix tab;
+                // the engine list below is the signed-out fallback.
+                item { Spacer(modifier = Modifier.height(56.dp)) }
+                return@ScalingLazyColumn
             }
 
             // ---- Made for you (taste-ranked) ----

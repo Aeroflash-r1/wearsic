@@ -199,12 +199,6 @@ class WearsicMusicRepository(
             .map { dtoList -> dtoList.map { it.toDomainMix() } }
     }
 
-    suspend fun getAccountNewReleases(limit: Int = 12): Result<List<AccountMix>> {
-        val currentUrl = getServerUrl()
-        return httpApiClient.getAccountNewReleases(currentUrl, limit)
-            .map { dtoList -> dtoList.map { it.toDomainMix() } }
-    }
-
     suspend fun getAccountHomeFeed(): Result<List<AccountShelf>> {
         val currentUrl = getServerUrl()
         return httpApiClient.getAccountHomeFeed(currentUrl)

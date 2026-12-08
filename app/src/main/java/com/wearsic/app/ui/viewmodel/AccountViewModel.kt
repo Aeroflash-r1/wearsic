@@ -16,6 +16,8 @@ import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.flow.StateFlow
 import kotlinx.coroutines.flow.asStateFlow
 import kotlinx.coroutines.flow.first
+import kotlinx.coroutines.async
+import kotlinx.coroutines.coroutineScope
 import kotlinx.coroutines.flow.update
 import kotlinx.coroutines.launch
 
@@ -37,7 +39,6 @@ class AccountViewModel(application: Application) : AndroidViewModel(application)
         val likedTracks: List<Track> = emptyList(),
         val homeTracks: List<Track> = emptyList(),
         val mixes: List<AccountMix> = emptyList(),
-        val newReleases: List<AccountMix> = emptyList(),
         val playlists: List<AccountPlaylist> = emptyList(),
         val recommendedPlaylists: List<AccountPlaylist> = emptyList(),
         val artists: List<AccountArtist> = emptyList(),
@@ -81,7 +82,6 @@ class AccountViewModel(application: Application) : AndroidViewModel(application)
                                 likedTracks = emptyList(),
                                 homeTracks = emptyList(),
                                 mixes = emptyList(),
-                                newReleases = emptyList(),
                                 playlists = emptyList(),
                                 recommendedPlaylists = emptyList(),
                                 artists = emptyList(),
@@ -122,45 +122,38 @@ class AccountViewModel(application: Application) : AndroidViewModel(application)
         }
     }
 
-    /** "Show more" for the New releases shelf (same card shape as mixes). */
-    fun loadMoreNewReleases() {
-        val current = _uiState.value
-        if (current.loading || current.status?.connected != true) return
-        val nextLimit = (current.newReleases.size + 12).coerceAtMost(50)
-        viewModelScope.launch {
-            _uiState.update { it.copy(loading = true) }
-            val more = musicRepository.getAccountNewReleases(limit = nextLimit)
-            _uiState.update {
-                it.copy(
-                    loading = false,
-                    newReleases = more.getOrElse { _ -> it.newReleases },
-                    error = more.exceptionOrNull()?.message ?: it.error,
-                )
-            }
-        }
-    }
+    private suspend fun loadMusic(serverUrl: String) = coroutineScope {
+        // These are independent server reads. Running them together turns a
+        // cold account refresh from the SUM of seven round trips into roughly
+        // the slowest one — on a watch that is the difference between ~1s and
+        // several seconds before the Mix tab has anything to show.
+        val liked = async { musicRepository.getAccountLiked(limit = 50) }
+        val home = async { musicRepository.getAccountHome(limit = 25) }
+        val mixes = async { musicRepository.getAccountMixes(limit = 30) }
+        val playlists = async { musicRepository.getAccountPlaylists(limit = 25) }
+        val recommended = async { musicRepository.getAccountRecommendedPlaylists(limit = 10) }
+        val artists = async { musicRepository.getAccountArtists(limit = 25) }
+        val shelves = async { musicRepository.getAccountHomeFeed() }
 
-    private suspend fun loadMusic(serverUrl: String) {        val liked = musicRepository.getAccountLiked(limit = 50)
-        val home = musicRepository.getAccountHome(limit = 25)
-        val mixes = musicRepository.getAccountMixes(limit = 30)
-        val newReleases = musicRepository.getAccountNewReleases(limit = 12)
-        val playlists = musicRepository.getAccountPlaylists(limit = 25)
-        val recommended = musicRepository.getAccountRecommendedPlaylists(limit = 10)
-        val artists = musicRepository.getAccountArtists(limit = 25)
-        val shelves = musicRepository.getAccountHomeFeed()
-        val likedTracks = liked.getOrElse { emptyList() }
+        val likedResult = liked.await()
+        val likedTracks = likedResult.getOrElse { emptyList() }
+        val homeTracks = home.await().getOrElse { emptyList() }
+        val mixItems = mixes.await().getOrElse { emptyList() }
+        val playlistItems = playlists.await().getOrElse { emptyList() }
+        val recommendedItems = recommended.await().getOrElse { emptyList() }
+        val artistItems = artists.await().getOrElse { emptyList() }
+        val homeShelfItems = shelves.await().getOrElse { emptyList() }
         _uiState.update {
             it.copy(
                 loading = false,
                 likedTracks = likedTracks,
-                homeTracks = home.getOrElse { emptyList() },
-                mixes = mixes.getOrElse { emptyList() },
-                newReleases = newReleases.getOrElse { emptyList() },
-                playlists = playlists.getOrElse { emptyList() },
-                recommendedPlaylists = recommended.getOrElse { emptyList() },
-                artists = artists.getOrElse { emptyList() },
-                homeShelves = shelves.getOrElse { emptyList() },
-                error = liked.exceptionOrNull()?.message,
+                homeTracks = homeTracks,
+                mixes = mixItems,
+                playlists = playlistItems,
+                recommendedPlaylists = recommendedItems,
+                artists = artistItems,
+                homeShelves = homeShelfItems,
+                error = likedResult.exceptionOrNull()?.message,
             )
         }
         // One-time-per-connect bridge: any local Wearsic favorite that is not

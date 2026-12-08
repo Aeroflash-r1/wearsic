@@ -13,7 +13,6 @@ import androidx.wear.compose.foundation.pager.HorizontalPager
 import com.wearsic.app.model.ArtistGroup
 import com.wearsic.app.model.PlaybackUiState
 import com.wearsic.app.model.Playlist
-import com.wearsic.app.model.AccountMix
 import com.wearsic.app.model.Track
 import com.wearsic.app.ui.theme.WearsicAppBackground
 import com.wearsic.app.ui.viewmodel.LibraryViewModel.AlbumsUiState
@@ -61,18 +60,12 @@ fun WearsicHubScreen(
     failoverServerName: String?,
     offlineReason: String? = null,
     offlineDownloads: List<Track>,
-    /** YouTube Music home picks: when non-empty they replace the engine
-     *  recommendations inside the EXISTING "New for you" section. */
-    accountRecommendations: List<Track> = emptyList(),
     /** Refresh for the "New for you" shelf (account or engine). */
     onRefreshPicks: (() -> Unit)? = null,
     /** Loads the next page of "New for you" recommendations. */
     onLoadMoreRecommendations: () -> Unit = {},
-    /** New-release albums from the account; empty when not connected. */
-    newReleases: List<AccountMix> = emptyList(),
-    newReleasesLoading: Boolean = false,
-    onLoadMoreNewReleases: () -> Unit = {},
-    onOpenNewRelease: (String) -> Unit = {},
+    /** Whether Home shows the "New for you" shelf (Settings option). */
+    showNewForYou: Boolean = true,
     favoriteTrackIds: Set<String>,
     onPlay: (List<Track>, Int) -> Unit,
     onPlayFavorites: () -> Unit,
@@ -133,11 +126,7 @@ fun WearsicHubScreen(
                 when (page) {
                     0 -> HomeScreen(
                         recentTracks = recentTracks,
-                        recommendationsState = if (accountRecommendations.isNotEmpty()) {
-                            recommendationsState.copy(tracks = accountRecommendations)
-                        } else {
-                            recommendationsState
-                        },
+                        recommendationsState = recommendationsState,
                         favorites = favoritesState.tracks,
                         isServerReachable = serverReachable,
                         offlineReason = offlineReason,
@@ -160,10 +149,7 @@ fun WearsicHubScreen(
                         onOpenFavorites = onOpenFavorites,
                         onRefreshPicks = onRefreshPicks,
                         onLoadMoreRecommendations = onLoadMoreRecommendations,
-                        newReleases = newReleases,
-                        newReleasesLoading = newReleasesLoading,
-                        onLoadMoreNewReleases = onLoadMoreNewReleases,
-                        onOpenNewRelease = onOpenNewRelease,
+                        showNewForYou = showNewForYou,
                         offlineDownloads = offlineDownloads,
                     )
 

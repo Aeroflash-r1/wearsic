@@ -16,13 +16,16 @@ import androidx.compose.foundation.layout.width
 import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.layout.height
 import androidx.compose.foundation.lazy.LazyRow
+import androidx.compose.foundation.lazy.itemsIndexed
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.heightIn
 import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.shape.RoundedCornerShape
+import androidx.wear.compose.material3.CircularProgressIndicator
 import androidx.wear.compose.material3.Icon
 import androidx.wear.compose.material3.Text
 import androidx.compose.material.icons.Icons
+import androidx.compose.material.icons.rounded.Refresh
 import androidx.compose.material.icons.rounded.Schedule
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.remember
@@ -64,6 +67,8 @@ fun WearsicTrackShelf(
     onPlayTrack: (List<Track>, Int) -> Unit,
     modifier: Modifier = Modifier,
     placeholderIcon: ImageVector = Icons.Rounded.Schedule,
+    /** Optional extra card after the tracks (e.g. "Show more"). */
+    trailing: (@Composable () -> Unit)? = null,
 ) {
     val context = LocalContext.current
     val accent = LocalWearsicAccent.current
@@ -77,8 +82,13 @@ fun WearsicTrackShelf(
         contentPadding = PaddingValues(horizontal = shelfPadding),
         horizontalArrangement = Arrangement.spacedBy(watchScaled(8.dp))
     ) {
-        items(tracks.size) { index ->
-            val track = tracks[index]
+        // Stable keys let "Show more" APPEND without rebuilding every card
+        // (and its image request); the index suffix keeps duplicate ids in
+        // malformed server pages from crashing the row.
+        itemsIndexed(
+            items = tracks,
+            key = { index, track -> "${track.id}#$index" }
+        ) { index, track ->
             Column(
                 modifier = Modifier
                     .width(cardWidth)
@@ -145,6 +155,9 @@ fun WearsicTrackShelf(
                 )
             }
         }
+        if (trailing != null) {
+            item { trailing() }
+        }
     }
 }
 
@@ -193,5 +206,60 @@ fun WearsicMoodChip(
                 maxLines = 1
             )
         }
+    }
+}
+
+/**
+ * "Show more" as a shelf card, matching the track cards' artwork size and
+ * caption so it reads as the next item in the horizontal flow.
+ */
+@Composable
+fun WearsicShelfMoreCard(
+    loading: Boolean,
+    onClick: () -> Unit,
+    modifier: Modifier = Modifier,
+    label: String = "Show more",
+) {
+    val accent = LocalWearsicAccent.current
+    val artSize = watchScaled(WearsicDimens.ShelfCardArt)
+    Column(
+        modifier = modifier
+            .width(artSize)
+            .clickable(
+                interactionSource = remember { MutableInteractionSource() },
+                indication = null,
+                onClick = onClick
+            ),
+        horizontalAlignment = Alignment.CenterHorizontally
+    ) {
+        Box(
+            modifier = Modifier
+                .size(artSize)
+                .clip(RoundedCornerShape(WearsicDimens.ArtRadius))
+                .background(LocalFlagshipColors.current.glassFill)
+                .border(1.dp, LocalFlagshipColors.current.glassBorder, RoundedCornerShape(WearsicDimens.ArtRadius)),
+            contentAlignment = Alignment.Center
+        ) {
+            if (loading) {
+                CircularProgressIndicator(modifier = Modifier.size(watchScaled(18.dp)))
+            } else {
+                Icon(
+                    imageVector = Icons.Rounded.Refresh,
+                    contentDescription = null,
+                    tint = accent,
+                    modifier = Modifier.size(watchScaled(20.dp))
+                )
+            }
+        }
+        Spacer(Modifier.height(watchScaled(3.dp)))
+        Text(
+            text = label,
+            color = LocalFlagshipColors.current.textPrimary,
+            fontSize = 10.sp,
+            fontWeight = FontWeight.Medium,
+            maxLines = 1,
+            overflow = TextOverflow.Ellipsis,
+            textAlign = TextAlign.Center
+        )
     }
 }

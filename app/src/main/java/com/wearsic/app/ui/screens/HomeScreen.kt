@@ -72,11 +72,9 @@ import androidx.compose.material.icons.rounded.AutoAwesome
 import androidx.compose.material.icons.rounded.SelfImprovement
 import androidx.wear.compose.material3.ScreenScaffold
 import androidx.wear.compose.foundation.lazy.rememberScalingLazyListState
-import com.wearsic.app.model.AccountMix
 import com.wearsic.app.model.Track
 import com.wearsic.app.ui.components.NowPlayingMiniCard
 import com.wearsic.app.ui.components.WearsicActionTile
-import com.wearsic.app.ui.components.WearsicAlbumTile
 import com.wearsic.app.ui.components.WearsicMoodChip
 import com.wearsic.app.ui.components.WearsicScreenHeader
 import com.wearsic.app.ui.components.WearsicSectionTitle
@@ -84,6 +82,7 @@ import com.wearsic.app.ui.components.WearsicSecondaryPillButton
 import com.wearsic.app.ui.components.WearsicSongRow
 import com.wearsic.app.ui.components.WearsicSongRowArtwork
 import com.wearsic.app.ui.components.WearsicTrackShelf
+import com.wearsic.app.ui.components.WearsicShelfMoreCard
 import com.wearsic.app.ui.theme.LocalWearsicAccent
 import com.wearsic.app.ui.theme.WearsicAccentAmber
 import com.wearsic.app.ui.theme.WearsicAccentMint
@@ -154,11 +153,8 @@ fun HomeScreen(
     onRefreshPicks: (() -> Unit)? = null,
     /** Loads the next page of taste-ranked picks (same paging as the Mix tab). */
     onLoadMoreRecommendations: () -> Unit = {},
-    /** New-release albums from the account; empty when not connected. */
-    newReleases: List<AccountMix> = emptyList(),
-    newReleasesLoading: Boolean = false,
-    onLoadMoreNewReleases: () -> Unit = {},
-    onOpenNewRelease: (String) -> Unit = {},
+    /** Settings option: hide the whole "New for you" shelf when off. */
+    showNewForYou: Boolean = true,
     offlineDownloads: List<Track> = emptyList(),
     modifier: Modifier = Modifier
 ) {
@@ -172,25 +168,37 @@ fun HomeScreen(
     }
     // Derived once per state change; the shelf below only renders it.
     val freshPicks = remember(recommendationsState.tracks, knownIds) {
-        filterNewToYou(recommendationsState.tracks, knownIds)
+        // No 10-track cap: "Show more" appends to this list and must grow.
+        filterNewToYou(recommendationsState.tracks, knownIds, limit = 50)
     }
-    // Recommendations: fetch ONCE when the tab is first shown with an empty
-    // list (the server holds a 30-min cache, so this is one cheap POST).
-    // A previous FAILED fetch pins errorMessage — the guard keeps that state
-    // pinned so a flaky server can never trap this effect in a retry loop
-    // (every state change restarts LaunchedEffect); the user can always
-    // re-run it from the Mix tab.
+    // Recommendations: fetch ONCE per seed set when the tab is first shown
+    // with an empty list (the server holds a 30-min cache, so this is one
+    // cheap POST). The seed signature mirrors LibraryViewModel: favorites
+    // first, recents otherwise. Remembering the last attempted signature
+    // means a FAILED fetch is not retried in a loop, while the first real
+    // play (a new seed) still unlocks the shelf without an app restart.
+    val seedSignature = remember(favorites, recentTracks) {
+        val seeds = if (favorites.isNotEmpty()) favorites.take(6) else recentTracks.take(6)
+        seeds.map { it.id }.filter { it.isNotBlank() }.joinToString("|")
+    }
+    // Plain remember, NOT rememberSaveable: after process death the picks
+    // state is gone too, so the effect must be allowed to fetch again. The
+    // remembered signature is only here to stop a FAILED fetch retrying in
+    // a loop within this process.
+    var lastSeedAttempt by remember { mutableStateOf("") }
     LaunchedEffect(
+        seedSignature,
         isServerReachable,
         recommendationsState.tracks.isEmpty(),
-        recommendationsState.isLoading,
-        recommendationsState.errorMessage
+        recommendationsState.isLoading
     ) {
         if (isServerReachable &&
             recommendationsState.tracks.isEmpty() &&
-            recommendationsState.errorMessage == null &&
-            !recommendationsState.isLoading
+            !recommendationsState.isLoading &&
+            seedSignature.isNotEmpty() &&
+            seedSignature != lastSeedAttempt
         ) {
+            lastSeedAttempt = seedSignature
             onRefreshRecommendations()
         }
     }
@@ -384,7 +392,7 @@ fun HomeScreen(
             //      have NOT heard yet. Renders the same cached state the
             //      Mix tab refreshes (one POST, 30-min server cache); this
             //      shelf itself triggers no network work. ----
-            if (freshPicks.isNotEmpty()) {
+            if (showNewForYou && freshPicks.isNotEmpty()) {
                 item {
                     WearsicSectionTitle(
                         label = "New for you",
@@ -416,55 +424,15 @@ fun HomeScreen(
                     WearsicTrackShelf(
                         tracks = freshPicks,
                         onPlayTrack = onPlay,
-                        placeholderIcon = Icons.Rounded.AutoAwesome
-                    )
-                }
-                item {
-                    WearsicShowMore(
-                        loading = recommendationsState.isLoading,
-                        onClick = onLoadMoreRecommendations,
-                        testTag = "home_show_more_picks",
-                    )
-                }
-            }
-
-            // ---- New releases: the account's album cards, same shelf the YT
-            //      Music home shows (empty when signed out). ----
-            if (newReleases.isNotEmpty()) {
-                item {
-                    WearsicSectionTitle(
-                        label = "New releases",
-                        icon = Icons.Rounded.Album,
-                        iconContentDescription = "New release albums"
-                    )
-                }
-                itemsIndexed(
-                    newReleases.chunked(2),
-                    key = { index, _ -> "new_release_row_$index" }
-                ) { _, pair ->
-                    Row(
-                        modifier = Modifier.fillMaxWidth(),
-                        horizontalArrangement = Arrangement.spacedBy(watchScaled(8.dp)),
-                        verticalAlignment = Alignment.Top
-                    ) {
-                        pair.forEach { release ->
-                            WearsicAlbumTile(
-                                title = release.title,
-                                subtitle = release.subtitle,
-                                artworkUrl = release.thumbnailUrl,
-                                onClick = { onOpenNewRelease(release.id) },
-                                modifier = Modifier.weight(1f),
-                                testTag = "new_release_${release.id}"
+                        placeholderIcon = Icons.Rounded.AutoAwesome,
+                        // Show more rides at the end of the horizontal flow,
+                        // not as a separate full-width row.
+                        trailing = {
+                            WearsicShelfMoreCard(
+                                loading = recommendationsState.isLoading,
+                                onClick = onLoadMoreRecommendations,
                             )
                         }
-                        if (pair.size == 1) Spacer(Modifier.weight(1f))
-                    }
-                }
-                item {
-                    WearsicShowMore(
-                        loading = newReleasesLoading,
-                        onClick = onLoadMoreNewReleases,
-                        testTag = "home_show_more_new_releases",
                     )
                 }
             }

@@ -73,6 +73,14 @@ class WearsicPreferencesRepository(private val context: Context) {
          * Off by default - it writes to the account's Liked Music.
          */
         val KEY_SHARE_LISTENING = booleanPreferencesKey("share_listening_with_account")
+        /** Whether the Home "New for you" shelf is shown at all. On by default. */
+        val KEY_SHOW_NEW_FOR_YOU = booleanPreferencesKey("show_new_for_you")
+        /**
+         * Surface style: false keeps the violet-tinted obsidian flagship
+         * palette; true switches cards/rows to neutral black + glossy grey
+         * (the familiar Google-app dark look). Text and accent stay user-picked.
+         */
+        val KEY_GLOSSY_GREY = booleanPreferencesKey("glossy_grey_surfaces")
         /**
          * Whether the player's album-art disc rotates slowly with the song.
          * The motion is free (drawn in the layer phase), but some users find
@@ -301,6 +309,22 @@ class WearsicPreferencesRepository(private val context: Context) {
 
     suspend fun setShareListening(enabled: Boolean) {
         editPreferences { preferences -> preferences[KEY_SHARE_LISTENING] = enabled }
+    }
+
+    val showNewForYouFlow: Flow<Boolean> = context.dataStore.data
+        .catch { emit(emptyPreferences()) }
+        .map { preferences -> preferences[KEY_SHOW_NEW_FOR_YOU] ?: true }
+
+    suspend fun setShowNewForYou(enabled: Boolean) {
+        editPreferences { preferences -> preferences[KEY_SHOW_NEW_FOR_YOU] = enabled }
+    }
+
+    val glossyGreyFlow: Flow<Boolean> = context.dataStore.data
+        .catch { emit(emptyPreferences()) }
+        .map { preferences -> preferences[KEY_GLOSSY_GREY] ?: false }
+
+    suspend fun setGlossyGrey(enabled: Boolean) {
+        editPreferences { preferences -> preferences[KEY_GLOSSY_GREY] = enabled }
     }
 
     suspend fun setEightDRotationMs(ms: Int) {

@@ -721,11 +721,6 @@ class WearsicHttpApiClient(
             json.decodeFromString<List<AccountMixDto>>(body)
         }
 
-    override suspend fun getAccountNewReleases(baseUrl: String, limit: Int): Result<List<AccountMixDto>> =
-        accountCall(baseUrl, "/api/account/new-releases?limit=${limit.coerceIn(1, 50)}") { body ->
-            json.decodeFromString<List<AccountMixDto>>(body)
-        }
-
     override suspend fun getAccountHomeFeed(baseUrl: String): Result<List<AccountShelfDto>> =
         withContext(Dispatchers.IO) {
             val urlValidation = validateBaseUrl(baseUrl)

@@ -76,6 +76,34 @@ object FlagshipColors {
     val GlowOrchid = Color(0x296366F1)
 }
 
+/**
+ * Neutral "Google dark" palette: pure-black canvas, glossy grey raised
+ * surfaces, white-grey hairlines. The accent and text tint still come from
+ * Settings, so this is a surface treatment rather than a second theme.
+ */
+object FlagshipGreyColors {
+    val Canvas = Color(0xFF000000)
+    val SurfaceLow = Color(0xFF0C0C0E)
+    val Surface = Color(0xFF161618)
+    val SurfaceHigh = Color(0xFF1F1F22)
+    val SurfaceRaised = Color(0xFF2A2A2E)
+
+    val TextPrimary = Color(0xFFF4F4F5)
+    val TextSecondary = Color(0xFFC7C7CC)
+    val TextMuted = Color(0xFF8E8E93)
+    val TextOnAccent = Color(0xFF101012)
+
+    val GlassFill = Color(0x17FFFFFF)
+    val GlassBorder = Color(0x2EFFFFFF)
+    val Hairline = Color(0x1AFFFFFF)
+
+    val Orchid = Color(0xFFC7C7CC)
+    val Lime = Color(0xFFE5E5EA)
+    val Amber = Color(0xFFD1D1D6)
+    val Rose = Color(0xFFFF6B81)
+    val Error = Color(0xFFFF6B81)
+}
+
 /** Display = Plus Jakarta Sans (geometric, flagship), body = Outfit (soft,
  * highly legible at watch sizes), mono = JetBrains Mono for timers/counters. */
 val FlagshipDisplayFont = FontFamily(
@@ -172,8 +200,13 @@ val FlagshipTypography = Typography(
 
 /** Build a cold-obsidian Material 3 scheme around the chosen accent colour.
  * Dynamic artwork tint still works: the accent drives primary/secondary. */
-fun flagshipColorScheme(accent: Color, light: Boolean = false): ColorScheme {
+fun flagshipColorScheme(
+    accent: Color,
+    light: Boolean = false,
+    grey: Boolean = false,
+): ColorScheme {
     if (light) return lightFlagshipColorScheme(accent)
+    if (grey) return greyFlagshipColorScheme(accent)
     return ColorScheme(
         primary = accent,
         primaryDim = lerp(accent, Color.White, 0.18f),
@@ -200,6 +233,37 @@ fun flagshipColorScheme(accent: Color, light: Boolean = false): ColorScheme {
         onError = FlagshipColors.TextOnAccent,
     )
 }
+
+/**
+ * Neutral dark scheme for the Glossy Grey style: black canvas, grey
+ * containers, white-grey outlines. The user accent still drives primary;
+ * secondary/tertiary stay monochrome so the shell never gains a hue.
+ */
+private fun greyFlagshipColorScheme(accent: Color): ColorScheme = ColorScheme(
+    primary = accent,
+    primaryDim = lerp(accent, Color.White, 0.18f),
+    primaryContainer = lerp(accent, Color.Black, 0.62f),
+    onPrimary = FlagshipGreyColors.TextOnAccent,
+    onPrimaryContainer = lerp(accent, Color.White, 0.6f),
+    secondary = FlagshipGreyColors.TextSecondary,
+    secondaryDim = FlagshipGreyColors.TextMuted,
+    secondaryContainer = FlagshipGreyColors.SurfaceRaised,
+    onSecondary = FlagshipGreyColors.TextOnAccent,
+    onSecondaryContainer = FlagshipGreyColors.TextPrimary,
+    tertiary = FlagshipGreyColors.Lime,
+    onTertiary = FlagshipGreyColors.TextOnAccent,
+    surfaceContainer = FlagshipGreyColors.Surface,
+    surfaceContainerLow = FlagshipGreyColors.SurfaceLow,
+    surfaceContainerHigh = FlagshipGreyColors.SurfaceHigh,
+    onSurface = FlagshipGreyColors.TextPrimary,
+    onSurfaceVariant = FlagshipGreyColors.TextSecondary,
+    outline = FlagshipGreyColors.Hairline,
+    outlineVariant = Color(0x12FFFFFF),
+    background = FlagshipGreyColors.Canvas,
+    onBackground = FlagshipGreyColors.TextPrimary,
+    error = FlagshipGreyColors.Error,
+    onError = FlagshipGreyColors.TextOnAccent,
+)
 
 /**
  * The white / light flagship palette: near-white surfaces, dark ink text and
@@ -316,15 +380,38 @@ private fun lightFlagshipPalette() = FlagshipPalette(
     error = FlagshipLightColors.Error,
 )
 
+private fun greyFlagshipPalette() = FlagshipPalette(
+    canvas = FlagshipGreyColors.Canvas,
+    surfaceLow = FlagshipGreyColors.SurfaceLow,
+    surface = FlagshipGreyColors.Surface,
+    surfaceHigh = FlagshipGreyColors.SurfaceHigh,
+    surfaceRaised = FlagshipGreyColors.SurfaceRaised,
+    textPrimary = FlagshipGreyColors.TextPrimary,
+    textSecondary = FlagshipGreyColors.TextSecondary,
+    textMuted = FlagshipGreyColors.TextMuted,
+    textOnAccent = FlagshipGreyColors.TextOnAccent,
+    hairline = FlagshipGreyColors.Hairline,
+    glassFill = FlagshipGreyColors.GlassFill,
+    glassBorder = FlagshipGreyColors.GlassBorder,
+    orchid = FlagshipGreyColors.Orchid,
+    lime = FlagshipGreyColors.Lime,
+    amber = FlagshipGreyColors.Amber,
+    rose = FlagshipGreyColors.Rose,
+    error = FlagshipGreyColors.Error,
+)
+
 /** Provided by [FlagshipTheme]; defaults to the dark palette. */
 val LocalFlagshipColors = staticCompositionLocalOf { darkFlagshipPalette() }
 
+/** App-wide default text tint when the user never picked one. */
+val WearsicDefaultTextColor: Color = Color(0xFFB494FF) // Orchid
+
 /**
  * Text-colour catalog offered in Settings. The first entry is the default
- * off-white; picking it stores null instead of an explicit colour.
+ * orchid; picking it stores null instead of an explicit colour.
  */
 val WearsicTextColorChoices: List<Pair<String, Color>> = listOf(
-    "Default" to FlagshipColors.TextPrimary,
+    "Default" to WearsicDefaultTextColor,
     "Lavender" to Color(0xFFC4B5FD),
     "Mint" to Color(0xFF9BE7C4),
     "Sky" to Color(0xFF9CC7FF),
@@ -347,6 +434,8 @@ val WearsicTextColorChoices: List<Pair<String, Color>> = listOf(
 @Composable
 fun FlagshipTheme(
     light: Boolean = false,
+    /** Black canvas + glossy grey cards; overrides the violet obsidian shell. */
+    grey: Boolean = false,
     textColor: Color? = null,
     content: @Composable () -> Unit
 ) {
@@ -354,13 +443,20 @@ fun FlagshipTheme(
     // Artwork-driven accents stay a Now Playing feature, so a playing album
     // can never turn whole screens amber.
     val accent = LocalWearsicAccent.current
-    val scheme = remember(accent, light) { flagshipColorScheme(accent, light) }
-    val palette = remember(light, textColor) {
-        val base = if (light) lightFlagshipPalette() else darkFlagshipPalette()
-        if (textColor == null) base else base.copy(
-            textPrimary = textColor,
-            textSecondary = textColor.copy(alpha = 0.78f),
-            textMuted = textColor.copy(alpha = 0.55f),
+    val scheme = remember(accent, light, grey) {
+        flagshipColorScheme(accent, light = light, grey = grey)
+    }
+    val palette = remember(light, grey, textColor) {
+        val base = when {
+            light -> lightFlagshipPalette()
+            grey -> greyFlagshipPalette()
+            else -> darkFlagshipPalette()
+        }
+        val tint = textColor ?: WearsicDefaultTextColor
+        base.copy(
+            textPrimary = tint,
+            textSecondary = tint.copy(alpha = 0.78f),
+            textMuted = tint.copy(alpha = 0.55f),
         )
     }
     androidx.compose.runtime.CompositionLocalProvider(

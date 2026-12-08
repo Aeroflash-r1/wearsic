@@ -30,6 +30,7 @@ import androidx.compose.foundation.text.KeyboardOptions
 import androidx.compose.material.icons.rounded.Add
 import androidx.compose.material.icons.rounded.CheckCircle
 import androidx.compose.material.icons.rounded.Close
+import androidx.compose.material.icons.rounded.DarkMode
 import androidx.compose.material.icons.rounded.Delete
 import androidx.compose.material.icons.rounded.AutoAwesome
 import androidx.compose.material.icons.rounded.Dns
@@ -103,6 +104,8 @@ import com.wearsic.app.ui.theme.wearsicSecondaryText
 import com.wearsic.app.ui.theme.wearsicAccentContainer
 import com.wearsic.app.ui.theme.LocalWearsicAccent
 import com.wearsic.app.ui.theme.WearsicAppColorChoices
+import com.wearsic.app.ui.theme.WearsicDefaultAccent
+import com.wearsic.app.ui.theme.WearsicDefaultTextColor
 import com.wearsic.app.ui.theme.WearsicDimens
 import com.wearsic.app.ui.theme.WearsicAppBackground
 import com.wearsic.app.ui.theme.rememberWearsicListContentPadding
@@ -171,6 +174,12 @@ fun SettingsScreen(
     /** Opt-in: report listened songs to YouTube Music for personalization. */
     shareListeningEnabled: Boolean = false,
     onShareListeningToggled: (Boolean) -> Unit = {},
+    /** Whether Home shows the "New for you" shelf. */
+    showNewForYouEnabled: Boolean = true,
+    onShowNewForYouToggled: (Boolean) -> Unit = {},
+    /** Black canvas + glossy grey cards instead of violet obsidian. */
+    glossyGreySurfaces: Boolean = false,
+    onGlossyGreyToggled: (Boolean) -> Unit = {},
     /** 8D audio: rotate the stereo field (headphones only). */
     eightDEnabled: Boolean = false,
     onEightDToggled: (Boolean) -> Unit = {},
@@ -479,7 +488,10 @@ fun SettingsScreen(
                             modifier = Modifier
                                 .fillMaxWidth()
                                 .clip(CircleShape)
-                                .background(LocalWearsicAccent.current)
+                                // Same fill as the search bar: black glass, not
+                                // a solid accent pill.
+                                .background(LocalFlagshipColors.current.glassFill)
+                                .border(1.dp, LocalFlagshipColors.current.hairline, CircleShape)
                                 .wearsicClickable { testConnectionNow() }
                                 .padding(horizontal = WearsicDimens.ScreenPaddingH, vertical = 10.dp)
                                 .testTag("settings_test_connection"),
@@ -489,13 +501,13 @@ fun SettingsScreen(
                                 Icon(
                                     imageVector = Icons.Rounded.NetworkCheck,
                                     contentDescription = "Test Connection",
-                                    tint = LocalFlagshipColors.current.textOnAccent,
+                                    tint = LocalFlagshipColors.current.textPrimary,
                                     modifier = Modifier.size(18.dp)
                                 )
                                 Spacer(modifier = Modifier.width(8.dp))
                                 Text(
                                     text = "Test Connection",
-                                    color = LocalFlagshipColors.current.textOnAccent,
+                                    color = LocalFlagshipColors.current.textPrimary,
                                     fontFamily = FlagshipDisplayFont,
                                     fontSize = 12.sp,
                                     fontWeight = FontWeight.Bold
@@ -745,18 +757,31 @@ fun SettingsScreen(
                 )
             }
 
+            // Surface style: violet obsidian (default) or the neutral
+            // black + glossy grey look familiar from Google's dark apps.
+            item {
+                SettingsPillItem(
+                    title = "Grey surfaces",
+                    subtitle = if (glossyGreySurfaces) "On · black + glossy grey" else "Off · violet obsidian",
+                    icon = Icons.Rounded.DarkMode,
+                    iconTint = if (glossyGreySurfaces) LocalWearsicAccent.current else LocalFlagshipColors.current.textMuted,
+                    onClick = { onGlossyGreyToggled(!glossyGreySurfaces) },
+                    testTag = "settings_glossy_grey"
+                )
+            }
+
             // Colours live behind compact rows: the watch face is small, so
             // the swatch grids only open on request instead of always eating
             // half the screen.
             val appColourName = WearsicAppColorChoices
-                .firstOrNull { it.second.toArgb() == (userAccentArgb ?: FlagshipColors.Cyan.toArgb()) }
-                ?.first ?: "Violet"
+                .firstOrNull { it.second.toArgb() == (userAccentArgb ?: WearsicDefaultAccent.toArgb()) }
+                ?.first ?: "White"
             item {
                 SettingsPillItem(
                     title = "App colour",
                     subtitle = if (showAppColors) "Tap to close" else appColourName,
                     icon = Icons.Rounded.Palette,
-                    iconTint = Color(userAccentArgb ?: FlagshipColors.Cyan.toArgb()),
+                    iconTint = Color(userAccentArgb ?: WearsicDefaultAccent.toArgb()),
                     showChevron = true,
                     onClick = { showAppColors = !showAppColors },
                     testTag = "settings_app_colour"
@@ -784,7 +809,7 @@ fun SettingsScreen(
                                         name = name,
                                         color = color,
                                         selected = color.toArgb() ==
-                                            (userAccentArgb ?: FlagshipColors.Cyan.toArgb()),
+                                            (userAccentArgb ?: WearsicDefaultAccent.toArgb()),
                                         onClick = { onUserAccentSelected(color.toArgb()) },
                                         testTag = "settings_color_${name.lowercase()}",
                                         modifier = Modifier.weight(1f)
@@ -843,7 +868,7 @@ fun SettingsScreen(
                                 horizontalArrangement = Arrangement.SpaceEvenly
                             ) {
                                 rowColors.forEach { (name, color) ->
-                                    val isDefault = color == FlagshipColors.TextPrimary
+                                    val isDefault = color == WearsicDefaultTextColor
                                     AppColorSwatch(
                                         name = name,
                                         color = color,
@@ -880,6 +905,17 @@ fun SettingsScreen(
             // Personalization opt-in: real listening history is reported to
             // the server (which forwards it to YouTube Music when
             // WEARSIC_SEND_HISTORY is enabled); likes still follow.
+            item {
+                SettingsPillItem(
+                    title = "New for you",
+                    subtitle = if (showNewForYouEnabled) "On · home picks" else "Off · hidden",
+                    icon = Icons.Rounded.AutoAwesome,
+                    iconTint = if (showNewForYouEnabled) LocalWearsicAccent.current else LocalFlagshipColors.current.textMuted,
+                    onClick = { onShowNewForYouToggled(!showNewForYouEnabled) },
+                    testTag = "settings_show_new_for_you"
+                )
+            }
+
             item {
                 SettingsPillItem(
                     title = "Listening sync",

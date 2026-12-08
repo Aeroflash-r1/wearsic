@@ -128,12 +128,17 @@ val WearsicColorScheme = ColorScheme(
  */
 const val ARTWORK_ACCENT_AUTO = 0x7F000001
 
+/** App-wide accent when the user never picked one: white shell. */
+val WearsicDefaultAccent: Color = Color.White
+
 val WearsicAppColorChoices: List<Pair<String, Color>> = listOf(
-    // Aurora Nocturne catalog — the new flagship palette. Aurora Cyan is the
-    // signature preset (also the app default when no choice is saved).
+    // Aurora Nocturne catalog — the new flagship palette. White is the
+    // shipping default when no choice is saved.
     // "Artwork (auto)" is first: it lets the player transport and accents
     // follow the current track's palette.
     "Artwork (auto)" to Color(ARTWORK_ACCENT_AUTO),
+    // Pure white: the shipping default shell accent.
+    "White" to Color(0xFFFFFFFF),
     "Aurora Cyan" to Color(0xFF5FE7F0),
     "Orchid" to Color(0xFFB494FF),
     "Aurora Lime" to Color(0xFFB9F56E),

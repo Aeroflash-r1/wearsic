@@ -103,6 +103,22 @@ class SettingsViewModel(application: Application) : AndroidViewModel(application
         viewModelScope.launch { preferencesRepository.setShareListening(enabled) }
     }
 
+    /** Whether the Home "New for you" shelf is shown. */
+    val showNewForYou: StateFlow<Boolean> = preferencesRepository.showNewForYouFlow
+        .stateIn(viewModelScope, SharingStarted.WhileSubscribed(5000), true)
+
+    fun setShowNewForYou(enabled: Boolean) {
+        viewModelScope.launch { preferencesRepository.setShowNewForYou(enabled) }
+    }
+
+    /** Black canvas + glossy grey cards (Google-app dark) instead of violet obsidian. */
+    val glossyGrey: StateFlow<Boolean> = preferencesRepository.glossyGreyFlow
+        .stateIn(viewModelScope, SharingStarted.WhileSubscribed(5000), false)
+
+    fun setGlossyGrey(enabled: Boolean) {
+        viewModelScope.launch { preferencesRepository.setGlossyGrey(enabled) }
+    }
+
     fun setEightDEnabled(enabled: Boolean) {
         com.wearsic.app.media.audio.EightDSettings.enabled = enabled
         viewModelScope.launch { preferencesRepository.setEightDEnabled(enabled) }

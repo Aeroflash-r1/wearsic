@@ -497,54 +497,84 @@ fun PlayerScreen(
         }
         } // end animated open wrapper
 
-        // Page dots hug the VERY EDGE of the round face — outside the
-        // scaffold's inset so they follow the display's curved boundary. The
-        // 48dp touch target spans inward from the edge while the dots
-        // themselves align to the outer edge (End), so they sit right on the
-        // bezel instead of floating mid-screen. They crossfade out while the
-        // Spotify-style curved volume arc occupies the right bezel, and vanish
-        // while the lyrics sheet is over the screen.
-        // Page indicator at the bottom centre. It used to live on the right
-        // edge at transport height, where its 48 dp touch target overlapped
-        // the next-track button (and its dot pulled the eye off-centre).
-        if (!lyricsMode) Row(
-            modifier = Modifier
-                .align(Alignment.BottomCenter)
-                .padding(bottom = 10.dp)
-                .widthIn(min = WearsicDimens.TouchTarget)
-                .heightIn(min = WearsicDimens.TouchTarget)
-                .graphicsLayer {
-                    alpha = (1f - volumeHudProgress).coerceIn(0f, 1f)
-                }
-                .semantics {
-                    contentDescription =
-                        if (pageIndex == 0) "Show player actions" else "Show now playing"
-                }
-                .wearsicClickable {
-                    scope.launch {
-                        // Flip from the MIRROR (see pageIndex above): the
-                        // pager's own reads can lag the settled page and
-                        // make this a no-op. scrollToPage snaps instantly —
-                        // deterministic, and a crisp toggle on a watch.
-                        pagerState.scrollToPage((pageIndex + 1) % 2)
+        // Page indicator — curved segments hugging the VERY BOTTOM bezel,
+        // following the round face's edge (the same geometry the volume arc
+        // uses). The two segments morph lengths as the page flips: active
+        // long in the artwork accent, idle short and dim, gap at bottom
+        // centre. Purely visual: the Canvas carries no pointer input, and
+        // the tap twin below keeps the exact semantics/toggle it always
+        // had — flush to the edge now, so its 48dp target overlaps the
+        // player 8dp LESS than the old bottom-centre row did. The
+        // pull-up-to-lyrics drag runs on the Initial pass over the page
+        // content and is untouched either way. Fades with the volume HUD,
+        // vanishes while the lyrics sheet covers the screen.
+        val pageIndicatorProgress by animateFloatAsState(
+            targetValue = if (pageIndex == 1) 1f else 0f,
+            animationSpec = tween(durationMillis = 240, easing = FastOutSlowInEasing),
+            label = "playerPageIndicator"
+        )
+        if (!lyricsMode) {
+            Canvas(
+                modifier = Modifier
+                    .fillMaxSize()
+                    .graphicsLayer {
+                        alpha = (1f - volumeHudProgress).coerceIn(0f, 1f)
                     }
-                }
-                .testTag("player_page_switch"),
-            horizontalArrangement = Arrangement.Center,
-            verticalAlignment = Alignment.CenterVertically,
-        ) {
-            repeat(2) { index ->
-                val active = pageIndex == index
-                Box(
-                    modifier = Modifier
-                        .padding(horizontal = 2.dp)
-                        .size(width = if (active) 11.dp else 5.dp, height = 4.dp)
-                        .clip(CircleShape)
-                        .background(
-                            if (active) artworkColors.accent else Color.White.copy(alpha = 0.32f)
-                        )
+            ) {
+                val strokeWidth = 3.dp.toPx()
+                val inset = 2.5.dp.toPx()
+                val radius = minOf(size.width, size.height) / 2f - inset - strokeWidth / 2f
+                val arcSize = Size(radius * 2f, radius * 2f)
+                val arcBounds = Offset(center.x - radius, center.y - radius)
+                val gap = 4f
+                val activeLen = 13f
+                val idleLen = 5.5f
+                val len0 = activeLen + (idleLen - activeLen) * pageIndicatorProgress
+                val len1 = idleLen + (activeLen - idleLen) * pageIndicatorProgress
+                val bottom = 90f // canvas: 0° = 3 o'clock, clockwise positive
+                drawArc(
+                    color = artworkColors.accent,
+                    startAngle = bottom - gap / 2f - len0,
+                    sweepAngle = len0,
+                    useCenter = false,
+                    topLeft = arcBounds,
+                    size = arcSize,
+                    style = Stroke(width = strokeWidth, cap = StrokeCap.Round)
+                )
+                drawArc(
+                    color = Color.White.copy(alpha = 0.32f),
+                    startAngle = bottom + gap / 2f,
+                    sweepAngle = len1,
+                    useCenter = false,
+                    topLeft = arcBounds,
+                    size = arcSize,
+                    style = Stroke(width = strokeWidth, cap = StrokeCap.Round)
                 )
             }
+            Box(
+                modifier = Modifier
+                    .align(Alignment.BottomCenter)
+                    .padding(bottom = 2.dp)
+                    .widthIn(min = WearsicDimens.TouchTarget)
+                    .heightIn(min = WearsicDimens.TouchTarget)
+                    .graphicsLayer {
+                        alpha = (1f - volumeHudProgress).coerceIn(0f, 1f)
+                    }
+                    .semantics {
+                        contentDescription =
+                            if (pageIndex == 0) "Show player actions" else "Show now playing"
+                    }
+                    .wearsicClickable {
+                        scope.launch {
+                            // Flip from the MIRROR (see pageIndex above): the
+                            // pager's own reads can lag the settled page and
+                            // make this a no-op. scrollToPage snaps instantly —
+                            // deterministic, and a crisp toggle on a watch.
+                            pagerState.scrollToPage((pageIndex + 1) % 2)
+                        }
+                    }
+                    .testTag("player_page_switch"),
+            )
         }
 
         // Spotify-style bezel volume HUD: full-bleed curved outer arc +

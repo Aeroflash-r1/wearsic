@@ -64,7 +64,7 @@ class ApiCacheAndCompressionTest {
     // ---------------- Cache-Control policy ----------------
 
     @Test
-    fun `content reads advertise the five minute window`() = withServer {
+    fun `content reads advertise their cache windows`() = withServer {
         assertEquals(
             "private, max-age=300",
             client.get("/api/search?q=test").headers[HttpHeaders.CacheControl],
@@ -73,9 +73,15 @@ class ApiCacheAndCompressionTest {
             "private, max-age=300",
             client.get("/api/suggestions?q=te").headers[HttpHeaders.CacheControl],
         )
+        // Album search moved to the long window with the artist/related
+        // content tier (30 min): album data changes on YouTube's timescale.
         assertEquals(
-            "private, max-age=300",
+            "private, max-age=1800",
             client.get("/api/search/albums?q=test").headers[HttpHeaders.CacheControl],
+        )
+        assertEquals(
+            "private, max-age=1800",
+            client.get("/api/related/somevid").headers[HttpHeaders.CacheControl],
         )
     }
 

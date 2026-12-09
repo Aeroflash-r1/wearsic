@@ -147,7 +147,7 @@ internal fun parseRangeHeader(header: String?, availableTotal: Long? = null): Pa
  * caller, but the writer channel itself is left open — the socket then
  * stays up with no further bytes and no end-of-body, so the watch waits out
  * its own read timeout (~30-60s) before retrying, and the UI reads that as
- * exactly the "stalls mid-song" bug. Closing the channel WITH the cause
+ * exactly the "stalls mid-song" bug. Cancelling the channel WITH the cause
  * makes the engine drop the connection immediately: the data source errors
  * at once and ExoPlayer retries the remaining range with a fresh request.
  * A clean close is NOT an option either — that reads as "song finished".
@@ -156,7 +156,7 @@ internal suspend fun ByteWriteChannel.abortOnFailure(block: suspend ByteWriteCha
     try {
         block()
     } catch (t: Throwable) {
-        runCatching { close(t) }
+        runCatching { cancel(t) }
         throw t
     }
 }

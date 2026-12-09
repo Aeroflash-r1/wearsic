@@ -114,14 +114,15 @@ class EngineUpdaterSecurityTest {
     /** Serves the update zip, its published checksum and its signature over local HTTP. */
     private fun serve(zipBytes: ByteArray, sha256Text: String): Pair<Int, AutoCloseable> {
         val sigBytes = TestSigning.sign(zipBytes)
-        val server = embeddedServer(ServerCIO, port = 0, host = "127.0.0.1") {
+        val port = freeLoopbackPort()
+        val server = embeddedServer(ServerCIO, port = port, host = "127.0.0.1") {
             routing {
                 get("/engine.zip") { call.respondBytes(zipBytes, ContentType.parse("application/zip")) }
                 get("/engine.zip.sha256") { call.respondText(sha256Text, ContentType.Text.Plain) }
                 get("/engine.zip.sig") { call.respondBytes(sigBytes, ContentType.parse("application/octet-stream")) }
             }
         }.start(wait = false)
-        val port = runBlocking { server.resolvedConnectors().first().port }
+    awaitLoopbackPort(port)
         return port to AutoCloseable { server.stop(500, 1_000) }
     }
 

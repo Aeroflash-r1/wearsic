@@ -554,7 +554,7 @@ class Transcoder(
                             // process are released.
                             suspend fun writeBounded(data: ByteArray, off: Int = 0, len: Int = data.size) {
                                 val done = withTimeoutOrNull(WRITE_IDLE_TIMEOUT_MS) {
-                                    writeFully(data, off, len)
+                                    writeFully(data, off, off + len)
                                 }
                                 if (done == null) {
                                     throw java.io.IOException("Client stalled while receiving transcoded audio")

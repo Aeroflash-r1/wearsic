@@ -29,7 +29,8 @@ class RangedUpstreamTest {
 
     /** Origin that serves [bytes] but 403s any range starting past [cutoff]. */
     private fun withFlakyOrigin(bytes: ByteArray, cutoff: Long, block: (String) -> Unit) {
-        val server = embeddedServer(ServerCIO, port = 0, host = "127.0.0.1") {
+        val port = freeLoopbackPort()
+        val server = embeddedServer(ServerCIO, port = port, host = "127.0.0.1") {
             routing {
                 get("/audio") {
                     val (start, end) = parseRangeHeader(call.request.headers[HttpHeaders.Range])
@@ -43,7 +44,7 @@ class RangedUpstreamTest {
                         contentType = ContentType.parse("audio/mp4"),
                         status = HttpStatusCode.PartialContent
                     ) {
-                        writeFully(bytes, start.toInt(), (last - start + 1).toInt())
+                        writeFully(bytes, start.toInt(), (last + 1).toInt())
                     }
                 }
                 // Fresh URL after a re-resolve: always serves.
@@ -55,12 +56,12 @@ class RangedUpstreamTest {
                         contentType = ContentType.parse("audio/mp4"),
                         status = HttpStatusCode.PartialContent
                     ) {
-                        writeFully(bytes, start.toInt(), (last - start + 1).toInt())
+                        writeFully(bytes, start.toInt(), (last + 1).toInt())
                     }
                 }
             }
         }.start(wait = false)
-        val port = runBlocking { server.resolvedConnectors().first().port }
+    awaitLoopbackPort(port)
         try {
             block("http://127.0.0.1:$port")
         } finally {
@@ -161,7 +162,8 @@ class RangedUpstreamTest {
         // Fails ONCE mid-body (at 700KB of the current chunk), then serves
         // ranges normally on reconnect — a realistic CDN blip.
         var deliveries = java.util.concurrent.atomic.AtomicInteger()
-        val server = embeddedServer(ServerCIO, port = 0, host = "127.0.0.1") {
+        val port = freeLoopbackPort()
+        val server = embeddedServer(ServerCIO, port = port, host = "127.0.0.1") {
             routing {
                 get("/audio") {
                     val (start, end) = parseRangeHeader(call.request.headers[HttpHeaders.Range])
@@ -182,12 +184,12 @@ class RangedUpstreamTest {
                         contentType = ContentType.parse("audio/mp4"),
                         status = HttpStatusCode.PartialContent
                     ) {
-                        writeFully(bytes, start.toInt(), (last - start + 1).toInt())
+                        writeFully(bytes, start.toInt(), (last + 1).toInt())
                     }
                 }
             }
         }.start(wait = false)
-        val port = runBlocking { server.resolvedConnectors().first().port }
+    awaitLoopbackPort(port)
         try {
             val received = runBlocking {
                 val out = mutableListOf<Byte>()

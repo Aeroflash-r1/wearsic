@@ -19,7 +19,8 @@ import io.ktor.server.application.install
 import io.ktor.server.cio.CIO as ServerCIO
 import io.ktor.server.engine.embeddedServer
 import io.ktor.server.plugins.BadRequestException
-import io.ktor.server.plugins.callloging.CallLogging
+import io.ktor.server.plugins.calllogging.CallLogging
+import io.ktor.client.plugins.HttpTimeoutConfig
 import io.ktor.server.plugins.compression.Compression
 import io.ktor.server.plugins.compression.gzip
 import io.ktor.server.plugins.compression.matchContentType
@@ -330,6 +331,10 @@ fun main() {
             socketTimeoutMillis = 20_000
         }
         expectSuccess = false
+        // Explicit (not just the default): CDN targets answer 302s, and
+        // AudioProxy's SSRF guard subscribes to the redirect event — the
+        // plugin must be the one following hops for the guard to see them.
+        followRedirects = true
     }
     /**
      * DEDICATED CDN STREAMING client (audio proxy + transcoder source
@@ -357,10 +362,11 @@ fun main() {
         }
         install(HttpTimeout) {
             connectTimeoutMillis = 10_000
-            requestTimeoutMillis = HttpTimeout.INFINITE_TIMEOUT_MS
+            requestTimeoutMillis = HttpTimeoutConfig.INFINITE_TIMEOUT_MS
             socketTimeoutMillis = 60_000
         }
         expectSuccess = false
+        followRedirects = true
     }
     val healthMeter = ExtractionHealthMeter()
     val gateway = YoutubeGateway(
@@ -496,15 +502,6 @@ fun main() {
         ServerCIO,
         port = port,
         host = host,
-        configure = {
-            connectionGroupSize = cores.coerceIn(2, 8)
-            workerGroupSize = (cores * 2).coerceIn(4, 24)
-            callGroupSize = (cores * 2).coerceIn(4, 24)
-            // The watch makes a burst of requests per song (ranges, prewarms),
-            // then nothing until the next one; 45s (the default) tore the
-            // keep-alive down between songs and paid a handshake again.
-            connectionIdleTimeoutSeconds = 90
-        },
     ) {
         module(
             gateway, database, audioProxy, apiKey, searchOrchestrator,
@@ -539,6 +536,17 @@ fun main() {
             }
         }
     }.apply {
+        // Ktor 3 removed embeddedServer's `configure` block: the engine
+        // configuration is applied here, before start() creates the engine
+        // from this same config object. Sizing is explicit, generous, and
+        // costs only stack memory.
+        engineConfig.connectionGroupSize = cores.coerceIn(2, 8)
+        engineConfig.workerGroupSize = (cores * 2).coerceIn(4, 24)
+        engineConfig.callGroupSize = (cores * 2).coerceIn(4, 24)
+        // The watch makes a burst of requests per song (ranges, prewarms),
+        // then nothing until the next one; 45s (the default) tore the
+        // keep-alive down between songs and paid a handshake again.
+        engineConfig.connectionIdleTimeoutSeconds = 90
         // Graceful shutdown: drain in-flight streams, then release every
         // owned resource. Previously SIGTERM cut streams mid-byte and leaked
         // the SQLite connection, HTTP pools, and watchdog scopes.
@@ -578,17 +586,12 @@ fun Application.module(
     historyService: HistoryTrackingService? = null,
 ) {
     install(ContentNegotiation) {
-        // Payload-trimmed JSON for the watch link: encodeDefaults=false and
-        // explicitNulls=false drop every default/null field (the common
-        // case for TrackDto rows: no album, no upload age, duration 0), so
-        // list payloads crossing the WiFi/Funnel link shrink by a fifth or
-        // more before gzip even runs. Safe because every nullable DTO
-        // field carries a default on BOTH sides (server Models and the
-        // app's WearsicNetworkModels mirror each other), and required
-        // fields are always encoded. Decoding needs no machine-readable
-        // ceremony either: unknown keys are ignored, missing keys take
-        // their defaults.
-        json(Json { ignoreUnknownKeys = true; encodeDefaults = false; explicitNulls = false })
+        // NOTE: encodeDefaults/explicitNulls trimming was tried and REVERTED
+        // (2026-12, Ktor 3 migration): several all-default DTOs
+        // (LivenessResponse{status="ok"}, HealthResponse) would serialize
+        // to {} because every field equals its default. The pre-gzip saving
+        // was small next to gzip itself; contract stability wins.
+        json(Json { ignoreUnknownKeys = true; encodeDefaults = true })
     }
     install(CallLogging) { level = Level.INFO }
 
@@ -817,6 +820,12 @@ fun Application.module(
             route("/history") {
                 val historyAuthLimiter = RateLimiter(permitsPerMinute = 30.0, burstCapacity = 10)
                 intercept(ApplicationCallPipeline.Plugins) {
+                    // Ktor 3 executes route-scoped Plugins-phase interceptors
+                    // for ALL routes (verified against 3.6.2: /ready and
+                    // /health were 401-ing through this guard), so scope by
+                    // path explicitly — this block must only ever run for
+                    // /history/*.
+                    if (!call.request.path().startsWith("/history")) return@intercept
                     if (apiKey != null) {
                         val provided = providedApiKey(
                             call.request.headers["X-Wearsic-Key"],
@@ -885,6 +894,10 @@ fun Application.module(
                 burstCapacity = 10,
             )
             intercept(ApplicationCallPipeline.Plugins) {
+                // Ktor 3 runs route-scoped Plugins interceptors for ALL
+                // routes (see the /history guard above): without this path
+                // check the /api auth gate 401s /health and /ready too.
+                if (!call.request.path().startsWith("/api")) return@intercept
                 if (apiKey != null) {
                     // Primary contract is X-Wearsic-Key. Also accept a
                     // standard Bearer token so generic HTTP clients and media

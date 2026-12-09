@@ -66,7 +66,7 @@ class NewPipeDownloader(private val client: HttpClient) : Downloader() {
                 endpoint.apply {
                     // CIO multiplexes requests over each route automatically
                     // (HTTP/1.1 pipelining semantics) — there is no separate
-                    // pipelining toggle on EndpointConfig in Ktor 2.x.
+                    // pipelining toggle on EndpointConfig.
                     maxConnectionsPerRoute = 10
                     keepAliveTime = 30_000
                     connectAttempts = 2

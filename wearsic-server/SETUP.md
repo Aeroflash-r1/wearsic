@@ -6,7 +6,7 @@ root `settings.gradle.kts` as `:wearsic-server` next to `:app`. CI builds the
 release zips (`wearsic-server-termux-<version>.zip`) from this source.
 
 The dependency pins match the Termux deployment the original compiled server
-used: Ktor 2.3.12, kotlinx-coroutines 1.10.2 and sqlite-jdbc 3.46.1.0.
+used: Ktor 3.6.2, kotlinx-coroutines 1.10.2 and sqlite-jdbc 3.46.1.0.
 NewPipeExtractor (v0.26.5) is the one pin that moves when YouTube breaks it;
 the Extractor Hotfix workflow below bumps it. The build produces the `bin/` and
 `lib/` layout that `run-termux.sh` looks for.

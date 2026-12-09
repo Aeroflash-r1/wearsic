@@ -1,7 +1,7 @@
 package com.wearsic.server
 
 import io.ktor.client.HttpClient
-import io.ktor.client.plugins.HttpRedirect
+import io.ktor.client.plugins.HttpResponseRedirectEvent
 import io.ktor.client.request.header
 import io.ktor.client.request.prepareGet
 import io.ktor.client.statement.bodyAsChannel
@@ -203,7 +203,7 @@ class AudioProxy(
         // raised BEFORE the redirect is followed, so throwing here aborts the
         // hop: a CDN redirect can never silently re-target a private address
         // (the initial URL was already checked, but the Location was not).
-        client.monitor.subscribe(HttpRedirect.Plugin.HttpResponseRedirect) { response ->
+        client.monitor.subscribe(HttpResponseRedirectEvent) { response ->
             val location = response.headers[HttpHeaders.Location] ?: return@subscribe
             val base = runCatching { java.net.URI(response.call.request.url.toString()) }.getOrNull()
                 ?: return@subscribe

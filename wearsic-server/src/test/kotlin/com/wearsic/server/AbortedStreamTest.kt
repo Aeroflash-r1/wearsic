@@ -34,7 +34,8 @@ class AbortedStreamTest {
     @Test
     fun `failed producer kills the connection without a clean end`() {
         val payload = ByteArray(256 * 1024) // all-zero bytes: no accidental CRLF sequences
-        val server = embeddedServer(ServerCIO, port = 0, host = "127.0.0.1") {
+        val port = freeLoopbackPort()
+        val server = embeddedServer(ServerCIO, port = port, host = "127.0.0.1") {
             routing {
                 get("/abort") {
                     call.respondBytesWriter(
@@ -49,8 +50,8 @@ class AbortedStreamTest {
                 }
             }
         }.start(wait = false)
+    awaitLoopbackPort(port)
         try {
-            val port = runBlocking { server.resolvedConnectors().first().port }
             var elapsedMs = 0L
             val acc = ByteArrayOutputStream()
             Socket("127.0.0.1", port).use { socket ->

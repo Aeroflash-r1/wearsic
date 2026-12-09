@@ -17,6 +17,7 @@ import io.ktor.server.routing.routing
 import io.ktor.server.testing.ApplicationTestBuilder
 import io.ktor.server.testing.testApplication
 import io.ktor.utils.io.readAvailable
+import io.ktor.utils.io.writeFully
 import kotlinx.coroutines.runBlocking
 import java.nio.file.Files
 import java.util.concurrent.atomic.AtomicInteger
@@ -43,7 +44,8 @@ class AudioProxyLengthProbeTest {
 
     private fun withOrigin(block: (String, AtomicInteger) -> Unit) {
         val requests = AtomicInteger()
-        val server = embeddedServer(ServerCIO, port = 0, host = "127.0.0.1") {
+        val port = freeLoopbackPort()
+        val server = embeddedServer(ServerCIO, port = port, host = "127.0.0.1") {
             routing {
                 get("/audio") {
                     requests.incrementAndGet()
@@ -58,14 +60,14 @@ class AudioProxyLengthProbeTest {
                         val stop = (last + 1).toInt()
                         while (off < stop) {
                             val n = minOf(32 * 1024, stop - off)
-                            writeFully(payload, off, n)
+                            writeFully(payload, off, off + n)
                             off += n
                         }
                     }
                 }
             }
         }.start(wait = false)
-        val port = runBlocking { server.resolvedConnectors().first().port }
+    awaitLoopbackPort(port)
         try {
             block("http://127.0.0.1:$port", requests)
         } finally {

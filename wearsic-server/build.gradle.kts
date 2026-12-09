@@ -1,6 +1,6 @@
 // Wearsic Server — source-level rewrite of the previously jar-only backend.
 // Builds against the dependency versions proven in the Termux deployment
-// (Ktor 2.3.12, NewPipeExtractor v0.26.5 via JitPack, sqlite-jdbc).
+// (Ktor 3.6.2, NewPipeExtractor v0.26.5 via JitPack, sqlite-jdbc).
 //
 // `./gradlew :wearsic-server:installDist` produces
 // wearsic-server/build/install/wearsic-server/{bin,lib} — the same shape as
@@ -22,7 +22,7 @@ version = {
         ?: throw GradleException("Could not parse ServerVersion.VERSION from ServerVersion.kt")
 }()
 
-val ktorVersion = "2.3.12"
+val ktorVersion = "3.6.2"
 val coroutinesVersion = "1.10.2"
 val serializationVersion = "1.8.1"
 

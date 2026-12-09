@@ -18,6 +18,7 @@ import io.ktor.serialization.kotlinx.json.json
 import io.ktor.server.application.install
 import io.ktor.server.engine.ApplicationEngine
 import io.ktor.server.engine.embeddedServer
+import io.ktor.server.engine.EmbeddedServer
 import io.ktor.server.plugins.contentnegotiation.ContentNegotiation
 import io.ktor.server.cio.CIO as ServerCIO
 import io.ktor.server.response.header
@@ -72,8 +73,9 @@ class TranscoderTest {
     }
 
     /** A tiny local HTTP server standing in for the YouTube CDN. */
-    private suspend fun startUpstream(): ApplicationEngine {
-        val engine = embeddedServer(ServerCIO, port = 0) {
+    private suspend fun startUpstream(): Pair<Int, EmbeddedServer<*, *>> {
+        val port = freeLoopbackPort()
+        val engine = embeddedServer(ServerCIO, port = port) {
             routing {
                 routeGet("/source") {
                     val range = call.request.headers[HttpHeaders.Range]
@@ -103,7 +105,7 @@ class TranscoderTest {
                         contentType = ContentType.parse("audio/webm"),
                         status = HttpStatusCode.PartialContent
                     ) {
-                        writeFully(sourceBytes, start.toInt(), (last - start + 1).toInt())
+                        writeFully(sourceBytes, start.toInt(), (last + 1).toInt())
                     }
                 }
 
@@ -114,7 +116,42 @@ class TranscoderTest {
             }
         }
         engine.start(wait = false)
-        return engine
+        awaitLoopbackPort(port)
+        return port to engine
+    }
+
+    /**
+     * Serves [transcoder] on a REAL loopback socket for the duration of
+     * [block]. Ktor 3's testApplication cannot drive this pipeline: it
+     * buffers the whole exchange before returning headers, which cancels
+     * the long-lived streaming request job mid-pump (JobCancellationException
+     * in the pump, truncated bodies on the client). The dying-upstream
+     * test in this file already used real sockets; production traffic is
+     * real sockets too, so this is also the more faithful harness.
+     */
+    private suspend fun withStreamServer(
+        transcoder: Transcoder,
+        upstreamUrl: String,
+        cacheKey: String? = null,
+        block: suspend (baseUrl: String) -> Unit,
+    ) {
+        val streamPort = freeLoopbackPort()
+        val server = embeddedServer(ServerCIO, port = streamPort, host = "127.0.0.1") {
+            routing {
+                routeGet("/stream") {
+                    transcoder.handle(
+                        call, upstreamUrl,
+                        call.request.headers[HttpHeaders.Range], cacheKey = cacheKey,
+                    )
+                }
+            }
+        }.start(wait = false)
+        awaitLoopbackPort(streamPort)
+        try {
+            block("http://127.0.0.1:$streamPort")
+        } finally {
+            server.stop(100, 500)
+        }
     }
 
     @Test
@@ -123,42 +160,37 @@ class TranscoderTest {
         val transcoder = Transcoder(HttpClient(CIO), ffmpegBinary = fake.absolutePath, availability = true)
         assertTrue(transcoder.available, "fake ffmpeg must be detected")
 
-        val upstream = startUpstream()
-        val port = upstream.resolvedConnectors().first().port
+        val (port, upstream) = startUpstream()
         val upstreamUrl = "http://127.0.0.1:$port/source"
 
         try {
-            testApplication {
-                application {
-                    routing {
-                        routeGet("/stream") {
-                            transcoder.handle(call, upstreamUrl, call.request.headers[HttpHeaders.Range])
-                        }
+            withStreamServer(transcoder, upstreamUrl) { base ->
+                val client = HttpClient(CIO)
+                try {
+                    // No range → full stream, 200, AAC content type.
+                    val full = client.get("$base/stream")
+                    assertEquals(HttpStatusCode.OK, full.status)
+                    assertEquals("audio/aac", full.headers[HttpHeaders.ContentType])
+                    val fullBody = full.body<ByteArray>()
+                    assertEquals(sourceBytes.size, fullBody.size)
+                    assertTrue(fullBody.contentEquals(sourceBytes), "full transcode body must equal source")
+
+                    // Byte offset → 206, Content-Range, body starts at the offset
+                    // (ExoPlayer seeks / download resume on transcoded songs).
+                    val partial = client.get("$base/stream") {
+                        header(HttpHeaders.Range, "bytes=5000-")
                     }
+                    assertEquals(HttpStatusCode.PartialContent, partial.status)
+                    assertEquals("bytes 5000-*/*", partial.headers[HttpHeaders.ContentRange])
+                    val partialBody = partial.body<ByteArray>()
+                    assertEquals(sourceBytes.size - 5000, partialBody.size)
+                    assertTrue(
+                        partialBody.contentEquals(sourceBytes.copyOfRange(5000, sourceBytes.size)),
+                        "partial body must start at the requested byte offset"
+                    )
+                } finally {
+                    client.close()
                 }
-
-                // No range → full stream, 200, AAC content type. (`client` here
-                // is testApplication's in-process test client — no real sockets.)
-                val full = client.get("/stream")
-                assertEquals(HttpStatusCode.OK, full.status)
-                assertEquals("audio/aac", full.headers[HttpHeaders.ContentType])
-                val fullBody = full.body<ByteArray>()
-                assertEquals(sourceBytes.size, fullBody.size)
-                assertTrue(fullBody.contentEquals(sourceBytes), "full transcode body must equal source")
-
-                // Byte offset → 206, Content-Range, body starts at the offset
-                // (ExoPlayer seeks / download resume on transcoded songs).
-                val partial = client.get("/stream") {
-                    header(HttpHeaders.Range, "bytes=5000-")
-                }
-                assertEquals(HttpStatusCode.PartialContent, partial.status)
-                assertEquals("bytes 5000-*/*", partial.headers[HttpHeaders.ContentRange])
-                val partialBody = partial.body<ByteArray>()
-                assertEquals(sourceBytes.size - 5000, partialBody.size)
-                assertTrue(
-                    partialBody.contentEquals(sourceBytes.copyOfRange(5000, sourceBytes.size)),
-                    "partial body must start at the requested byte offset"
-                )
             }
         } finally {
             upstream.stop(100, 500)
@@ -172,40 +204,33 @@ class TranscoderTest {
             HttpClient(CIO), ffmpegBinary = fake.absolutePath,
             availability = true, cacheDir = cacheDir,
         )
-        val upstream = startUpstream()
-        val port = upstream.resolvedConnectors().first().port
+        val (port, upstream) = startUpstream()
         val upstreamUrl = "http://127.0.0.1:$port/source"
 
         try {
-            testApplication {
-                application {
-                    routing {
-                        routeGet("/stream") {
-                            transcoder.handle(
-                                call, upstreamUrl,
-                                call.request.headers[HttpHeaders.Range], cacheKey = "vid123",
-                            )
-                        }
-                    }
+            withStreamServer(transcoder, upstreamUrl, cacheKey = "vid123") { base ->
+                val client = HttpClient(CIO)
+                try {
+                    // First request transcodes (fake ffmpeg echoes stdin) and
+                    // must leave exactly one cached .aac behind.
+                    val first = client.get("$base/stream")
+                    assertEquals(HttpStatusCode.OK, first.status)
+                    assertTrue(first.body<ByteArray>().contentEquals(sourceBytes))
+                    val cached = cacheDir.listFiles { f -> f.extension == "aac" }
+                    assertEquals(1, cached?.size, "expected one cached transcode")
+
+                    // Kill the origin entirely: the song must still stream,
+                    // proving the bytes came from disk, not the network.
+                    upstream.stop(100, 500)
+                    val second = client.get("$base/stream")
+                    assertEquals(HttpStatusCode.OK, second.status)
+                    assertTrue(
+                        second.body<ByteArray>().contentEquals(sourceBytes),
+                        "cached transcode must equal the source bytes",
+                    )
+                } finally {
+                    client.close()
                 }
-
-                // First request transcodes (fake ffmpeg echoes stdin) and
-                // must leave exactly one cached .aac behind.
-                val first = client.get("/stream")
-                assertEquals(HttpStatusCode.OK, first.status)
-                assertTrue(first.body<ByteArray>().contentEquals(sourceBytes))
-                val cached = cacheDir.listFiles { f -> f.extension == "aac" }
-                assertEquals(1, cached?.size, "expected one cached transcode")
-
-                // Kill the origin entirely: the song must still stream,
-                // proving the bytes came from disk, not the network.
-                upstream.stop(100, 500)
-                val second = client.get("/stream")
-                assertEquals(HttpStatusCode.OK, second.status)
-                assertTrue(
-                    second.body<ByteArray>().contentEquals(sourceBytes),
-                    "cached transcode must equal the source bytes",
-                )
             }
         } finally {
             runCatching { upstream.stop(100, 500) }
@@ -258,8 +283,7 @@ class TranscoderTest {
         val fake = fakeFfmpeg()
         val transcoder = Transcoder(HttpClient(CIO), ffmpegBinary = fake.absolutePath, availability = true)
 
-        val upstream = startUpstream()
-        val port = upstream.resolvedConnectors().first().port
+        val (port, upstream) = startUpstream()
 
         try {
             testApplication {
@@ -354,7 +378,8 @@ class TranscoderTest {
         val dyingBytes = ByteArray(5 * 1024 * 1024) { (it % 251).toByte() }
         val prefix = 400_000
         runBlocking {
-            val origin = embeddedServer(ServerCIO, port = 0) {
+            val originPort = freeLoopbackPort()
+            val origin = embeddedServer(ServerCIO, port = originPort) {
                 routing {
                     routeGet("/dying") {
                         val (start, end) = parseRangeHeader(call.request.headers[HttpHeaders.Range])
@@ -368,7 +393,7 @@ class TranscoderTest {
                             contentType = ContentType.parse("audio/webm"),
                             status = HttpStatusCode.PartialContent
                         ) {
-                            writeFully(dyingBytes, 0, (last - start + 1).toInt())
+                            writeFully(dyingBytes, 0, (last + 1).toInt())
                             // Emulate the CDN connection dying before the next
                             // chunk boundary: abrupt, no terminal flush.
                             throw java.io.IOException("cdn hung up mid-body")
@@ -376,15 +401,16 @@ class TranscoderTest {
                     }
                 }
             }.start(wait = false)
-            val originPort = origin.resolvedConnectors().first().port
-            val proxy = embeddedServer(ServerCIO, port = 0) {
+        awaitLoopbackPort(originPort)
+            val proxyPort = freeLoopbackPort()
+            val proxy = embeddedServer(ServerCIO, port = proxyPort) {
                 routing {
                     routeGet("/stream") {
                         transcoder.handle(call, "http://127.0.0.1:$originPort/dying", call.request.headers[HttpHeaders.Range])
                     }
                 }
             }.start(wait = false)
-            val proxyPort = proxy.resolvedConnectors().first().port
+        awaitLoopbackPort(proxyPort)
             // Outer safety only: the read loop bounds itself with an explicit
             // 10s window (see below), so this engine deadline is never
             // expected to fire — keep it well above the window.
@@ -466,8 +492,7 @@ class TranscoderTest {
             HttpClient(CIO), ffmpegBinary = fake.absolutePath,
             availability = true, cacheDir = cacheDir,
         )
-        val upstream = startUpstream()
-        val port = upstream.resolvedConnectors().first().port
+        val (port, upstream) = startUpstream()
         val upstreamUrl = "http://127.0.0.1:$port/source"
 
         try {
@@ -478,20 +503,15 @@ class TranscoderTest {
             val startedAt = System.currentTimeMillis()
             var status: HttpStatusCode? = null
             var body: ByteArray? = null
-            testApplication {
-                application {
-                    routing {
-                        routeGet("/stream") {
-                            transcoder.handle(
-                                call, upstreamUrl,
-                                call.request.headers[HttpHeaders.Range], cacheKey = "vid-warm",
-                            )
-                        }
-                    }
+            withStreamServer(transcoder, upstreamUrl, cacheKey = "vid-warm") { base ->
+                val client = HttpClient(CIO)
+                try {
+                    val response = client.get("$base/stream")
+                    status = response.status
+                    body = response.body()
+                } finally {
+                    client.close()
                 }
-                val response = client.get("/stream")
-                status = response.status
-                body = response.body()
             }
             val elapsed = System.currentTimeMillis() - startedAt
             assertEquals(HttpStatusCode.OK, status)

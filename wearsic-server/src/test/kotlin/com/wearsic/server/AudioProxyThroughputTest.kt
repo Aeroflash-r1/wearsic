@@ -16,6 +16,7 @@ import io.ktor.server.response.respond
 import io.ktor.server.response.respondBytesWriter
 import io.ktor.server.routing.get
 import io.ktor.server.routing.routing
+import io.ktor.utils.io.writeFully
 import kotlinx.coroutines.runBlocking
 import org.junit.jupiter.api.io.TempDir
 import java.io.File
@@ -76,7 +77,8 @@ class AudioProxyThroughputTest {
         }
         val audioProxy = AudioProxy(gateway, client, Transcoder(client, availability = false), chunkBytes, upstreamGuard = UpstreamUrlGuard(allowPrivateForTests = true))
 
-        val server = embeddedServer(ServerCIO, port = 0, host = "127.0.0.1") {
+        val port = freeLoopbackPort()
+        val server = embeddedServer(ServerCIO, port = port, host = "127.0.0.1") {
             module(
                 gateway = gateway,
                 database = Database(dbFile.absolutePath),
@@ -91,8 +93,8 @@ class AudioProxyThroughputTest {
                 ),
             )
         }.start(wait = false)
+    awaitLoopbackPort(port)
 
-        val port = runBlocking { server.resolvedConnectors().first().port }
         try {
             block("http://127.0.0.1:$port")
         } finally {
@@ -103,7 +105,8 @@ class AudioProxyThroughputTest {
 
     /** Origin server that honors closed ranges with exact slices, like a CDN. */
     private fun withOrigin(bytes: ByteArray, block: (String) -> Unit) {
-        val server = embeddedServer(ServerCIO, port = 0, host = "127.0.0.1") {
+        val port = freeLoopbackPort()
+        val server = embeddedServer(ServerCIO, port = port, host = "127.0.0.1") {
             routing {
                 get("/audio") {
                     val (start, end) = parseRangeHeader(call.request.headers[HttpHeaders.Range])
@@ -133,7 +136,7 @@ class AudioProxyThroughputTest {
                 }
             }
         }.start(wait = false)
-        val port = runBlocking { server.resolvedConnectors().first().port }
+    awaitLoopbackPort(port)
         try {
             block("http://127.0.0.1:$port")
         } finally {

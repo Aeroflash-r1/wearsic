@@ -52,10 +52,11 @@ class EngineUpdaterPrereleaseTest {
 
     /** Serves a GitHub-shaped releases list over local HTTP. */
     private fun serveReleases(body: String): Pair<String, AutoCloseable> {
-        val server = embeddedServer(ServerCIO, port = 0, host = "127.0.0.1") {
+        val port = freeLoopbackPort()
+        val server = embeddedServer(ServerCIO, port = port, host = "127.0.0.1") {
             routing { get("/releases") { call.respondText(body, ContentType.Application.Json) } }
         }.start(wait = false)
-        val port = runBlocking { server.resolvedConnectors().first().port }
+    awaitLoopbackPort(port)
         return "http://127.0.0.1:$port/releases" to AutoCloseable { server.stop(500, 1_000) }
     }
 

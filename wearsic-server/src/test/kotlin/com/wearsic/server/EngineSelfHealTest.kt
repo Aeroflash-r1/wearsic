@@ -168,7 +168,8 @@ class EngineSelfHealTest {
         sha256Text: String? = null,
         sigBytes: ByteArray? = null,
     ): Pair<Int, AutoCloseable> {
-        val server = embeddedServer(ServerCIO, port = 0, host = "127.0.0.1") {
+        val port = freeLoopbackPort()
+        val server = embeddedServer(ServerCIO, port = port, host = "127.0.0.1") {
             routing {
                 get("/releases") { call.respondText(releasesJson!!, ContentType.Application.Json) }
                 get("/engine.zip") { call.respondBytes(zipBytes!!, ContentType.parse("application/zip")) }
@@ -178,7 +179,7 @@ class EngineSelfHealTest {
                 }
             }
         }.start(wait = false)
-        val port = runBlocking { server.resolvedConnectors().first().port }
+    awaitLoopbackPort(port)
         return port to AutoCloseable { server.stop(500, 1_000) }
     }
 

@@ -72,10 +72,33 @@ class TranscoderTest {
         return script
     }
 
+    /**
+     * Binds [make] on a freshly probed free port, retrying on
+     * BindException: a previous test's listener can still be tearing
+     * down when the probe runs (observed flake in the full suite:
+     * "Address already in use", never standalone).
+     */
+    private fun startOnFreePort(
+        make: (Int) -> EmbeddedServer<*, *>,
+    ): Pair<Int, EmbeddedServer<*, *>> {
+        var last: Exception? = null
+        repeat(10) {
+            val port = freeLoopbackPort()
+            try {
+                val server = make(port).start(wait = false)
+                awaitLoopbackPort(port)
+                return port to server
+            } catch (e: java.net.BindException) {
+                last = e
+            }
+        }
+        throw AssertionError("could not bind a free loopback port after 10 tries", last)
+    }
+
     /** A tiny local HTTP server standing in for the YouTube CDN. */
     private suspend fun startUpstream(): Pair<Int, EmbeddedServer<*, *>> {
-        val port = freeLoopbackPort()
-        val engine = embeddedServer(ServerCIO, port = port) {
+        val (port, engine) = startOnFreePort { port ->
+        embeddedServer(ServerCIO, port = port) {
             routing {
                 routeGet("/source") {
                     val range = call.request.headers[HttpHeaders.Range]
@@ -115,8 +138,7 @@ class TranscoderTest {
                 }
             }
         }
-        engine.start(wait = false)
-        awaitLoopbackPort(port)
+        }
         return port to engine
     }
 
@@ -135,8 +157,8 @@ class TranscoderTest {
         cacheKey: String? = null,
         block: suspend (baseUrl: String) -> Unit,
     ) {
-        val streamPort = freeLoopbackPort()
-        val server = embeddedServer(ServerCIO, port = streamPort, host = "127.0.0.1") {
+        val (streamPort, server) = startOnFreePort { streamPort ->
+            embeddedServer(ServerCIO, port = streamPort, host = "127.0.0.1") {
             routing {
                 routeGet("/stream") {
                     transcoder.handle(
@@ -145,8 +167,8 @@ class TranscoderTest {
                     )
                 }
             }
-        }.start(wait = false)
-        awaitLoopbackPort(streamPort)
+            }
+        }
         try {
             block("http://127.0.0.1:$streamPort")
         } finally {
@@ -387,8 +409,8 @@ class TranscoderTest {
         val dyingBytes = ByteArray(5 * 1024 * 1024) { (it % 251).toByte() }
         val prefix = 400_000
         runBlocking {
-            val originPort = freeLoopbackPort()
-            val origin = embeddedServer(ServerCIO, port = originPort) {
+            val (originPort, origin) = startOnFreePort { originPort ->
+            embeddedServer(ServerCIO, port = originPort) {
                 routing {
                     routeGet("/dying") {
                         val (start, end) = parseRangeHeader(call.request.headers[HttpHeaders.Range])
@@ -409,17 +431,17 @@ class TranscoderTest {
                         }
                     }
                 }
-            }.start(wait = false)
-        awaitLoopbackPort(originPort)
-            val proxyPort = freeLoopbackPort()
-            val proxy = embeddedServer(ServerCIO, port = proxyPort) {
+            }
+            }
+            val (proxyPort, proxy) = startOnFreePort { proxyPort ->
+            embeddedServer(ServerCIO, port = proxyPort) {
                 routing {
                     routeGet("/stream") {
                         transcoder.handle(call, "http://127.0.0.1:$originPort/dying", call.request.headers[HttpHeaders.Range])
                     }
                 }
-            }.start(wait = false)
-        awaitLoopbackPort(proxyPort)
+            }
+            }
             // Outer safety only: the read loop bounds itself with an explicit
             // 10s window (see below), so this engine deadline is never
             // expected to fire — keep it well above the window.

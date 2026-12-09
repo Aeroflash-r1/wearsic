@@ -216,7 +216,16 @@ class TranscoderTest {
                     val first = client.get("$base/stream")
                     assertEquals(HttpStatusCode.OK, first.status)
                     assertTrue(first.body<ByteArray>().contentEquals(sourceBytes))
-                    val cached = cacheDir.listFiles { f -> f.extension == "aac" }
+                    // The .aac appears via atomic rename only after the
+                    // writer closes, which can lag the client's last byte
+                    // on a loaded runner — poll for publication instead of
+                    // asserting at first sight (flaked in the full suite).
+                    val deadline = System.currentTimeMillis() + 10_000
+                    var cached = cacheDir.listFiles { f -> f.extension == "aac" }
+                    while ((cached?.size ?: 0) != 1 && System.currentTimeMillis() < deadline) {
+                        delay(50)
+                        cached = cacheDir.listFiles { f -> f.extension == "aac" }
+                    }
                     assertEquals(1, cached?.size, "expected one cached transcode")
 
                     // Kill the origin entirely: the song must still stream,

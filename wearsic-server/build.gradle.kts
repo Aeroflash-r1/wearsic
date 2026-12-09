@@ -23,8 +23,8 @@ version = {
 }()
 
 val ktorVersion = "2.3.12"
-val coroutinesVersion = "1.7.1"
-val serializationVersion = "1.7.3"
+val coroutinesVersion = "1.10.2"
+val serializationVersion = "1.8.1"
 
 dependencies {
     // --- Ktor server (CIO engine — matches original deployment) ---

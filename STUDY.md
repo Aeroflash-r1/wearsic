@@ -1,5 +1,11 @@
 # STUDY.md - sending real listening history back to YouTube Music
 
+> **Historical note:** this is the Phase-0 study written *before* the feature
+> was implemented. File:line references are as of that writing and no longer
+> match the tree, section A describes the pre-feature state (since changed),
+> and section C lists what "Phase 1" set out to do. For the shipped design
+> see the README's "Listening history" section and `VERIFY.md`.
+
 Notes from reading this repository on branch `feature/send-history`,
 ytmusicapi (`sigma67/ytmusicapi`) and the scraper core of a public open-source
 YouTube Music client (commit `36db877b583b`) before writing any code.

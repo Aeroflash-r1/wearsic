@@ -1,6 +1,6 @@
 {
-  "source": "app/src/main/java/com/wearsic/app/ui/theme/WearsicDimens.kt",
-  "note": "Design dims in dp (Figma frames at 1dp = 1px). 44mm round viewport ≈ 240dp wide.",
+  "source": "app/src/main/java/com/wearsic/app/ui/theme/WearsicDimens.kt (WearsicDimens)",
+  "note": "Design dims in dp (Figma frames at 1dp = 1px). 44mm round viewport ≈ 240dp wide. Only values that exist in WearsicDimens are listed.",
   "dimensions": {
     "ScreenPadding/H": 14,
     "ScreenPadding/V": 18,
@@ -9,13 +9,11 @@
     "Spacing/M": 8,
     "Spacing/L": 12,
     "Spacing/XL": 16,
-    "TouchTarget/Min": 44,
+    "TouchTarget/Min": 48,
     "Radius/Card": 20,
-    "Radius/ListRow": 16,
     "Radius/Artwork": 12,
     "Row/Thumbnail": 40,
-    "Player/Artwork": 56,
-    "Sheet/RowMinHeight": 44,
-    "Tile/Medallion": 44
+    "Player/Artwork": 46,
+    "Sheet/RowMinHeight": 48
   }
 }

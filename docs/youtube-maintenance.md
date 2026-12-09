@@ -8,7 +8,7 @@ future breakage is a small, contained change instead of a hunt.
 
 | Piece | File | What it talks to |
 | --- | --- | --- |
-| Search (YouTube Music songs/videos) | `wearsic-server/src/main/kotlin/com/wearsic/server/YTMusicService.kt` | `music.youtube.com/youtubei/v1/browse` + `/search` as a guest |
+| Search (YouTube Music songs/videos) | `wearsic-server/src/main/kotlin/com/wearsic/server/YTMusicService.kt` | `music.youtube.com/youtubei/v1/search` (with continuation tokens) as a guest |
 | Suggestions, related, album search, playlist URL, stream target | `wearsic-server/src/main/kotlin/com/wearsic/server/YoutubeGateway.kt` | InnerTube endpoints + NewPipeExtractor fallback |
 | Account (likes, mixes, home picks, artists, playlists, cookie) | `wearsic-server/src/main/kotlin/com/wearsic/server/YouTubeAccountService.kt` | the same endpoints, signed in with the cookie |
 | HTTP session / cookie storage | `wearsic-server/src/main/kotlin/com/wearsic/server/YoutubeSession.kt` | cookie header + `SAPISIDHASH` |
@@ -96,6 +96,9 @@ server redeploy**:
 # then restart so the supervisor picks it up
 wearsic restart
 ```
+
+(Or cut a release — `wearsic update` on the server installs it, verified,
+with rollback.)
 
 Only app-side changes (UI, player, networking model) need the APK rebuilt and
 sideloaded.

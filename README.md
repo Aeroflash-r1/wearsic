@@ -29,7 +29,7 @@ That prints the LAN address and API key for the watch.
 
 Grab `Wearsic-v1.0.7.apk` from the
 [latest release](https://github.com/Aeroflash-r1/wearsic/releases/latest) and
-install it with `wearsic sideload v1.0.6` or `adb install -r`. Then open the
+install it with `wearsic sideload v1.0.7` or `adb install -r`. Then open the
 app, go to Settings → Server URL / API key, and enter both values.
 
 Typing all that on a watch is no fun, so `wearsic pair` can push a pairing
@@ -67,8 +67,8 @@ unauthenticated caller only gets `{"status":"ok"}`.
 - **Library**: playlists, favorites and downloads in one place.
 - **Queue**: drag to reorder, clear without losing the current song, radio
   appends instead of replacing.
-- **Now Playing**: progress ring around the play button, plain prev/next, a
-  volume bar on the bottom edge, synced lyrics you can tap to seek.
+- **Now Playing**: progress ring around the disc, plain prev/next, a
+  side volume bar (bezel/crown works too), synced lyrics you can tap to seek.
 - **Account**: optional YouTube Music sign-in for liked songs, the home
   feed, mixes and playlists.
 - **Listening sync** (opt-in): real plays, watch time and skips are reported
@@ -139,7 +139,7 @@ without notice. See `VERIFY.md` for how to confirm it works on your account.
 
 ## Releases
 
-The repository currently carries the tags `v1.0.0` through `v1.0.6`.
+The repository currently carries the tags `v1.0.0` through `v1.0.7`.
 Pushing a new tag runs the release workflow:
 
 ```bash

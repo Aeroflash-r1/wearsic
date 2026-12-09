@@ -29,8 +29,8 @@ wearsic url
 That prints the LAN address and API key to use on the watch.
 
 If you don't want to pipe a script into bash, download
-`wearsic-server-v1.0.6.sh` from the releases page, make it executable and run
-`./wearsic-server-v1.0.6.sh install`.
+`wearsic-server-v1.0.7.sh` from the releases page, make it executable and run
+`./wearsic-server-v1.0.7.sh install`.
 
 ## Everyday commands
 

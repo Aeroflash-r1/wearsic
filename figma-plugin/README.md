@@ -33,7 +33,7 @@ after a design review, updating the styles re-skins your artboards.
 
 | Figma style prefix | Android source |
 |---|---|
-| `Wearsic/...` colors | `app/src/main/java/com/wearsic/app/ui/theme/Color.kt` |
+| `Wearsic/...` colors | `app/src/main/java/com/wearsic/app/ui/theme/FlagshipTheme.kt` (`FlagshipColors`, the shipped dark palette) + per-screen accents in `Color.kt` |
 | `Wearsic/...` text | `app/src/main/java/com/wearsic/app/ui/theme/Type.kt` |
 | Dimensions (JSON) | `app/src/main/java/com/wearsic/app/ui/theme/WearsicDimens.kt` |
 

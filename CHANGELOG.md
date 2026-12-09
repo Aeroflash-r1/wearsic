@@ -35,9 +35,9 @@ The current app and server are both **1.0.7** (`app/build.gradle.kts`,
 ### Added
 
 - Opt-in listening-history sharing: finished real plays are reported back to
-  the connected YouTube Music account (Settings -> Share listening). Only
+  the connected YouTube Music account (Settings → "Listening sync"). Only
   genuine playback is sent, never simulated plays.
-- Mix tab uses YouTube Music's own "Mix for you" cards (with cover collages)
+- Mix screen uses YouTube Music's own "Mix for you" cards (with cover collages)
   when an account is connected, and pages through them with Show more.
 - Home "New for you" shelf: the picks carousel now ends with a Show more
   card, and a Settings toggle turns the whole shelf off.

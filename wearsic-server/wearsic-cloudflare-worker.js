@@ -1,4 +1,6 @@
 /**
+ * SPDX-License-Identifier: GPL-3.0-only
+ *
  * Wearsic public front door — a Cloudflare Worker that forwards every request
  * to the Wearsic engine running behind a Cloudflare Quick Tunnel.
  *

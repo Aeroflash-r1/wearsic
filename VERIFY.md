@@ -3,11 +3,14 @@
 This page records what the verification run in this environment found, and
 how to finish it on a watch that can actually play a song.
 
-**Status: not fully verified.** This runs on the server phone inside
-proot/Termux, with no watch connected over adb and no audio output device, so
-a real play cannot be produced here. Sending a play ping without playback
-would be fake data, and this feature never does that. What was verified is at
-the bottom.
+**Status: verified with real plays (2026-12-08).** The start, watch-time
+and ATR pings below were each sent from real watch playback and the played
+songs appeared in the account's YouTube Music history exactly once (see
+"Step 2c" and the entries under it). What cannot be verified immediately is
+the downstream effect on recommendations, which adapts over days. The
+procedure below is how to re-verify on an account; the dated entries are
+the record of the verification runs. Sending a play ping without playback
+would be fake data, and this feature never does that.
 
 ## Prerequisites
 
@@ -57,8 +60,8 @@ If it does not, stop and use the diagnosis order at the bottom.
    of *real played media* (pauses and buffering do not produce pings).
 4. Server log (redacted names only):
    ```
-   history start    host=music.youtube.com pathLen=… params=[ver,c,cpn,cmt,rt,final] status=204
-   history watchtime host=… params=[ver,c,cpn,st,et,cmt,rt,final] status=204
+   history start    host=s.youtube.com pathLen=… params=[ver,c,cpn] status=204
+   history watchtime host=… params=[ver,c,cpn,st,et,cmt] status=204   (+final=1 on the closing ping)
    history atr      host=… params=[cpn] status=204
    ```
 
@@ -87,7 +90,8 @@ session.
 2. The player response carried `playbackTracking` (log: `history resolve failed`).
 3. Cookie valid (`/api/account/status` → connected) and SAPISIDHASH accepted
    (`authExpired: true` means a 401/403 and sends are paused until the cookie changes).
-4. Parameter names differ from the reference (`ver,c,cpn,st,et,cmt,rt,final`; `len`
+4. Parameter names differ from the reference (`ver,c,cpn,st,et,cmt`, plus
+   `final` on the closing ping; `len`
    is already in the tracking URL).
 5. `cpn` is constant for the whole play (16 URL-safe chars).
 
@@ -238,8 +242,8 @@ proven to work end to end.**
 
 ## What was NOT verified
 
-- A real play reaching YouTube and appearing in the account's history: attempted
-  with a real watch and real playback; pings were accepted but no history entry
-  appeared (see above).
+- A real play reaching YouTube and appearing in the account's history: this
+  FAILED in the earlier run documented above and was then fixed and verified
+  (Step 2c). Recommendation effects still cannot be verified immediately.
 - Watch-time acceptance by YouTube beyond the mocked 204.
 - Whether recommendations change (cannot be verified immediately).

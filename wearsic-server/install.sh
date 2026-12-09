@@ -1,4 +1,5 @@
 #!/usr/bin/env bash
+# SPDX-License-Identifier: GPL-3.0-only
 # Compatibility shim for the old installer URL. The canonical installer lives
 # at the repository root; run a local checkout directly or fetch and execute it.
 set -u

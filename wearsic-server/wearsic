@@ -1,4 +1,5 @@
 #!/usr/bin/env bash
+# SPDX-License-Identifier: GPL-3.0-only
 # ─────────────────────────────────────────────────────────────────────
 # wearsic — the everyday command for the Wearsic server.
 #
@@ -1627,7 +1628,7 @@ env_value() {  # $1 = key name
   sed -n "s/^$1=//p" "$ENV_FILE" | tail -1 | tr -d '\r\n'
 }
 
-port() { local p; p="$(env_value PORT)"; [ -n "$p" ] || p="8080"; printf '%s' "$p"; }
+port() { local p; p="${PORT:-}"; [ -n "$p" ] || p="$(env_value PORT)"; [ -n "$p" ] || p="8080"; printf '%s' "$p"; }
 
 # SHA-256 of a file (any platform: sha256sum or shasum).
 file_hash() {

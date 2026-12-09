@@ -1,4 +1,5 @@
 #!/data/data/com.termux/files/usr/bin/bash
+# SPDX-License-Identifier: GPL-3.0-only
 # ─────────────────────────────────────────────────────────────────────────────
 # Wearsic server — one-command installer.
 #
@@ -1123,7 +1124,7 @@ resolve_effective_key() {
   EFFECTIVE_KEY="$k"
 }
 
-port() { local p; p="$(env_value PORT)"; [ -n "$p" ] || p="8080"; printf '%s' "$p"; }
+port() { local p; p="${PORT:-}"; [ -n "$p" ] || p="$(env_value PORT)"; [ -n "$p" ] || p="8080"; printf '%s' "$p"; }
 
 health_ok() { curl -sf -m 5 "http://127.0.0.1:$(port)/health" >/dev/null 2>&1; }
 

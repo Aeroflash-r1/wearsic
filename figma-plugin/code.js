@@ -1,3 +1,4 @@
+// SPDX-License-Identifier: Apache-2.0
 // Wearsic Design Tokens — Figma plugin (JavaScript).
 //
 // Commands (run from Plugins → Wearsic Design Tokens):
@@ -7,58 +8,59 @@
 //                                Now Playing skeletons using the installed styles
 //
 // The token values below mirror the Android theme files:
-//   tokens/colors.json, tokens/typography.json, tokens/dimensions.json
+//   tokens/colors.json (FlagshipTheme.kt FlagshipColors + Color.kt accents),
+//   tokens/typography.json (Type.kt), tokens/dimensions.json (WearsicDimens.kt)
 
 // ---------------------------------------------------------------------------
 // Tokens (single source for the plugin)
 // ---------------------------------------------------------------------------
 const COLOR_TOKENS = {
   "Wearsic/Background": "000000",
-  "Wearsic/Surface/Low": "141218",
-  "Wearsic/Surface": "1C1B1F",
-  "Wearsic/Surface/Raised": "2A2831",
-  "Wearsic/Surface/Active": "35323A",
-  "Wearsic/Outline": "49454F",
-  "Wearsic/OnSurface": "E6E0E9",
-  "Wearsic/OnSurfaceVariant": "CAC4D0",
-  "Wearsic/Text/Muted": "938F99",
-  "Wearsic/Primary": "D0BCFF",
-  "Wearsic/OnPrimary": "381E72",
-  "Wearsic/PrimaryContainer": "4F378B",
-  "Wearsic/OnPrimaryContainer": "EADDFF",
-  "Wearsic/Secondary": "CCC2DC",
-  "Wearsic/OnSecondary": "332D41",
-  "Wearsic/SecondaryContainer": "4A4458",
-  "Wearsic/OnSecondaryContainer": "E8DEF8",
-  "Wearsic/Tertiary": "EFB8C8",
-  "Wearsic/OnTertiary": "4A2532",
-  "Wearsic/TertiaryContainer": "633B48",
-  "Wearsic/OnTertiaryContainer": "FFD8E4",
-  "Wearsic/Error": "F2B8C5",
-  "Wearsic/OnError": "601410",
-  "Wearsic/ErrorContainer": "8C1D18",
-  "Wearsic/OnErrorContainer": "F9DEDC",
-  "Wearsic/Success": "88D9B8",
-  "Wearsic/Warning": "F2C879",
-  "Wearsic/Accent/Sky": "9ACBFF",
-  "Wearsic/Accent/Mint": "88D9B8",
-  "Wearsic/Accent/Peach": "F2B98E",
-  "Wearsic/Accent/Rose": "FFB0BE",
-  "Wearsic/Accent/Violet": "C4B0FF",
-  "Wearsic/Accent/Amber": "F2C879"
+  "Wearsic/Surface/Low": "0B0812",
+  "Wearsic/Surface": "120E1C",
+  "Wearsic/Surface/Raised": "241B33",
+  "Wearsic/Surface/Active": "1A1426",
+  "Wearsic/Outline": "312346",
+  "Wearsic/OnSurface": "F4F1FF",
+  "Wearsic/OnSurfaceVariant": "D6CFF0",
+  "Wearsic/Text/Muted": "8E86A8",
+  "Wearsic/Primary": "8B5CF6",
+  "Wearsic/OnPrimary": "140A24",
+  "Wearsic/PrimaryContainer": "241B33",
+  "Wearsic/OnPrimaryContainer": "F4F1FF",
+  "Wearsic/Secondary": "6366F1",
+  "Wearsic/OnSecondary": "140A24",
+  "Wearsic/SecondaryContainer": "1A1426",
+  "Wearsic/OnSecondaryContainer": "D6CFF0",
+  "Wearsic/Tertiary": "C4B5FD",
+  "Wearsic/OnTertiary": "140A24",
+  "Wearsic/TertiaryContainer": "312346",
+  "Wearsic/OnTertiaryContainer": "F4F1FF",
+  "Wearsic/Error": "FF6B81",
+  "Wearsic/OnError": "F4F1FF",
+  "Wearsic/ErrorContainer": "4A1D18",
+  "Wearsic/OnErrorContainer": "FFDAD4",
+  "Wearsic/Success": "7DE2A8",
+  "Wearsic/Warning": "FFC46B",
+  "Wearsic/Accent/Sky": "8FD3FE",
+  "Wearsic/Accent/Mint": "7FD8B8",
+  "Wearsic/Accent/Peach": "F0A87E",
+  "Wearsic/Accent/Rose": "FF8FA3",
+  "Wearsic/Accent/Violet": "B8A1FF",
+  "Wearsic/Accent/Amber": "FFB347"
 };
 
 const TEXT_TOKENS = {
-  "Wearsic/Display/Large": { size: 28, line: 34, weight: 700 },
-  "Wearsic/Display/Medium": { size: 24, line: 30, weight: 700 },
-  "Wearsic/Title/Large": { size: 20, line: 26, weight: 600 },
-  "Wearsic/Title/Medium": { size: 16, line: 22, weight: 600 },
-  "Wearsic/Title/Small": { size: 14, line: 20, weight: 500 },
-  "Wearsic/Body/Large": { size: 14, line: 20, weight: 400 },
-  "Wearsic/Body/Medium": { size: 12, line: 16, weight: 400 },
-  "Wearsic/Label/Large": { size: 14, line: 20, weight: 600 },
-  "Wearsic/Label/Medium": { size: 12, line: 16, weight: 500 },
-  "Wearsic/Label/Small": { size: 11, line: 16, weight: 500 }
+  "Wearsic/Display/Large": { size: 26, line: 30, weight: 700 },
+  "Wearsic/Display/Medium": { size: 22, line: 26, weight: 700 },
+  "Wearsic/Title/Large": { size: 20, line: 24, weight: 600 },
+  "Wearsic/Title/Medium": { size: 17, line: 21, weight: 600 },
+  "Wearsic/Title/Small": { size: 16, line: 20, weight: 500 },
+  "Wearsic/Body/Large": { size: 16, line: 20, weight: 400 },
+  "Wearsic/Body/Medium": { size: 14, line: 18, weight: 400 },
+  "Wearsic/Label/Large": { size: 16, line: 20, weight: 600 },
+  "Wearsic/Label/Medium": { size: 14, line: 18, weight: 500 },
+  "Wearsic/Label/Small": { size: 12, line: 16, weight: 600 }
 };
 
 const VIEWPORT = 240; // 44mm round watch ≈ 240dp

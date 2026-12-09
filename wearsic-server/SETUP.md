@@ -53,8 +53,8 @@ longer wait between `wearsic start` and the first answered request.
 The DDL in `Database.kt` mirrors the deployed `wearsic.db`: favorites,
 playlists, `playlist_tracks` with `ON DELETE CASCADE`, and settings. An
 existing database keeps working. `CREATE TABLE IF NOT EXISTS` is a no-op on
-the tables that already exist, and `settings` (used for the YouTube cookie) is
-additive.
+the tables that already exist, and `settings` (used for the encrypted
+YouTube cookie) is additive.
 
 ## Behaviour
 
@@ -76,10 +76,14 @@ additive.
   ffmpeg on the server. If ffmpeg is missing, the response is a 503 that says
   to run `pkg install ffmpeg`; availability is re-probed while the server
   runs, so installing it later heals without a restart.
-- **HTTP.** NewPipeExtractor's `Downloader` and every other outbound call
-  share one tuned Ktor CIO client (12 s connect timeout, 20 s request and
-  socket timeouts, 20 connections). The stock CIO client has no timeouts at
-  all.
+- **HTTP.** Outbound calls use tuned clients with explicit timeouts — never
+  the unbounded stock CIO defaults on a hot path. `music.youtube.com`
+  InnerTube POSTs (search, account) share one JDK `HttpClient`
+  (`InnerTubeHttp`, 8 s connect timeout, browser cipher order — YouTube
+  400-walls JVM TLS fingerprints). NewPipeExtractor's `Downloader` uses a
+  Ktor CIO client with 12 s connect / 20 s request+socket timeouts, and the
+  audio proxy/transcoder use a dedicated streaming client (no total-call
+  cap; a 60 s socket-inactivity watchdog instead).
 - **Compression and caching.** JSON responses are gzipped when the content
   type is on the allow-list and the body is at least 512 bytes; audio is never
   recompressed. GET read paths send `Cache-Control: private, max-age=300` for

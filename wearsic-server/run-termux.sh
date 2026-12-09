@@ -1,4 +1,5 @@
 #!/usr/bin/env bash
+# SPDX-License-Identifier: GPL-3.0-only
 # Wearsic server launcher (Termux) — auto-heal supervisor.
 #
 # Responsibilities:
@@ -49,11 +50,8 @@ resolve_state_dir() {
     echo "$SCRIPT_DIR/wearsic-state"
   fi
 }
-STATE_DIR="$(resolve_state_dir)"
-
-# Support both layouts:
-#  - packaged install: wearsic-server/bin/wearsic-server (next to this script)
-#  - from the Git repo: wearsic-server/build/install/wearsic-server/bin/wearsic-server
+# Support both layouts: packaged install `bin/wearsic-server` next to this
+# script, or a source build at `build/install/wearsic-server/bin/...`.
 if [ -x "$SCRIPT_DIR/bin/wearsic-server" ]; then
   APP="$SCRIPT_DIR/bin/wearsic-server"
 elif [ -x "$SCRIPT_DIR/build/install/wearsic-server/bin/wearsic-server" ]; then
@@ -63,12 +61,25 @@ else
   exit 1
 fi
 
+# Remember one-run overrides BEFORE .env is sourced: sourcing assigns every
+# key in the file, so a caller's `PORT=9000 ./run-termux.sh` (or a custom
+# WEARSIC_STATE_DIR) would otherwise be silently overwritten by the saved
+# value. The documented contract is: shell env wins for this run, .env
+# wins otherwise (`wearsic port` persists the next-run value).
+_caller_port="${PORT:-}"
+_caller_state_dir="${WEARSIC_STATE_DIR:-}"
 if [ -f "$SCRIPT_DIR/.env" ]; then
   set -a
   # shellcheck disable=SC1091
   . "$SCRIPT_DIR/.env"
   set +a
 fi
+[ -n "$_caller_port" ] && PORT="$_caller_port"
+[ -n "$_caller_state_dir" ] && WEARSIC_STATE_DIR="$_caller_state_dir"
+# Resolve the state dir only now, with the effective environment in place
+# (an .env-only WEARSIC_STATE_DIR / WEARSIC_DB_PATH must be honored exactly
+# as the engine will resolve it — a mismatch breaks the update handoff).
+STATE_DIR="$(resolve_state_dir)"
 
 # --- Perf-tuned JVM flags ---
 # G1GC with a 512m heap (SerialGC froze the whole server on every

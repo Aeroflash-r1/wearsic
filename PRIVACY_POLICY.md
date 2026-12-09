@@ -1,6 +1,6 @@
 # Wearsic Privacy Policy
 
-Last updated: 2026-12-07
+Last updated: 2026-12-09
 
 ## 1. Overview
 
@@ -16,15 +16,16 @@ The App stores the following **locally on your device**:
 - your server address and API key (DataStore);
 - favorites, recently played tracks, downloads and lyrics cache (Room
   database on the watch);
-- downloaded audio under the app's files directory, plus playback and image
-  caches;
+- downloaded audio under the app's files directory, plus image caches
+  (audio streaming itself is buffered in memory only, never cached to disk);
 - app preferences (theme, accent, crossfade, etc.);
 - a local diagnostics journal (`wearsic_diagnostics/`) written by the startup
   logger.
 
 This data never leaves your watch except in the requests described below.
 Android cloud backup and device-to-device transfer exclude the settings file
-(which holds the server URL and API key), downloaded audio and the
+(which holds the server URL and API key), the Room database (favorites,
+listening history, lyrics cache), downloaded audio and the
 diagnostics journal, as declared in `backup_rules.xml` and
 `data_extraction_rules.xml`.
 
@@ -55,7 +56,7 @@ then talks to:
   stream tracks. Artwork thumbnails (`ytimg.com`, `googleusercontent.com`)
   are loaded by the watch's image loader.
 - **LRCLIB** (`lrclib.net`): when lyrics are requested, the track title,
-  artist, duration and video ID are sent to look them up.
+  artist and duration are sent to look them up.
 - **GitHub Releases** (`api.github.com`, `objects.githubusercontent.com`):
   the Server checks for and downloads engine/app updates. As with any HTTPS
   request, GitHub sees the server's IP address, but no account or listening
@@ -70,11 +71,21 @@ beyond the specific track or query you request. Your use of YouTube's
 services is additionally governed by Google's privacy policy and the YouTube
 Terms of Service (see `TERMS_OF_SERVICE.md`).
 
-## 5. Optional: YouTube cookie
+## 5. Optional: YouTube cookie and listening sync
 
 If you configure a YouTube cookie (a bot-challenge workaround), it is used
 only to authenticate requests from your Server to YouTube. It is stored
-locally on your Server and never logged or transmitted anywhere else.
+locally on your Server (encrypted at rest; see section 3) and never logged
+or transmitted anywhere else.
+
+**Listening sync is opt-in on both ends** — the watch's Settings →
+"Listening sync" toggle AND the server's `WEARSIC_SEND_HISTORY` must both
+be enabled. When (and only when) both are on, the watch sends your real
+playback events (track, position, pauses, skips, completion) to your
+Server, and the Server forwards them to YouTube Music using your cookie so
+plays register on your account. When off, no playback events leave the
+watch. Likewise, hearting a song while signed in sends a like/unlike for
+that one track to YouTube Music. See `VERIFY.md` for details.
 
 ## 6. Optional: AI provider
 
@@ -89,7 +100,8 @@ HTTP is only accepted for a loopback provider on the same machine.
 The Server **relays** audio streams from YouTube to your watch. It does not
 permanently store audio you stream; a bounded, temporary transcode cache may
 hold converted audio under the state directory. Downloaded tracks are stored
-only on your watch when you explicitly download them.
+only on your watch — when you download them manually, or automatically if
+you enable the auto-cache preference — and are never uploaded anywhere.
 
 ## 8. Analytics
 

@@ -39,6 +39,8 @@ The default port is `8080`; set `PORT` to change it. Phone setup lives in
 | `WEARSIC_DB_PATH` | SQLite path | `wearsic.db` |
 | `WEARSIC_STATE_DIR` | Update/transcode/crash state dir | `<db dir>/wearsic-state` |
 | `WEARSIC_YOUTUBE_COOKIE` | YouTube session cookie | unset |
+| `WEARSIC_COOKIE_ENCRYPTION_KEY` | Base64 AES-256 key for the cookie at rest | auto-generated `cookie.key` in the state dir |
+| `WEARSIC_SEND_HISTORY` | Forward real plays to YouTube Music (`1` full, `start_only`, `dry`; unset = off) | off |
 | `WEARSIC_AUTO_UPDATE` | Auto-update engine (`0` disables) | 1 |
 | `WEARSIC_APP_AUTO_FETCH` | Prefetch the Wear OS APK (`0` disables) | 1 |
 | `WEARSIC_APP_APK` | Explicit local APK to serve | unset |

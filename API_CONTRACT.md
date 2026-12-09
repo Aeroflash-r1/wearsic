@@ -155,7 +155,7 @@ they answer `403`.
 | GET | `/api/account/home-feed?shelves=&limit=` | 1–12 shelves (default 6), 1–30 per shelf (default 20) |
 | POST | `/api/account/rate` | `{ "videoId": "…", "rating": "LIKE\|DISLIKE\|INDIFFERENT" }` |
 | GET | `/api/account/home?limit=&refresh=` | 1–100, default 25; `refresh=1` bypasses the 60s Home page cache |
-| GET | `/api/account/mixes?limit=` | 1–30, default 10 |
+| GET | `/api/account/mixes?limit=` | 1–100, default 10 |
 | GET | `/api/account/mix?id=&limit=` | 1–100, default 50 |
 | GET | `/api/account/playlists?limit=` | 1–100, default 25 |
 | GET | `/api/account/artists?limit=` | 1–100, default 25 |
@@ -184,6 +184,25 @@ Both endpoints are key-gated, even when the rest of the server is open
 | GET | `/api/app/download` | Serves the APK; sends `X-Wearsic-Sha256` and `Content-Disposition` |
 
 Both sit behind the normal `/api` key check.
+
+## Listening history (opt-in)
+
+Watch → server events for reporting **real** playback back to YouTube Music.
+These live outside `/api` (the documented paths are `/history/*`) but carry
+the same key check when `WEARSIC_API_KEY` is configured, plus their own
+120/min limiter. Whether anything is forwarded to YouTube is governed
+server-side by `WEARSIC_SEND_HISTORY`: unset/`0` = off, `dry` = build and
+log only, `start_only` = register the play only, `1` = full reporting
+(watch-time interval 20 s of real playback, 24 h queue TTL). The watch has
+its own Settings → "Listening sync" toggle; both gates must be on. See
+`VERIFY.md` for the end-to-end verification procedure and results.
+
+| Method | Path | Notes |
+|---|---|---|
+| POST | `/history/start` | `{ "videoId": "…", "lengthSec": 0 }` → `{ "accepted": …, "reason": …, "queued": … }` |
+| POST | `/history/progress` | `{ "videoId": "…", "positionSec": 0.0, "state": "playing\|paused\|buffering" }` |
+| POST | `/history/end` | `{ "videoId": "…", "positionSec": 0.0, "reason": "completed\|skipped\|stopped" }` |
+| GET | `/history/status` | `enabled`, `mode`, `authExpired`, `activeSessions`, `queued`, `sent`, `failed`, `dropped`, `recent[]` (last 20 attempts; never contains URLs, cookies or tokens) |
 
 ## Rate limits
 

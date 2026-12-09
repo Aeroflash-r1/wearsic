@@ -27,7 +27,8 @@ fresh() {
   cp "$ROOT/wearsic-server/build.gradle.kts" "$TMP/repo/wearsic-server/build.gradle.kts"
   cp "$ROOT/wearsic-server/SETUP.md" "$TMP/repo/wearsic-server/SETUP.md"
   cp "$ROOT/app/build.gradle.kts" "$TMP/repo/app/build.gradle.kts"
-  cp "$ROOT/README.md" "$ROOT/API_CONTRACT.md" "$ROOT/TERMUX_SERVER_GUIDE.md" "$TMP/repo/"
+  cp "$ROOT/README.md" "$ROOT/API_CONTRACT.md" "$ROOT/TERMUX_SERVER_GUIDE.md" \
+     "$ROOT/SECURITY.md" "$ROOT/CHANGELOG.md" "$TMP/repo/"
 }
 
 tree_state() { (cd "$1" && find . -type f -exec cksum {} \; | sort); }
@@ -67,6 +68,15 @@ t_has "sideload example (guide)"      "wearsic sideload v$NEW" "$TMP/repo/TERMUX
 # bump against the row the CLI actually prints (box_kv2 "version").
 t_has_re "health panel version row (guide)" "version[[:space:]]+v$NEW([[:space:]]|│)" "$TMP/repo/TERMUX_SERVER_GUIDE.md"
 t_lacks "no stale sideload example"   "wearsic sideload v$OLD" "$TMP/repo/TERMUX_SERVER_GUIDE.md"
+t_has "sideload example (README)"     "wearsic sideload v$NEW" "$TMP/repo/README.md"
+t_lacks "no stale sideload (README)"  "wearsic sideload v$OLD" "$TMP/repo/README.md"
+t_has "tags range (README)"           "through \`v$NEW\`" "$TMP/repo/README.md"
+t_has "bundle name (guide)"           "wearsic-server-v$NEW.sh" "$TMP/repo/TERMUX_SERVER_GUIDE.md"
+t_lacks "no stale bundle (guide)"     "wearsic-server-v$OLD.sh" "$TMP/repo/TERMUX_SERVER_GUIDE.md"
+t_has "current release (SECURITY)"    "**v$NEW**" "$TMP/repo/SECURITY.md"
+t_has "both report (SECURITY)"        "both report $NEW)" "$TMP/repo/SECURITY.md"
+t_has "current version (CHANGELOG)"   "both **$NEW**" "$TMP/repo/CHANGELOG.md"
+t_lacks "no stale current (CHANGELOG)" "both **$OLD**" "$TMP/repo/CHANGELOG.md"
 
 # --- 2. repeatability: a second bump walks the patterns forward again ---
 NEW2="$(bump_patch "$NEW")"

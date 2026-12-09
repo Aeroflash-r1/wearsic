@@ -1,4 +1,5 @@
 #!/usr/bin/env bash
+# SPDX-License-Identifier: GPL-3.0-only
 # ─────────────────────────────────────────────────────────────────────────────
 # Builds THE single-file Wearsic server bundle: one downloadable .sh that
 # contains the entire server (engine + launcher + CLI) inside itself.

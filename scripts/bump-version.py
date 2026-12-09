@@ -1,4 +1,5 @@
 #!/usr/bin/env python3
+# SPDX-License-Identifier: Apache-2.0
 """Rewrites the version pins for a WearSic release — the mechanical half of
 the Extractor Hotfix workflow, runnable by hand too:
 
@@ -8,10 +9,12 @@ Edits (all-or-nothing — ANY pattern mismatch aborts before a single write):
 
   · wearsic-server/.../ServerVersion.kt   VERSION "x.y.z" -> new (patch bump by default)
   · app/build.gradle.kts                  versionCode N -> N+1, versionName -> new
-  · README.md, API_CONTRACT.md, TERMUX_SERVER_GUIDE.md
+  · README.md, API_CONTRACT.md, TERMUX_SERVER_GUIDE.md, SECURITY.md,
+        CHANGELOG.md (header line only)
         the LIVING version samples only — the /health example, the zip-URL,
-        sideload and health-panel version-row examples, the release-tag
-        command.
+        sideload and health-panel version-row examples, the bundle and APK
+        filenames, the release-tag command, the tags-range line, and the
+        "current release/version" lines.
         Historical notes ("since 1.0.0", "added in v1.0.0") are deliberately
         left alone; every pattern must match its expected occurrence count.
   · wearsic-server/build.gradle.kts       NewPipeExtractor pin (--newpipe-ref)
@@ -36,6 +39,8 @@ REPO_LAYOUT = {
     "readme": "README.md",
     "contract": "API_CONTRACT.md",
     "guide": "TERMUX_SERVER_GUIDE.md",
+    "security": "SECURITY.md",
+    "changelog": "CHANGELOG.md",
 }
 
 
@@ -155,15 +160,38 @@ def main() -> None:
         rf"git tag v{re.escape(old)} && git push origin v{re.escape(old)}",
         f"git tag v{new} && git push origin v{new}",
     )
+    # The quick-start sideload example and the tags-range line drifted when
+    # they had no pattern (stale v1.0.6 survived a whole release). Pin them.
+    p.edit("readme", rf"wearsic sideload v{re.escape(old)}\b", f"wearsic sideload v{new}")
+    p.edit("readme", rf"through `v{re.escape(old)}`", f"through `v{new}`")
 
     p.edit("contract", rf'"version": "{re.escape(old)}",', f'"version": "{new}",')
     p.edit("contract", rf'"engineVersion": "{re.escape(old)}"', f'"engineVersion": "{new}"')
 
     p.edit("guide", rf"wearsic sideload v{re.escape(old)}\b", f"wearsic sideload v{new}")
+    # The single-file bundle name appears twice in the guide (download line
+    # and the `./...sh install` invocation) — both must move together.
+    p.edit(
+        "guide",
+        rf"wearsic-server-v{re.escape(old)}\.sh",
+        f"wearsic-server-v{new}.sh",
+        expected=2,
+    )
     # The guide's `wearsic status` panel prints `version     vX.Y.Z` and
     # nothing else (the CLI never emits a "Wearsic Engine" banner — see
     # box_kv2 "version" in wearsic-server/wearsic), so pin that row.
     p.edit("guide", rf"(version\s+)v{re.escape(old)}", rf"\g<1>v{new}")
+
+    # SECURITY.md names the current release twice; CHANGELOG.md's header
+    # line ("both **X.Y.Z**") is the only living version there — the dated
+    # entries below it are history and must NOT be rewritten.
+    p.edit(
+        "security",
+        rf"current release is \*\*v{re.escape(old)}\*\*",
+        f"current release is **v{new}**",
+    )
+    p.edit("security", rf"both report {re.escape(old)}\)", f"both report {new})")
+    p.edit("changelog", rf"both \*\*{re.escape(old)}\*\*", f"both **{new}**")
 
     print(f"version: {old} -> {new}")
     for line in p.changes:

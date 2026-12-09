@@ -10,7 +10,10 @@ The Apache License, Version 2.0 in the LICENSE file covers the Wear OS
 application (the `app/` directory) only. The Wearsic server
 (`wearsic-server/`) is a separate work licensed under the GNU General Public
 License, version 3 only (GPL-3.0-only); its full text is in
-wearsic-server/LICENSE.
+wearsic-server/LICENSE. The root `install.sh` is part of the server
+distribution and is GPL-3.0-only. Root-level tooling that belongs to
+neither distribution (`scripts/`, `figma-plugin/`, `.github/`) is
+Apache-2.0.
 
 Third-party dependencies
 ------------------------
@@ -20,12 +23,18 @@ not replace or modify any third-party license terms.
 
 The Wear OS application uses libraries including AndroidX (Core, Lifecycle,
 Activity, Wear Compose, DataStore), Jetpack Compose, Kotlin, Kotlin
-Coroutines, Kotlin Serialization, Media3/ExoPlayer, OkHttp, Coil, Room and
-Roborazzi. The server uses Ktor, SQLite JDBC, Logback, Kotlin Coroutines and
-Kotlin Serialization, in addition to NewPipeExtractor (below).
+Coroutines, Kotlin Serialization, Media3/ExoPlayer, OkHttp, Coil and Room.
+(Roborazzi and Robolectric are test-only dependencies and are not shipped
+in the APK.) The server uses Ktor, SQLite JDBC, Logback, Kotlin Coroutines
+and Kotlin Serialization, in addition to NewPipeExtractor (below).
 
-The application also bundles the typefaces Plus Jakarta Sans, Outfit and
-JetBrains Mono; they remain under their own licenses.
+The application bundles three typefaces under the SIL Open Font License
+1.1 (full text: `app/src/main/res/raw/ofl_1_1_license.txt`, also shipped
+inside the APK as a raw resource):
+
+  Copyright 2020 The Plus Jakarta Sans Project Authors (https://github.com/tokotype/PlusJakartaSans)
+  Copyright 2021 The Outfit Project Authors (https://github.com/Outfitio/Outfit-Fonts)
+  Copyright 2020 The JetBrains Mono Project Authors (https://github.com/JetBrains/JetBrainsMono)
 
 The Wearsic server depends on:
 

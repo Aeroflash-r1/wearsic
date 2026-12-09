@@ -1506,7 +1506,15 @@ if [ -f "$SRC/wearsic" ]; then
   # terminal) — a truncating copy corrupts the running shell's remaining
   # lines.
   replace_file "$SRC/wearsic" "$DEST/wearsic" 2>/dev/null || true
-  if replace_file "$SRC/wearsic" "$CLI_BIN/wearsic"; then
+  # Single source of truth: the PATH copy is a SYMLINK to $DEST/wearsic,
+  # never a second file. Two real copies drift silently (a fix applied to
+  # one is invisible to the other — the shell runs the PATH one), and every
+  # edit then has to be made twice. Engine updates replace $DEST/wearsic
+  # atomically (mv), which the symlink follows by path.
+  rm -f "$CLI_BIN/wearsic" 2>/dev/null || true
+  if ln -s "$DEST/wearsic" "$CLI_BIN/wearsic" 2>/dev/null; then
+    chmod +x "$DEST/wearsic" 2>/dev/null || true
+  elif replace_file "$SRC/wearsic" "$CLI_BIN/wearsic"; then
     chmod +x "$CLI_BIN/wearsic" "$DEST/wearsic" 2>/dev/null || true
   fi
 fi

@@ -24,7 +24,8 @@
 # (WEARSIC_COLOR=always|never overrides, NO_COLOR disables), plain when
 # piped, so `wearsic health --json | jq` and CI logs stay clean.
 #
-# Installed to $PREFIX/bin by install.sh. Finds the server in
+# Installed to $PREFIX/bin by install.sh as a symlink to $DEST/wearsic
+# (the install dir is the single source; see cmd_update). Finds the server in
 # $WEARSIC_DIR, else ~/wearsic-server.
 #
 # THIS FILE IS THE SOURCE. package-single-file.sh copies it verbatim into the
@@ -6160,18 +6161,21 @@ EOF
   local new_hash
   new_hash="$(file_hash "$DEST/bin/wearsic-server")"
 
-  # Refresh the CLI copy(s) — the code only, never config. replace_file:
-  # one of these copies is usually the script THIS process is running
-  # (invoked via PATH), and a plain `cp` over it truncates the file bash is
-  # still reading — the "syntax error / unexpected EOF" users hit right
-  # after "✓ update complete".
+  # Refresh the CLI — the install dir is the single source of truth and
+  # every PATH copy is a symlink to it (never a second file: two copies
+  # drift silently and a fix to one is invisible to the other). Symlinks
+  # follow the atomic replace below by path, and replacing the file this
+  # process may be executing is safe because replace_file swaps the path
+  # (mv), it never truncates the inode bash is still reading.
+  [ -f "$src/wearsic" ] && replace_file "$src/wearsic" "$DEST/wearsic" && chmod +x "$DEST/wearsic" 2>/dev/null
   local bindir
   for bindir in "${PREFIX:-/nonexistent}/bin" "$HOME/.local/bin" "$HOME/bin"; do
-    if [ -f "$bindir/wearsic" ] && [ -f "$src/wearsic" ]; then
-      replace_file "$src/wearsic" "$bindir/wearsic" && chmod +x "$bindir/wearsic"
+    if [ -e "$bindir/wearsic" ] || [ -L "$bindir/wearsic" ]; then
+      rm -f "$bindir/wearsic" 2>/dev/null
+      ln -s "$DEST/wearsic" "$bindir/wearsic" 2>/dev/null \
+        || { replace_file "$src/wearsic" "$bindir/wearsic" && chmod +x "$bindir/wearsic"; }
     fi
   done
-  [ -f "$src/wearsic" ] && replace_file "$src/wearsic" "$DEST/wearsic" && chmod +x "$DEST/wearsic" 2>/dev/null
   shim_stage_end ok "engine installed (the previous one is kept for rollback)"
 
   # Bring it up and PROVE it is healthy; otherwise roll back.

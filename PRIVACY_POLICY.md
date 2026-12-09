@@ -34,7 +34,9 @@ The Server stores, on your own machine:
 
 - in SQLite (`wearsic.db`): your favorites and playlists, surrogate-ID
   matches, cached stream target URLs (with expiry), YouTube account settings
-  (cookie and authuser index) and throttle markers;
+  (authuser index, throttle markers, and the YouTube cookie — encrypted at
+  rest with AES-256-GCM; see `WEARSIC_COOKIE_ENCRYPTION_KEY` in
+  `.env.example`);
 - in its state directory (`wearsic-state/` by default): staged engine updates
   and update state, a cached Wear OS APK for in-app updates, temporary
   transcoded audio, and up to 20 crash reports;

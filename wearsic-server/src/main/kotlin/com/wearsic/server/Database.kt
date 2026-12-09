@@ -15,7 +15,7 @@ import java.util.UUID
  * playlists keeps working without any migration — CREATE TABLE IF NOT EXISTS
  * is a no-op on those tables.
  */
-class Database(dbPath: String) : StreamTargetPersistence {
+class Database(val dbPath: String) : StreamTargetPersistence {
 
     /** Persisted surrogate matches older than this are re-matched (self-healing). */
     private val MATCH_STALE_MS: Long = 30L * 24 * 60 * 60 * 1000 // 30 days

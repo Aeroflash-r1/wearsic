@@ -278,7 +278,7 @@ fun main() {
     val autoUpdate = System.getenv("WEARSIC_AUTO_UPDATE") != "0"
 
     val database = Database(dbPath)
-    YoutubeSession.init(database)
+    YoutubeSession.init(database, stateDir)
     YoutubeSession.initAuthUser(database)
     // Crash capture FIRST so even startup failures are recorded. Files land
     // in <state>/crashes (cap 20); /health reports the count + newest time.

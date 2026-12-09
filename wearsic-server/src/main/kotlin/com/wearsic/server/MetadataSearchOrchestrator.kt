@@ -135,7 +135,7 @@ class MetadataSearchOrchestrator(
          * How long a built search pool is reused before re-fetching. Paging
          * slides within it; Show more extends it only when needed.
          */
-        private const val SEARCH_POOL_TTL_MS = 5 * 60 * 1000L
+        private const val SEARCH_POOL_TTL_MS = 15 * 60 * 1000L
 
         /**
          * Deepest a single search request may fetch. Paging slices this

@@ -5,6 +5,8 @@ import io.ktor.client.engine.cio.CIO
 import io.ktor.client.plugins.HttpTimeout
 import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.CoroutineScope
+import kotlinx.coroutines.async
+import kotlinx.coroutines.coroutineScope
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.SupervisorJob
 import kotlinx.coroutines.cancel
@@ -992,31 +994,47 @@ fun orderByDominantArtist(tracks: List<TrackDto>): List<TrackDto> {
         val now = System.currentTimeMillis()
         albumsCache.get(key)?.let { if (it.expiresAt > now) return@withContext it.value }
         val result = runCatching {
-            val candidates = fetchAlbumPage(key)
-            // If NOTHING in the candidate set matches the query's own tokens
-            // on the uploader side (bare song-title queries are exactly this
-            // case: every hit is a same-named auto-single by a random
-            // publisher), cross-reference the track search for the same
-            // query and extract its dominant artist. The official album is
-            // usually by that artist, so we ALSO run a targeted album search
-            // for "<query> <artist>" — the only form that reliably surfaces
-            // it — and merge the two sets before ranking.
-            //
-            // An uploader that merely ECHOES the query ("Starboy" by
-            // "Starboy") is NOT treated as a real uploader match: it is
-            // usually the same-named auto-single page itself, and letting it
-            // suppress the dominant-artist cross-reference would bury the
-            // canonical album (The Weeknd's "Starboy") under the namesake.
-            val keyTokens = queryTokens(key)
-            val anyUploaderMatch = candidates.any { hasMeaningfulUploaderMatch(keyTokens, it) }
-            val dominant = if (anyUploaderMatch) null else dominantArtistFromTrackSearch(key)
-            val merged = if (dominant != null) {
-                (candidates + fetchAlbumPage("$key $dominant"))
-                    .distinctBy { it.id }
-            } else {
-                candidates
+            coroutineScope {
+                // If NOTHING in the candidate set matches the query's own
+                // tokens on the uploader side (bare song-title queries are
+                // exactly this case: every hit is a same-named auto-single
+                // by a random publisher), cross-reference the track search
+                // for the same query and extract its dominant artist. The
+                // official album is usually by that artist, so we ALSO run
+                // a targeted album search for "<query> <artist>" — the only
+                // form that reliably surfaces it — and merge before ranking.
+                //
+                // An uploader that merely ECHOES the query ("Starboy" by
+                // "Starboy") is NOT treated as a real uploader match: it is
+                // usually the same-named auto-single page itself, and
+                // letting it suppress the cross-reference would bury the
+                // canonical album (The Weeknd's "Starboy") under the namesake.
+                //
+                // The dominant-artist lookup is independent of the album
+                // page, so it runs CONCURRENTLY (launched before the fetch):
+                // when it turns out to be needed, its pool-cached track
+                // search has already finished and the merge costs no extra
+                // round trip. When an uploader already matches, the
+                // speculative call is cancelled before it spends anything
+                // beyond a cache hit.
+                val dominantDeferred = async { dominantArtistFromTrackSearch(key) }
+                val candidates = fetchAlbumPage(key)
+                val keyTokens = queryTokens(key)
+                val anyUploaderMatch = candidates.any { hasMeaningfulUploaderMatch(keyTokens, it) }
+                val dominant = if (anyUploaderMatch) {
+                    dominantDeferred.cancel()
+                    null
+                } else {
+                    dominantDeferred.await()
+                }
+                val merged = if (dominant != null) {
+                    (candidates + fetchAlbumPage("$key $dominant"))
+                        .distinctBy { it.id }
+                } else {
+                    candidates
+                }
+                rankAlbums(key, merged, dominant)
             }
-            rankAlbums(key, merged, dominant)
         }
             .onSuccess { healthMeter?.recordSuccess() }
             .onFailure { healthMeter?.recordFailure("albums: ${it.message}") }

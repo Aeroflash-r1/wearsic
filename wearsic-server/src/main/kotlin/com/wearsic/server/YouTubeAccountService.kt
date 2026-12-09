@@ -51,7 +51,7 @@ class YouTubeAccountService(
 
         /** A cookie check is reused for this long unless someone forces one. */
         const val STATUS_TTL_MS: Long = 5 * 60 * 1000L
-        private const val MIXES_PAGE_TTL_MS: Long = 60_000L
+        private const val MIXES_PAGE_TTL_MS: Long = 300_000L
 
         /** Home page reuse window: Home, Mixes and shelves open together. */
         private const val HOME_PAGE_TTL_MS = 60_000L

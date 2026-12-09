@@ -34,6 +34,30 @@ are optional and come back as null when the source doesn't have them.
 recommendation engine's recency boost. The watch synthesizes `streamUrl` from
 the server URL + `videoId`; the server never sends it.
 
+## Protobuf list payloads
+
+The big list endpoints can answer compact binary Protobuf instead of JSON
+when the client asks for it in `Accept`:
+
+- `GET /api/search`, `GET /api/related/{videoId}`, `GET /api/search/albums`,
+  `GET /api/playlist`, `GET /api/playlists/{id}`, `POST /api/recommendations`,
+  `POST /api/mood`, `POST /api/ai/playlist`
+- `Accept: application/x-protobuf, application/json;q=0.9, */*;q=0.1` →
+  `Content-Type: application/x-protobuf` on success.
+- The JSON/wildcard fallbacks are required, not decorative: they keep
+  JSON-only servers answering JSON (clients decode by the *response*
+  Content-Type, so mixed-version pairs work) and stop negotiation from
+  answering `406` on error responses. Every error stays JSON
+  (`application/json`) regardless.
+- Field numbers are a wire contract shared with the watch's mirror DTOs
+  (`TrackDto`: videoId 1, title 2, uploader 3, durationMs 4, thumbnailUrl 5,
+  albumName 6, uploadAgeText 7; the watch's legacy `album` alias holds 8 on
+  its side only). Numbers are never renumbered or reused; new fields append.
+- Album search wraps its binary form in a `results` message (a bare list
+  has no Protobuf root); its JSON form stays a bare `AlbumDto` array.
+- Audio is untouched: `/api/stream` still serves raw AAC-first bytes over
+  byte-range HTTP. Protobuf changes only the metadata/list payloads.
+
 ## Health and status
 
 | Method | Path | What it's for |
@@ -204,12 +228,32 @@ its own Settings → "Listening sync" toggle; both gates must be on. See
 | POST | `/history/end` | `{ "videoId": "…", "positionSec": 0.0, "reason": "completed\|skipped\|stopped" }` |
 | GET | `/history/status` | `enabled`, `mode`, `authExpired`, `activeSessions`, `queued`, `sent`, `failed`, `dropped`, `recent[]` (last 20 attempts; never contains URLs, cookies or tokens) |
 
+## Cache administration
+
+Operator surface for the server's in-memory metadata caches (sizes and
+removal counts only — never cache keys or values). Disk caches such as
+transcoded audio files are not covered. The CLI form is
+`wearsic cache [status|clear [name]]`.
+
+| Method | Path | Notes |
+|---|---|---|
+| GET | `/api/cache/status` | `{ "caches": { "<name>": { "size": 0, "maxSize": 0 } } }` for every registered cache |
+| POST | `/api/cache/clear` | Flush all caches → `{ "cleared": { "<name>": 0 }, "total": 0 }` |
+| POST | `/api/cache/clear?name=<cache>` | Flush one cache; unknown name → `400` listing the valid set |
+
+Valid names are whatever `/api/cache/status` reports (route caches such as
+`album-search`, `related`, `recommendations`, plus service caches such as
+`streams`, `ytmusic-search`, `lyrics`). Flushing forces fresh upstream
+work on the next read, so clears share a small rate-limit bucket
+(30/min, burst 10).
+
 ## Rate limits
 
 Search, suggestions, related, albums, lyrics, playlist, recommendations, mood
 and AI playlist share a metadata bucket of 120 requests per minute with a
 burst of 40. Streams get their own 120/min bucket (burst 60), and prewarms get
-240/min (burst 60), so playback isn't starved by browsing.
+240/min (burst 60), so playback isn't starved by browsing. Cache clears have
+their own 30/min bucket (burst 10).
 
 Over the limit returns `429` with `Retry-After`. The app waits that long and
 retries. `503` means something upstream is unavailable, not that you're going

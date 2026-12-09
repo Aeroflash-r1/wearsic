@@ -1,7 +1,8 @@
 <?xml version="1.0" encoding="utf-8"?>
 <!--
   Cloud Auto Backup rules (API <= 30). The settings preference file holds the
-  API key and the private server URL; the files dir holds downloaded audio
+  API key and the private server URL; the Room database holds favorites,
+  listening history and cached lyrics; the files dir holds downloaded audio
   (which must never leave the device — the whole privacy promise of the app)
   and the diagnostics crash journal (potentially personal stack traces).
   None of this may be included in an automatic backup.
@@ -9,6 +10,9 @@
 <full-backup-content>
     <exclude domain="file" path="datastore/wearsic_settings.preferences_pb" />
     <exclude domain="root" path="datastore/wearsic_settings.preferences_pb" />
+    <exclude domain="database" path="wearsic_database.db" />
+    <exclude domain="database" path="wearsic_database.db-wal" />
+    <exclude domain="database" path="wearsic_database.db-shm" />
     <exclude domain="file" path="wearsic_downloads" />
     <exclude domain="file" path="wearsic_diagnostics" />
 </full-backup-content>

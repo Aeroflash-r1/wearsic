@@ -32,6 +32,7 @@ class WearsicApp : Application(), ImageLoaderFactory {
             .maxSizeBytes(64L * 1024L * 1024L)
             .build()
         return ImageLoader.Builder(this)
+            .okHttpClient(com.wearsic.app.network.WearsicHttp.imageClient)
             .memoryCache(memoryCache)
             .diskCache(diskCache)
             .allowRgb565(true)

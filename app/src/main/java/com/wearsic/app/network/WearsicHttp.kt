@@ -272,4 +272,22 @@ object WearsicHttp {
     }
 
     val client: OkHttpClient by lazy(LazyThreadSafetyMode.SYNCHRONIZED) { builder.build() }
+
+    /**
+     * OkHttp client for artwork (Coil). Artwork hosts are third-party
+     * (googleusercontent etc.), so this client deliberately carries ONLY
+     * the cleartext + redirect guards — never the auth interceptor (the
+     * API key must not be sent to image hosts), never the response cache
+     * or mutation freshness (Coil has its own 64 MB image cache), and no
+     * retry (a failed thumbnail simply renders a placeholder).
+     */
+    val imageClient: OkHttpClient by lazy(LazyThreadSafetyMode.SYNCHRONIZED) {
+        OkHttpClient.Builder()
+            .connectTimeout(10, TimeUnit.SECONDS)
+            .readTimeout(30, TimeUnit.SECONDS)
+            .callTimeout(45, TimeUnit.SECONDS)
+            .addInterceptor(cleartextGuardInterceptor)
+            .addNetworkInterceptor(redirectGuardInterceptor)
+            .build()
+    }
 }

@@ -39,4 +39,47 @@ class WearsicHttpCleartextTest {
             error.message.orEmpty().contains("Refusing cleartext"),
         )
     }
+
+    @Test
+    fun `image client refuses public cleartext too`() {
+        val request = Request.Builder().url("http://example.com/art.jpg").build()
+        val error = assertThrows(IOException::class.java) {
+            WearsicHttp.imageClient.newCall(request).execute()
+        }
+        assertTrue(error.message.orEmpty().contains("https"))
+    }
+
+    @Test
+    fun `image client never sends the api key while the api client does`() {
+        val seenKeys = java.util.concurrent.CopyOnWriteArrayList<String?>()
+        val server = com.sun.net.httpserver.HttpServer.create(java.net.InetSocketAddress("127.0.0.1", 0), 0)
+        server.createContext("/") { exchange ->
+            seenKeys.add(exchange.requestHeaders.getFirst("X-Wearsic-Key"))
+            val body = "ok".toByteArray()
+            exchange.sendResponseHeaders(200, body.size.toLong())
+            exchange.responseBody.use { it.write(body) }
+        }
+        server.start()
+        try {
+            val url = "http://127.0.0.1:${server.address.port}/art.jpg"
+            WearsicHttp.setApiKey("test-key-for-image-client")
+            try {
+                WearsicHttp.imageClient.newCall(Request.Builder().url(url).build()).execute().use { }
+                assertTrue("image request reached the test server", seenKeys.isNotEmpty())
+                assertTrue(
+                    "X-Wearsic-Key must never reach a third-party image host",
+                    seenKeys.last() == null,
+                )
+                WearsicHttp.client.newCall(Request.Builder().url(url).build()).execute().use { }
+                assertTrue(
+                    "the API client must still authenticate to the server",
+                    seenKeys.last() == "test-key-for-image-client",
+                )
+            } finally {
+                WearsicHttp.setApiKey("")
+            }
+        } finally {
+            server.stop(0)
+        }
+    }
 }

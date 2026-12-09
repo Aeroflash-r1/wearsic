@@ -31,8 +31,8 @@
 # the next start and either finished or rolled back — the supervisor never
 # boots from a partially copied engine.
 #
-# JVM tuning: G1GC with a 512m heap (SerialGC froze the whole server on every
-# collection). Drop -Xmx512m to -Xmx384m on phones with <3-4GB free RAM.
+# JVM tuning: G1GC with a RAM-tiered heap (SerialGC froze the whole server
+# on every collection) — see jvm_flags_for_java below.
 set -u
 
 SCRIPT_DIR="$(CDPATH= cd -- "$(dirname -- "$0")" && pwd)"
@@ -82,8 +82,8 @@ fi
 STATE_DIR="$(resolve_state_dir)"
 
 # --- Perf-tuned JVM flags ---
-# G1GC with a 512m heap (SerialGC froze the whole server on every
-# collection). Drop -Xmx512m to -Xmx384m on phones with <3-4GB free RAM.
+# G1GC with a RAM-tiered heap (SerialGC froze the whole server on every
+# collection) — see jvm_flags_for_java below.
 #
 # TieredStopAtLevel=1 (C1 only) was removed on purpose. It bought a ~30%
 # shorter cold boot, once per process, at the cost of C2 for the whole
@@ -139,8 +139,18 @@ jvm_flags_for_java() {
   local major="${1:-0}"
   case "$major" in ''|*[!0-9]*) major=0 ;; esac
   local flags
-  # G1GC with a 512m heap (SerialGC froze the whole server on every
-  # collection). TieredStopAtLevel=1 (C1 only) was dropped on purpose: it
+  # Heap tier by total RAM (auto only — an explicit JAVA_OPTS always wins,
+  # see BASE_JAVA_OPTS below): under ~3GiB the server runs leaner at 384m
+  # (the old manual advice, now automatic); ~3-7GiB keeps the proven 512m;
+  # larger hosts get 640m of headroom. One pure-bash /proc/meminfo read,
+  # no fork. Unknown RAM (no /proc) keeps 512m.
+  local heap="512m" _hk="" _hv="" _kb=0
+  while read -r _hk _hv _; do [ "$_hk" = "MemTotal:" ] && { _kb="$_hv"; break; }; done < /proc/meminfo 2>/dev/null
+  case "$_kb" in ''|*[!0-9]*) _kb=0 ;; esac
+  if [ "$_kb" -gt 0 ] && [ "$_kb" -lt 3145728 ]; then heap="384m"
+  elif [ "$_kb" -ge 7340032 ]; then heap="640m"; fi
+  # G1GC (SerialGC froze the whole server on every collection).
+  # TieredStopAtLevel=1 (C1 only) was dropped on purpose: it
   # shortened cold boot once per process at the cost of C2 for the whole
   # lifetime of the server, and the hot CPU work here is InnerTube JSON
   # parsing, extraction and gzip — not a tight numeric loop.
@@ -156,7 +166,7 @@ jvm_flags_for_java() {
   # EMPTY decorator list: without it the parser reads `filecount=2` as a
   # DECORATOR, rejects the option and the JVM refuses to start at all (this
   # shipped once — every engine start failed with "Invalid decorator").
-  flags="-Xms128m -Xmx512m -XX:+UseG1GC -XX:MaxGCPauseMillis=150"
+  flags="-Xms128m -Xmx$heap -XX:+UseG1GC -XX:MaxGCPauseMillis=150"
   flags="$flags -Djava.net.preferIPv4Stack=true -XX:+ExitOnOutOfMemoryError"
   flags="$flags -Xlog:gc:file=$SCRIPT_DIR/wearsic-gc.log::filecount=2,filesize=2M"
   if [ "$major" -ge 25 ]; then

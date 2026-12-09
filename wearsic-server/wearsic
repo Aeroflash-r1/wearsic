@@ -75,12 +75,13 @@ RUN="$(detect_run)"
 LOG="$DEST/wearsic-server.log"
 ENV_FILE="$DEST/.env"
 
-# Blueprint for every command: gradient wordmark, rounded full-width panels,
-# a soft multi-tone palette, two-space indent. Colour follows the usual
+# Blueprint for every command: one restrained accent hue, rounded
+# full-width panels, two-space indent. Colour follows the usual
 # conventions:
 #
 #   WEARSIC_COLOR=auto|always|never    auto = colour only on a real terminal
 #   NO_COLOR=1                         force plain output
+#   WEARSIC_CLI_TIER=low|medium|high   rendering weight (default: from RAM)
 #
 # Piped output is plain, so `wearsic health | jq` and CI logs never carry
 # escape codes.
@@ -150,6 +151,27 @@ COLS="$(term_cols)"
 case "${COLUMNS:-}" in ''|*[!0-9]*) WRAP_OK="$TTY_OUT" ;; *) WRAP_OK=1 ;; esac
 export COLUMNS="$COLS"
 
+# Device tier by total RAM, so rendering weight varies with the hardware:
+# a 3 GB phone gets the lean treatment (static progress instead of the
+# animated spinner, single-tone rules instead of per-character gradients),
+# 4-6 GB gets the balanced default, and larger hosts the full treatment.
+# Detection is one pure-bash read of /proc/meminfo (no fork); an unset or
+# unreadable value means "unknown" and behaves as high (desktop/CI).
+# WEARSIC_CLI_TIER overrides the detection.
+CLI_RAM_KB=0; CLI_TIER=""
+case "${WEARSIC_CLI_TIER:-}" in low|medium|high) CLI_TIER="$WEARSIC_CLI_TIER" ;; esac
+_c_tier_k=""; _c_tier_v=""
+while read -r _c_tier_k _c_tier_v _; do
+  [ "$_c_tier_k" = "MemTotal:" ] && { CLI_RAM_KB="$_c_tier_v"; break; }
+done < /proc/meminfo 2>/dev/null
+unset _c_tier_k _c_tier_v
+case "$CLI_RAM_KB" in ''|*[!0-9]*) CLI_RAM_KB=0 ;; esac
+if [ -z "$CLI_TIER" ]; then
+  if [ "$CLI_RAM_KB" -gt 0 ] && [ "$CLI_RAM_KB" -lt 3145728 ]; then CLI_TIER=low
+  elif [ "$CLI_RAM_KB" -gt 0 ] && [ "$CLI_RAM_KB" -lt 7340032 ]; then CLI_TIER=medium
+  else CLI_TIER=high; fi
+fi
+
 # --- live terminal width -----------------------------------------------------
 # The phone can be rotated / re-fonted while a command runs; re-measure on
 # demand (cached for ~1s, invalidated on SIGWINCH) so panels, rules and
@@ -194,24 +216,20 @@ unset _wearsic_probe
 
 # Visible width of a string: colour codes stripped, then the CHARACTER count
 # (bash counts multibyte characters, so ✓ ● … each take one column).
-vis() { printf '%s' "$1" | sed "s/${ESC}\\[[0-9;]*m//g"; }
+# Pure bash (regex removal) — the old sed fork ran once per rendered line,
+# which is real fork+exec overhead on small phones.
+vis() {
+  local s="$1" re=$'\033\[[0-9;]*m'
+  while [[ "$s" =~ $re ]]; do s="${s/"${BASH_REMATCH[0]}"/}"; done
+  printf '%s' "$s"
+}
 
-# Gradient wordmark, white → soft green (ASCII input: byte-safe anywhere).
+# Wordmark in the single brand hue. Production CLIs keep one restrained
+# accent; the old per-character gradient cost an escape sequence per glyph
+# on every screen for decoration nobody reads. One colour, bold-adjacent
+# weight comes from the caller.
 grad_word() {
-  local t="$1" l=${#1} i=0 ch sh out=""
-  if ! color_on; then printf '%s' "$t"; return 0; fi
-  while [ "$i" -lt "$l" ]; do
-    ch="${t:$i:1}"
-    if   [ "$l" -le 1 ]; then sh=114
-    else sh=$(( 255 - (255 - 114) * i / (l - 1) )); fi
-    if   [ "$sh" -gt 205 ]; then sh=255
-    elif [ "$sh" -gt 170 ]; then sh=158
-    elif [ "$sh" -gt 142 ]; then sh=120
-    else sh=114; fi
-    out="${out}${ESC}[38;5;${sh}m${ch}"
-    i=$((i + 1))
-  done
-  printf '%s%s' "$out" "$C_RESET"
+  if color_on; then printf '%s%s%s' "$C_BRAND" "$1" "$C_RESET"; else printf '%s' "$1"; fi
 }
 
 # Middle-elide: "downloading wears…v1.9.4.zip" — keeps both ends readable.
@@ -316,20 +334,28 @@ pill() { # state [label]
 }
 
 # A hairline that fades from the brand green into dim: the rule under the
-# app bar and inside panels. $1 = width, $2/$3 = shade range.
+# app bar and inside panels. $1 = width, $2/$3 = shade range. Built in one
+# string and printed once (not one write per column); on low-RAM devices
+# the gradient collapses to a single dim tone.
 rule_line() { # width [from-shade] [to-shade]
-  local w="${1:-40}" i=0 a="${2:-114}" b="${3:-240}" sh
+  local w="${1:-40}" i=0 a="${2:-114}" b="${3:-240}" sh out=""
   case "$w" in ''|*[!0-9]*) w=40 ;; esac
   if ! color_on; then
-    while [ "$i" -lt "$w" ]; do printf '─'; i=$((i + 1)); done
+    while [ "$i" -lt "$w" ]; do out="${out}─"; i=$((i + 1)); done
+    printf '%s' "$out"
+    return 0
+  fi
+  if [ "$CLI_TIER" = "low" ]; then
+    while [ "$i" -lt "$w" ]; do out="${out}─"; i=$((i + 1)); done
+    printf '%s%s%s' "$C_DIM" "$out" "$C_RESET"
     return 0
   fi
   while [ "$i" -lt "$w" ]; do
     if [ "$w" -le 1 ]; then sh="$a"; else sh=$(( a + (b - a) * i / (w - 1) )); fi
-    printf '%s[38;5;%sm─' "$ESC" "$sh"
+    out="${out}${ESC}[38;5;${sh}m─"
     i=$((i + 1))
   done
-  printf '%s' "$C_RESET"
+  printf '%s%s' "$out" "$C_RESET"
 }
 
 # One app-bar per command: "♪ wearsic · status" on the left, an optional
@@ -361,15 +387,11 @@ brand() {
 }
 
 # Group header for command lists and checkups: hue bar + bold name + a dim
-# rule that runs to the same right edge as the panels. $2 = green|cyan|
-# lavender|amber — each group of commands gets its own hue.
+# rule that runs to the same right edge as the panels. One brand hue for
+# every group (the old per-group rainbow read toy-like next to production
+# CLIs); $2 is accepted for call-site compatibility and ignored.
 section() {
   local hue="$C_ACC" tw n i
-  case "${2:-}" in
-    cyan) hue="$C_CYA" ;;
-    lavender) hue="$C_LAV" ;;
-    amber) hue="$C_WARN" ;;
-  esac
   # The app bar already leaves a blank line below its rule, so the first
   # group starts flush; later groups get one blank separator.
   if [ "${SECTION_FIRST:-1}" = "1" ]; then SECTION_FIRST=0; else printf '\n'; fi
@@ -441,7 +463,8 @@ SPIN_PID=""; SPIN_MSG=""; SPIN_ACTIVE=0; DOWNLOAD_PID=""
 spinner_start() {
   SPIN_MSG="$1"
   SPIN_ACTIVE=0
-  if [ "$TTY_OUT" != "1" ] || ! color_on; then note "$1…"; return 0; fi
+  # Low-RAM tier: a static line instead of a background animation loop.
+  if [ "$TTY_OUT" != "1" ] || ! color_on || [ "$CLI_TIER" = "low" ]; then note "$1…"; return 0; fi
   printf '  '
   ( while :; do for f in $'\033[38;5;255m⠋' $'\033[38;5;158m⠙' $'\033[38;5;120m⠹' $'\033[38;5;114m⠸' $'\033[38;5;114m⠼' $'\033[38;5;120m⠴' $'\033[38;5;158m⠦' $'\033[38;5;255m⠧' $'\033[38;5;158m⠇' $'\033[38;5;120m⠏'; do printf '\b%s\033[0m' "$f"; sleep 0.09; done; done ) &
   SPIN_PID=$!
@@ -1443,7 +1466,7 @@ box_end() {
     else
       # Keep the content's own left margin: word wrapping splits on spaces,
       # so the leading indent is re-applied to every segment here.
-      ind="$(printf '%s' "$p" | sed -n 's/^\( *\).*$/\1/p')"
+      ind="${p%%[^ ]*}"
       while IFS= read -r seg; do
         p="$(vis "$seg")"
         printf '  %s│%s %s' "$bd" "$C_RESET" "$seg"
@@ -7216,6 +7239,12 @@ cmd_doctor() {
     # Linux host with a JDK) — not a problem worth warning about.
     doctor_row "termux" off "not Termux (generic Linux host)"
   fi
+
+  # Device tier by RAM: drives CLI rendering weight here and the JVM heap
+  # in run-termux.sh. Factual only — never a failure.
+  local tier_detail="$CLI_TIER"
+  [ "$CLI_RAM_KB" -gt 0 ] && tier_detail="$CLI_TIER · $((CLI_RAM_KB / 1048576))GB"
+  doctor_row "cli tier" ok "$tier_detail"
 
   section "Server" green
   if [ -x "$DEST/bin/wearsic-server" ] && [ -n "$(ls -A "$DEST/lib" 2>/dev/null)" ]; then

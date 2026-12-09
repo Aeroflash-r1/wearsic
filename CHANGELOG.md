@@ -3,8 +3,28 @@
 Notable changes, newest first. The format is close to
 [Keep a Changelog](https://keepachangelog.com/).
 
-The current app and server are both **1.0.7** (`app/build.gradle.kts`,
+The current app and server are both **1.0.8** (`app/build.gradle.kts`,
 `ServerVersion.kt`).
+
+## 1.0.8 - 2026-12-09
+
+### Added
+
+- Protobuf list payloads (search, related, albums, playlists,
+  recommendations, mood, AI playlist) with JSON fallback; audio unchanged.
+- `wearsic cache [status|clear [name]]` + `/api/cache/*` for the server's
+  in-memory caches. Shell completions (`wearsic completions bash|zsh`).
+
+### Changed
+
+- Ktor 3.6.2, Media3 1.11.1, serialization 1.11.0, logback 1.6.8.
+- Account check probes candidates in parallel (worst case ~5.7s → ~2 rounds).
+- CLI: single-hue styling, RAM tiers for rendering weight and JVM heap.
+- Now Playing page indicator: curved segments on the bottom bezel.
+
+### Removed
+
+- Automatic liking after 45s of playback — the heart tap is the only like.
 
 ## 1.0.7 - 2026-12-08
 

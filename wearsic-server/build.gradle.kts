@@ -24,7 +24,7 @@ version = {
 
 val ktorVersion = "3.6.2"
 val coroutinesVersion = "1.10.2"
-val serializationVersion = "1.8.1"
+val serializationVersion = "1.11.0"
 
 dependencies {
     // --- Ktor server (CIO engine — matches original deployment) ---
@@ -65,10 +65,15 @@ dependencies {
     implementation("com.github.TeamNewPipe:NewPipeExtractor:v0.26.5")
 
     // --- Persistence ---
+    // Capped at 3.46.1.0: 3.47+ mis-detects Android under a glibc JDK in
+    // on-device dev shells (Bionic native then fails with "invalid ELF
+    // header"), and 3.53+ drops the Linux-Android (Bionic) natives the
+    // Termux deployment needs entirely. 3.51.3.0 was verified working on
+    // the Termux JDK itself, but unblock the local test gate first.
     implementation("org.xerial:sqlite-jdbc:3.46.1.0")
 
     // --- Logging ---
-    implementation("ch.qos.logback:logback-classic:1.5.15")
+    implementation("ch.qos.logback:logback-classic:1.6.8")
 
     // --- Tests ---
     testImplementation(kotlin("test"))

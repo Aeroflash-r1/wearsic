@@ -137,6 +137,10 @@ class YTMusicService(
     // InnerTube with identical searches (each round trip is ~300-800ms).
     private val searchCache = BoundedCache<String, Pair<Long, List<YtmTrack>>>(SEARCH_CACHE_MAX_SIZE)
 
+    /** Cache-admin handle (see ServerCaches.kt). */
+    internal fun cacheHandles(): Map<String, CacheHandle> =
+        mapOf("ytmusic-search" to searchCache.handle())
+
     override suspend fun searchSongs(query: String, limit: Int): List<YtmTrack> =
         search(query, limit, SONGS_PARAMS, "songs")
 

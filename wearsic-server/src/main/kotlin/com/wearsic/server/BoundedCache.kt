@@ -8,7 +8,7 @@ import java.util.LinkedHashMap
  * No TTL of its own — callers wrap entries (e.g. CachedStreamTarget) with
  * their own expiry timestamp when TTL semantics are needed.
  */
-class BoundedCache<K, V>(private val maxSize: Int) {
+class BoundedCache<K, V>(val maxSize: Int) {
 
     private val map: MutableMap<K, V> = Collections.synchronizedMap(
         object : LinkedHashMap<K, V>(16, 0.75f, true) {

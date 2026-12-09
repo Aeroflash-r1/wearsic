@@ -171,6 +171,13 @@ class MetadataSearchOrchestrator(
     /** Identical cache misses share one upstream build instead of duplicating it. */
     private val searchPoolFlights = SingleFlight<String, List<TrackDto>>()
 
+    /** Cache-admin handles (see ServerCaches.kt). */
+    internal fun cacheHandles(): Map<String, CacheHandle> = mapOf(
+        "matches" to matchCache.handle(),
+        "search-pool" to searchPoolCache.handle(),
+        "album-resolve" to albumResolveCache.handle(),
+    )
+
     /** Keep a slow, shallow build from replacing a deeper page that finished first. */
     private fun cacheSearchPool(query: String, tracks: List<TrackDto>) {
         if (tracks.isEmpty()) return

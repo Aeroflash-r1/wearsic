@@ -373,6 +373,20 @@ class YoutubeGateway(
     private val albumsCache = BoundedCache<String, Timed<List<AlbumDto>>>(maxSize = 32)
     private val playlistCache = BoundedCache<String, Timed<PlaylistTracksResponse>>(maxSize = 32)
 
+    /**
+     * Cache-admin handles (see ServerCaches.kt). Bookkeeping caches
+     * (wallThrottled, extractorWarmed) are excluded on purpose: clearing
+     * them would only defeat throttle protection / re-warm markers.
+     */
+    internal fun cacheHandles(): Map<String, CacheHandle> = mapOf(
+        "gateway-search" to searchCache.handle(),
+        "streams" to streamCache.handle(),
+        "gateway-suggestions" to suggestionsCache.handle(),
+        "gateway-related" to relatedCache.handle(),
+        "albums" to albumsCache.handle(),
+        "playlists" to playlistCache.handle(),
+    )
+
     // Replaces the old per-key Mutex map (one entry per key EVER seen — an
     // unbounded leak). SingleFlight removes each entry when the operation
     // completes, so memory stays flat over weeks of uptime.

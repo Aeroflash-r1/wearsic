@@ -13,7 +13,7 @@ import java.util.concurrent.ConcurrentHashMap
  */
 class RecommendationCache(
     private val ttlMillis: Long = 30L * 60 * 1000,
-    private val maxEntries: Int = 32,
+    val maxEntries: Int = 32,
 ) {
     private data class Entry(val tracks: List<TrackDto>, val expiresAtMillis: Long)
 
@@ -41,5 +41,15 @@ class RecommendationCache(
     fun signature(seedTrackIds: List<String>, artists: Set<String>): String = buildString {
         seedTrackIds.sorted().forEach { append(it).append('|') }
         artists.sorted().forEach { append(it).append('|') }
+    }
+
+    /** Live entry count (expired entries are evicted lazily on read). */
+    val size: Int get() = entries.size
+
+    /** Drops every entry; returns how many were removed. */
+    fun clear(): Int {
+        val removed = entries.size
+        entries.clear()
+        return removed
     }
 }

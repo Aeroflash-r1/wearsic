@@ -1099,6 +1099,13 @@ fun Application.module(
                 permitsPerMinute = 120.0,
                 burstCapacity = 40,
             )
+            // Cache administration is rare and operator-driven; a small
+            // dedicated bucket keeps a misbehaving client from flushing
+            // the caches in a loop (each flush forces fresh upstream work).
+            val cacheAdminLimiter = RateLimiter(
+                permitsPerMinute = 30.0,
+                burstCapacity = 10,
+            )
             // "Made for you" (Tier A+B): multi-seed related fetch, taste-profile
             // scoring, 30-minute TTL cache. Cheap for the server because only
             // the cache miss ever touches YouTube.
@@ -1138,6 +1145,25 @@ fun Application.module(
             // Background refreshes for the stale-while-revalidate caches: a
             // stale read answers immediately and refreshes here.
             val backgroundScope = CoroutineScope(SupervisorJob() + Dispatchers.IO)
+
+            // Every in-memory cache the operator can inspect/flush through
+            // /api/cache/* (see ServerCaches.kt). Gateway handles exist only
+            // for the real YoutubeGateway (test fakes expose none). Disk
+            // caches (transcoded audio) are excluded by design.
+            val cacheHandles: Map<String, CacheHandle> = buildMap {
+                put("recommendations", recommendationCache.handle())
+                put("mood", moodCache.handle())
+                put("suggestions", suggestionsCache.handle())
+                put("related", relatedCache.handle())
+                put("album-search", albumSearchCache.handle())
+                put("artist", artistCache.handle())
+                put("account-playlists", accountPlaylistCache.handle())
+                putAll(ytmusic.cacheHandles())
+                putAll(accountService.cacheHandles())
+                putAll(lyricsService.cacheHandles())
+                putAll(searchOrchestrator.cacheHandles())
+                putAll((gateway as? YoutubeGateway)?.cacheHandles().orEmpty())
+            }
 
             // --- Wear OS app self-update -----------------------------------
             // The watch asks what build this server can offer, then downloads
@@ -1358,6 +1384,47 @@ fun Application.module(
                 val artist = call.request.queryParameters["a"].orEmpty().trim()
                 val durationMs = call.request.queryParameters["d"]?.toLongOrNull() ?: 0L
                 call.respond(AlbumResolveResponse(searchOrchestrator.resolveAlbum(videoId, title, artist, durationMs)))
+            }
+
+            // Cache administration: sizes only, never keys/values. Clearing
+            // is the operator's escape hatch after a deploys that changes
+            // ranking/metadata shapes, or when upstream data looks stuck.
+            // In-memory metadata caches only — transcoded-audio files on
+            // disk are untouched. Behind the /api key check like every
+            // other route in this block; the clear is rate-limited because
+            // each flush forces fresh upstream extraction work.
+            get("/cache/status") {
+                call.respond(
+                    CacheStatusResponse(
+                        caches = cacheHandles.mapValues { (_, handle) ->
+                            CacheStatDto(size = handle.size, maxSize = handle.maxSize)
+                        }
+                    )
+                )
+            }
+            post("/cache/clear") {
+                if (!call.checkRateLimited(cacheAdminLimiter, apiKey, "Too many cache flushes; slow down and retry shortly")) {
+                    return@post
+                }
+                val name = call.request.queryParameters["name"]?.trim()?.takeIf { it.isNotEmpty() }
+                if (name == null) {
+                    val cleared = cacheHandles.mapValues { (_, handle) -> handle.clear() }
+                    call.respond(CacheClearResponse(cleared = cleared, total = cleared.values.sum()))
+                } else {
+                    val handle = cacheHandles[name]
+                    if (handle == null) {
+                        call.respond(
+                            HttpStatusCode.BadRequest,
+                            ErrorResponse(
+                                "Unknown cache '$name' — valid caches: " +
+                                    cacheHandles.keys.sorted().joinToString(", ")
+                            ),
+                        )
+                        return@post
+                    }
+                    val removed = handle.clear()
+                    call.respond(CacheClearResponse(cleared = mapOf(name to removed), total = removed))
+                }
             }
 
             // Synced/plain lyrics for the player's scroll-up lyrics view. The

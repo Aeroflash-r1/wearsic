@@ -19,6 +19,10 @@ class LyricsService(
     private val HIT_TTL_MS = 24L * 60 * 60 * 1000
     private val MISS_TTL_MS = 60L * 60 * 1000
 
+    /** Cache-admin handle (see ServerCaches.kt). */
+    internal fun cacheHandles(): Map<String, CacheHandle> =
+        mapOf("lyrics" to cache.handle())
+
     suspend fun lyrics(query: LyricsQuery): LyricsResponse {
         val key = "%s|%s|%d".format(
             normalize(query.artist),

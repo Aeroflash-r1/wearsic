@@ -369,3 +369,25 @@ data class AppUpdateResponse(
     val notes: String? = null,
     val error: String? = null,
 )
+
+/**
+ * Cache-admin surface (`GET /api/cache/status`, `POST /api/cache/clear`).
+ * Sizes and removal counts only — never keys or values. JSON-only: these
+ * admin endpoints are not Protobuf-negotiated, so no field numbers.
+ */
+@Serializable
+data class CacheStatDto(
+    val size: Int = 0,
+    val maxSize: Int = 0,
+)
+
+@Serializable
+data class CacheStatusResponse(
+    val caches: Map<String, CacheStatDto> = emptyMap(),
+)
+
+@Serializable
+data class CacheClearResponse(
+    val cleared: Map<String, Int> = emptyMap(),
+    val total: Int = 0,
+)

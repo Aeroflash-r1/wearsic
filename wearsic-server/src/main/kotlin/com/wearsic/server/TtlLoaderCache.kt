@@ -31,7 +31,7 @@ import kotlinx.coroutines.sync.withLock
  * TTL expires, so "expire then compute" is the only path (the caller can
  * choose a longer TTL instead of serving stale entries).
  */
-class TtlLoaderCache<K : Any, V : Any>(private val maxSize: Int) {
+class TtlLoaderCache<K : Any, V : Any>(val maxSize: Int) {
 
     private class Entry<V>(val value: V, val expiresAt: Long)
 

@@ -2221,6 +2221,45 @@ cmd_health() {
 
 cmd_url() { installed; brand "url"; show_pairing; }
 
+# `wearsic cache [status|clear [name]]`  in-memory metadata cache sizes,
+# or flush them (one named cache, or all). Sizes only — the server never
+# sends cache keys/values here. Disk caches (transcoded audio) untouched.
+cmd_cache() {
+  installed
+  local P; P="$(port)"
+  local key; key="$(api_key)"
+  case "${1:-status}" in
+    status)
+      brand "cache"
+      local body
+      body="$(curl -sf -m 5 -H "X-Wearsic-Key: $key" "http://127.0.0.1:$P/api/cache/status" 2>/dev/null)" \
+        || die "No response — is the server running with a current engine? (wearsic start / wearsic update)"
+      local names n entry sz mx total=0 count=0
+      names="$(printf '%s' "$body" | grep -oE '"[a-z][a-z-]*":\{"size":[0-9]+' | sed -E 's/^"//; s/":.*//' | sort -u)"
+      [ -n "$names" ] || die "Unrecognized cache status response"
+      printf '  %-20s %s\n' "CACHE" "ENTRIES"
+      for n in $names; do
+        entry="$(jobj "$body" "$n")"
+        sz="$(jnum "$entry" size)"; mx="$(jnum "$entry" maxSize)"
+        printf '  %-20s %s/%s\n' "$n" "${sz:-?}" "${mx:-?}"
+        total=$((total + ${sz:-0})); count=$((count + 1))
+      done
+      printf '\n  %s entries across %s caches · flush: wearsic cache clear [name]\n' "$total" "$count"
+      ;;
+    clear)
+      brand "cache"
+      local url="http://127.0.0.1:$P/api/cache/clear" body
+      [ -n "${2:-}" ] && url="$url?name=$2"
+      body="$(curl -s -m 5 -X POST -H "X-Wearsic-Key: $key" "$url" 2>/dev/null)"
+      [ -n "$body" ] || die "No response — is the server running with a current engine? (wearsic start / wearsic update)"
+      local err; err="$(jstr "$body" error)"
+      [ -z "$err" ] || die "$err"
+      printf '  cleared %s cache entries\n' "$(jnum "$body" total)"
+      ;;
+    *) die "Usage: wearsic cache [status|clear [name]]" ;;
+  esac
+}
+
 # `wearsic ip`            show this phone's LAN address
 # `wearsic ip 192.168.x.y`  remember it (writes WEARSIC_LAN_IP to .env) — the
 #                           escape hatch for Android builds where every
@@ -5855,8 +5894,8 @@ _wearsic() {
     COMPREPLY=()
     cur="${COMP_WORDS[COMP_CWORD]}"
     prev="${COMP_WORDS[COMP_CWORD-1]}"
-    local commands="start stop restart status logs health ready url ip version update sideload connect device pair doctor aot api-key ai cookies setup dashboard funnel cloudflare public shortcuts completions port help"
-    local server_commands="start stop restart status logs health ready url ip version update sideload connect device pair doctor aot api-key ai cookies setup dashboard funnel cloudflare public port"
+    local commands="start stop restart status logs health ready cache url ip version update sideload connect device pair doctor aot api-key ai cookies setup dashboard funnel cloudflare public shortcuts completions port help"
+    local server_commands="start stop restart status logs health ready cache url ip version update sideload connect device pair doctor aot api-key ai cookies setup dashboard funnel cloudflare public port"
     case "$prev" in
         server) COMPREPLY=( $(compgen -W "$server_commands" -- "$cur") ); return 0 ;;
         cloudflare) COMPREPLY=( $(compgen -W "start status verify url logs login logout stop" -- "$cur") ); return 0 ;;
@@ -5864,6 +5903,7 @@ _wearsic() {
         device) COMPREPLY=( $(compgen -W "list delete" -- "$cur") ); return 0 ;;
         aot) COMPREPLY=( $(compgen -W "train status clear" -- "$cur") ); return 0 ;;
         completions) COMPREPLY=( $(compgen -W "bash zsh" -- "$cur") ); return 0 ;;
+        cache) COMPREPLY=( $(compgen -W "status clear" -- "$cur") ); return 0 ;;
         update) COMPREPLY=( $(compgen -W "--pre" -- "$cur") ); return 0 ;;
     esac
     COMPREPLY=( $(compgen -W "$commands" -- "$cur") )
@@ -5876,8 +5916,8 @@ BASH
 #compdef wearsic
 _wearsic() {
   local -a commands server_commands
-  commands=(start stop restart status logs health ready url ip version update sideload connect device pair doctor aot api-key ai cookies setup dashboard funnel cloudflare public shortcuts completions port help)
-  server_commands=(start stop restart status logs health ready url ip version update sideload connect device pair doctor aot api-key ai cookies setup dashboard funnel cloudflare public port)
+  commands=(start stop restart status logs health ready cache url ip version update sideload connect device pair doctor aot api-key ai cookies setup dashboard funnel cloudflare public shortcuts completions port help)
+  server_commands=(start stop restart status logs health ready cache url ip version update sideload connect device pair doctor aot api-key ai cookies setup dashboard funnel cloudflare public port)
   local context state line
   _arguments -C '1:command:->cmd' '*::arg:->args'
   case "$state" in
@@ -5888,6 +5928,7 @@ _wearsic() {
         server:ai|ai:*) _values 'ai command' set-key set-url set-model unset ;;
         server:device|device:*) _values 'device command' list delete ;;
         server:aot|aot:*) _values 'aot action' train status clear ;;
+        server:cache|cache:*) _values 'cache command' status clear ;;
         server:*) _values 'server command' $server_commands ;;
         completions:*) _values 'shell' bash zsh ;;
         update:*) _values 'update option' --pre ;;
@@ -7736,6 +7777,7 @@ usage() {
   item "aot [train|status|clear]" "faster cold starts (Java 25)" "build the Java 25 AOT cache: faster cold start after every restart"
   item "version" "engine version" "installed + running engine version"
   item "health [--json]" "server snapshot" "server snapshot (--json for scripts)"
+  item "cache [status|clear]" "cache sizes / flush" "in-memory cache sizes, or flush them"
   item "ready [--json]" "can it play right now?" "can the server play music right now?"
   item "ai (set-key|set-url|set-model)" "optional AI re-ranker" "optional AI re-ranker: set key/URL/model (OpenAI-compatible)"
 
@@ -7778,6 +7820,7 @@ case "${1:-}" in
       status)  cmd_status ;;
       logs)    cmd_logs ;;
       health)  shift 2; cmd_health "$@" ;;
+      cache)   shift 2; cmd_cache "$@" ;;
       ready)   shift 2; cmd_ready "$@" ;;
       url)     cmd_url ;;
       ip)      shift 2; cmd_ip "$@" ;;
@@ -7813,6 +7856,7 @@ case "${1:-}" in
   status)    cmd_status ;;
   logs)      cmd_logs ;;
   health)    shift; cmd_health "$@" ;;
+  cache)     shift; cmd_cache "$@" ;;
   ready)     shift; cmd_ready "$@" ;;
   url)       cmd_url ;;
   ip)        shift; cmd_ip "$@" ;;

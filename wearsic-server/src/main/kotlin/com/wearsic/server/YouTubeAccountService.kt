@@ -245,6 +245,12 @@ class YouTubeAccountService(
      */
     fun invalidateHomePage() = homePages.clear()
 
+    /** Cache-admin handles (see ServerCaches.kt). */
+    internal fun cacheHandles(): Map<String, CacheHandle> = mapOf(
+        "account-home" to homePages.handle(),
+        "account-mixes" to mixedForYouPages.handle(),
+    )
+
     private suspend fun homePage(cookie: String, authUser: Int = YoutubeSession.authUser): String {
         val key = "$authUser:${cookie.hashCode()}"
         return homePages.getOrLoad(key, HOME_PAGE_TTL_MS) {

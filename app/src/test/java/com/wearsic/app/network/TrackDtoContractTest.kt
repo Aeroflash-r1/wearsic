@@ -1,5 +1,6 @@
 package com.wearsic.app.network
 
+import com.wearsic.app.network.model.AccountStatusDto
 import com.wearsic.app.network.model.SearchResultsResponseDto
 import com.wearsic.app.network.model.TrackDto
 import kotlinx.serialization.json.Json
@@ -62,5 +63,24 @@ class TrackDtoContractTest {
         assertTrue(body.contains("\"videoId\":\"NZ3Ck43m_ZY\""))
         assertTrue(body.contains("\"uploader\":\"Crowded House\""))
         assertFalse(body.contains("streamUrl")) // transient — never sent to the server
+    }
+
+    @Test
+    fun decodesAccountStatusWithThumbnail() {
+        // The exact shape GET /api/account/status returns (live capture):
+        // the avatar URL must survive DTO -> domain or Settings/Account
+        // can only ever show the generic icon (the reported missing-photo bug).
+        val body = """
+            {"hasCookie":true,"connected":true,"accountName":null,
+             "accountThumbnail":"https://yt3.ggpht.com/avatar123=s160",
+             "checkedAtMillis":1796740947000,"error":null,"authUser":0}
+        """.trimIndent()
+
+        val dto = json.decodeFromString<AccountStatusDto>(body)
+        assertEquals("https://yt3.ggpht.com/avatar123=s160", dto.accountThumbnail)
+        assertEquals(
+            "https://yt3.ggpht.com/avatar123=s160",
+            dto.toDomainAccount().accountThumbnail,
+        )
     }
 }

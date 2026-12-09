@@ -252,11 +252,11 @@ class WearsicMediaService : MediaSessionService() {
             .setTargetBufferBytes(3 * 1024 * 1024)
             .build()
         // 4. Player
-        // 8D audio rides in the sink's processor chain, so BOTH the active
+        // The spatial effect rides in the sink's processor chain, so BOTH the active
         // player and the crossfade standby (same buildPlayer) get it. The
         // default silence-skipping and sonic processors are preserved: the
         // chain is replaced, not appended to.
-        return ExoPlayer.Builder(this, EightDRenderersFactory(this))
+        return ExoPlayer.Builder(this, SpatialRenderersFactory(this))
             .setAudioAttributes(audioAttributes, handleAudioFocus)
             .setHandleAudioBecomingNoisy(true)
             // WAKE_MODE_NETWORK (not LOCAL): streams arrive over WiFi while
@@ -273,12 +273,12 @@ class WearsicMediaService : MediaSessionService() {
 }
 
 /**
- * Renderers factory whose audio sink carries the 8D processor. Default
+ * Renderers factory whose audio sink carries the spatial-effect processor. Default
  * silence-skipping and sonic processors are kept, so playback-speed and
- * skip-silence behaviour is unchanged when 8D is off.
+ * skip-silence behaviour is unchanged when the effect is off.
  */
 @OptIn(UnstableApi::class)
-private class EightDRenderersFactory(context: android.content.Context) :
+private class SpatialRenderersFactory(context: android.content.Context) :
     androidx.media3.exoplayer.DefaultRenderersFactory(context) {
 
     override fun buildAudioSink(
@@ -287,7 +287,7 @@ private class EightDRenderersFactory(context: android.content.Context) :
         enableAudioTrackPlaybackParams: Boolean,
     ): androidx.media3.exoplayer.audio.AudioSink {
         val chain = androidx.media3.exoplayer.audio.DefaultAudioSink.DefaultAudioProcessorChain(
-            arrayOf(com.wearsic.app.media.audio.EightDAudioProcessor()),
+            arrayOf(com.wearsic.app.media.audio.SpatialAudioProcessor()),
             androidx.media3.exoplayer.audio.SilenceSkippingAudioProcessor(),
             androidx.media3.exoplayer.audio.SonicAudioProcessor(),
         )

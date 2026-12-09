@@ -86,13 +86,13 @@ class SettingsViewModel(application: Application) : AndroidViewModel(application
     val searchSuggestionsEnabled: StateFlow<Boolean> = preferencesRepository.searchSuggestionsEnabledFlow
         .stateIn(viewModelScope, SharingStarted.WhileSubscribed(5000), true)
 
-    /** 8D audio toggle + turn duration (mirrored into the audio thread). */
-    val eightDEnabled: StateFlow<Boolean> = preferencesRepository.eightDEnabledFlow
-        .onEach { com.wearsic.app.media.audio.EightDSettings.enabled = it }
+    /** Spatial-effect toggle + turn duration (mirrored into the audio thread). */
+    val spatialEnabled: StateFlow<Boolean> = preferencesRepository.spatialEnabledFlow
+        .onEach { com.wearsic.app.media.audio.SpatialEffectSettings.enabled = it }
         .stateIn(viewModelScope, SharingStarted.WhileSubscribed(5000), false)
 
-    val eightDRotationMs: StateFlow<Int> = preferencesRepository.eightDRotationMsFlow
-        .onEach { com.wearsic.app.media.audio.EightDSettings.rotationMs = it.toLong() }
+    val spatialRotationMs: StateFlow<Int> = preferencesRepository.spatialRotationMsFlow
+        .onEach { com.wearsic.app.media.audio.SpatialEffectSettings.rotationMs = it.toLong() }
         .stateIn(viewModelScope, SharingStarted.WhileSubscribed(5000), 8000)
 
     /** Opt-in: report listened songs to YouTube Music for personalization. */
@@ -119,14 +119,14 @@ class SettingsViewModel(application: Application) : AndroidViewModel(application
         viewModelScope.launch { preferencesRepository.setGlossyGrey(enabled) }
     }
 
-    fun setEightDEnabled(enabled: Boolean) {
-        com.wearsic.app.media.audio.EightDSettings.enabled = enabled
-        viewModelScope.launch { preferencesRepository.setEightDEnabled(enabled) }
+    fun setSpatialEnabled(enabled: Boolean) {
+        com.wearsic.app.media.audio.SpatialEffectSettings.enabled = enabled
+        viewModelScope.launch { preferencesRepository.setSpatialEnabled(enabled) }
     }
 
-    fun setEightDRotationMs(ms: Int) {
-        com.wearsic.app.media.audio.EightDSettings.rotationMs = ms.toLong()
-        viewModelScope.launch { preferencesRepository.setEightDRotationMs(ms) }
+    fun setSpatialRotationMs(ms: Int) {
+        com.wearsic.app.media.audio.SpatialEffectSettings.rotationMs = ms.toLong()
+        viewModelScope.launch { preferencesRepository.setSpatialRotationMs(ms) }
     }
 
     /**

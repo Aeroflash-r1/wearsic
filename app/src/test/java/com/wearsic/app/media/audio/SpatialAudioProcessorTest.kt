@@ -10,19 +10,19 @@ import org.junit.Assert.assertFalse
 import org.junit.Assert.assertTrue
 import org.junit.Test
 
-class EightDAudioProcessorTest {
+class SpatialAudioProcessorTest {
 
     private val format = AudioProcessor.AudioFormat(44_100, 2, C.ENCODING_PCM_16BIT)
 
     @After
     fun resetSettings() {
-        EightDSettings.enabled = false
-        EightDSettings.rotationMs = 8_000L
-        EightDSettings.depth = 0.85f
+        SpatialEffectSettings.enabled = false
+        SpatialEffectSettings.rotationMs = 8_000L
+        SpatialEffectSettings.depth = 0.85f
     }
 
     private fun process(samples: ShortArray): ShortArray {
-        val processor = EightDAudioProcessor()
+        val processor = SpatialAudioProcessor()
         processor.configure(format)
         processor.flush()
         val input = ByteBuffer.allocateDirect(samples.size * 2).order(ByteOrder.nativeOrder())
@@ -38,15 +38,15 @@ class EightDAudioProcessorTest {
 
     @Test
     fun `disabled is a pure passthrough`() {
-        EightDSettings.enabled = false
+        SpatialEffectSettings.enabled = false
         val input = shortArrayOf(1000, -1000, 2000, -2000)
         assertTrue(input.contentEquals(process(input)))
     }
 
     @Test
     fun `enabled rotates the stereo image`() {
-        EightDSettings.enabled = true
-        EightDSettings.depth = 1f
+        SpatialEffectSettings.enabled = true
+        SpatialEffectSettings.depth = 1f
         // Two identical frames of a hard-left signal: the wet mix must move
         // energy toward the right as the phase advances.
         val output = process(shortArrayOf(10_000, 0, 10_000, 0))
@@ -61,7 +61,7 @@ class EightDAudioProcessorTest {
 
     @Test
     fun `mono output is rejected so the processor stays inactive`() {
-        val processor = EightDAudioProcessor()
+        val processor = SpatialAudioProcessor()
         val mono = AudioProcessor.AudioFormat(44_100, 1, C.ENCODING_PCM_16BIT)
         processor.configure(mono)
         assertFalse(processor.isActive)
@@ -69,7 +69,7 @@ class EightDAudioProcessorTest {
 
     @Test
     fun `non 16 bit input is rejected`() {
-        val processor = EightDAudioProcessor()
+        val processor = SpatialAudioProcessor()
         val floatFormat = AudioProcessor.AudioFormat(44_100, 2, C.ENCODING_PCM_FLOAT)
         processor.configure(floatFormat)
         assertFalse(processor.isActive)

@@ -295,6 +295,8 @@ data class AccountStatusDto(
     val hasCookie: Boolean = false,
     val connected: Boolean = false,
     val accountName: String? = null,
+    /** Google profile avatar URL from the account menu (server-side field). */
+    val accountThumbnail: String? = null,
     val checkedAtMillis: Long = 0,
     val error: String? = null,
 ) {
@@ -302,6 +304,7 @@ data class AccountStatusDto(
         hasCookie = hasCookie,
         connected = connected,
         accountName = accountName,
+        accountThumbnail = accountThumbnail,
         checkedAtMillis = checkedAtMillis,
         error = error,
     )

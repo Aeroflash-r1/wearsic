@@ -12,19 +12,19 @@ import kotlin.math.cos
 import kotlin.math.sin
 
 /**
- * 8D audio: rotates the stereo image around the listener's head.
+ * Spatial effect: rotates the stereo image around the listener's head.
  *
  * The mono centre of every frame is panned on a circle with equal-power
  * gains (cos/sin), while a fraction of the original side signal stays put so
  * the song keeps its width instead of collapsing to a point. One full turn
- * takes [EightDSettings.rotationMs]; [EightDSettings.depth] blends dry/wet.
+ * takes [SpatialEffectSettings.rotationMs]; [SpatialEffectSettings.depth] blends dry/wet.
  *
  * Only 16-bit stereo is processed. Mono output (the watch speaker) or any
  * other encoding passes through untouched: the effect needs two ears.
  * Off by default - this is continuous per-sample work on a watch.
  */
 @OptIn(UnstableApi::class)
-class EightDAudioProcessor : BaseAudioProcessor() {
+class SpatialAudioProcessor : BaseAudioProcessor() {
 
     private var sampleRate = 44_100
     private var phase = 0.0
@@ -48,7 +48,7 @@ class EightDAudioProcessor : BaseAudioProcessor() {
     }
 
     override fun queueInput(inputBuffer: ByteBuffer) {
-        val settings = EightDSettings
+        val settings = SpatialEffectSettings
         val shorts = inputBuffer.order(ByteOrder.nativeOrder()).asShortBuffer()
         val samples = ShortArray(shorts.remaining())
         shorts.get(samples)
@@ -90,11 +90,11 @@ class EightDAudioProcessor : BaseAudioProcessor() {
 }
 
 /**
- * Process-wide 8D settings, read by every [EightDAudioProcessor] instance
+ * Process-wide spatial-effect settings, read by every [SpatialAudioProcessor] instance
  * (the active player and the crossfade standby each own one). Volatile
  * because the UI thread writes while the audio thread reads.
  */
-object EightDSettings {
+object SpatialEffectSettings {
     @Volatile var enabled: Boolean = false
     @Volatile var rotationMs: Long = 8_000L
     @Volatile var depth: Float = 0.85f

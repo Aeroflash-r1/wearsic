@@ -60,13 +60,14 @@ class WearsicPreferencesRepository(private val context: Context) {
          */
         val KEY_SEARCH_SUGGESTIONS_ENABLED = booleanPreferencesKey("search_suggestions_enabled")
         /**
-         * 8D audio: rotate the stereo image around the listener. Off by
-         * default - it is continuous per-sample work on a watch, and only
-         * audible on stereo headphones.
+         * Spatial effect: rotate the stereo image around the listener. Off
+         * by default - it is continuous per-sample work on a watch, and only
+         * audible on stereo headphones. (Storage key keeps its legacy
+         * "eightd_enabled" name so existing installs keep their setting.)
          */
-        val KEY_EIGHTD_ENABLED = booleanPreferencesKey("eightd_enabled")
+        val KEY_SPATIAL_ENABLED = booleanPreferencesKey("eightd_enabled")
         /** Milliseconds per full turn (2000..30000). */
-        val KEY_EIGHTD_ROTATION_MS = intPreferencesKey("eightd_rotation_ms")
+        val KEY_SPATIAL_ROTATION_MS = intPreferencesKey("eightd_rotation_ms")
         /**
          * Optional: report songs you actually listen to as YouTube Music
          * likes, so the account's recommendations learn from Wearsic plays.
@@ -291,17 +292,17 @@ class WearsicPreferencesRepository(private val context: Context) {
         }
     }
 
-    val eightDEnabledFlow: Flow<Boolean> = context.dataStore.data
+    val spatialEnabledFlow: Flow<Boolean> = context.dataStore.data
         .catch { emit(emptyPreferences()) }
-        .map { preferences -> preferences[KEY_EIGHTD_ENABLED] ?: false }
+        .map { preferences -> preferences[KEY_SPATIAL_ENABLED] ?: false }
 
-    suspend fun setEightDEnabled(enabled: Boolean) {
-        editPreferences { preferences -> preferences[KEY_EIGHTD_ENABLED] = enabled }
+    suspend fun setSpatialEnabled(enabled: Boolean) {
+        editPreferences { preferences -> preferences[KEY_SPATIAL_ENABLED] = enabled }
     }
 
-    val eightDRotationMsFlow: Flow<Int> = context.dataStore.data
+    val spatialRotationMsFlow: Flow<Int> = context.dataStore.data
         .catch { emit(emptyPreferences()) }
-        .map { preferences -> preferences[KEY_EIGHTD_ROTATION_MS] ?: 8000 }
+        .map { preferences -> preferences[KEY_SPATIAL_ROTATION_MS] ?: 8000 }
 
     val shareListeningFlow: Flow<Boolean> = context.dataStore.data
         .catch { emit(emptyPreferences()) }
@@ -327,8 +328,8 @@ class WearsicPreferencesRepository(private val context: Context) {
         editPreferences { preferences -> preferences[KEY_GLOSSY_GREY] = enabled }
     }
 
-    suspend fun setEightDRotationMs(ms: Int) {
-        editPreferences { preferences -> preferences[KEY_EIGHTD_ROTATION_MS] = ms.coerceIn(2000, 30000) }
+    suspend fun setSpatialRotationMs(ms: Int) {
+        editPreferences { preferences -> preferences[KEY_SPATIAL_ROTATION_MS] = ms.coerceIn(2000, 30000) }
     }
 
     // ============================================================================

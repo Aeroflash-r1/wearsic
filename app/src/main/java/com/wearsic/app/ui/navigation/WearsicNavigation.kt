@@ -638,8 +638,8 @@ fun WearsicApp(
                                 val accountState by playerViewModel.accountViewModel.uiState.collectAsStateWithLifecycle()
                                 val shareListeningEnabled by settingsVM.shareListening.collectAsStateWithLifecycle()
                                 val showNewForYouEnabled by settingsVM.showNewForYou.collectAsStateWithLifecycle()
-                                val eightDEnabled by settingsVM.eightDEnabled.collectAsStateWithLifecycle()
-                                val eightDRotationMs by settingsVM.eightDRotationMs.collectAsStateWithLifecycle()
+                                val spatialEnabled by settingsVM.spatialEnabled.collectAsStateWithLifecycle()
+                                val spatialRotationMs by settingsVM.spatialRotationMs.collectAsStateWithLifecycle()
 
                                 // Check once per Settings visit. The server
                                 // caches its GitHub lookup; a download that is
@@ -728,10 +728,10 @@ fun WearsicApp(
                                     glossyGreySurfaces = glossyGrey,
                                     onGlossyGreyToggled = { settingsVM.setGlossyGrey(it) },
                                     onShareListeningToggled = { settingsVM.setShareListening(it) },
-                                    eightDEnabled = eightDEnabled,
-                                    onEightDToggled = { settingsVM.setEightDEnabled(it) },
-                                    eightDRotationMs = eightDRotationMs,
-                                    onEightDRotationChanged = { settingsVM.setEightDRotationMs(it) }
+                                    spatialEnabled = spatialEnabled,
+                                    onSpatialToggled = { settingsVM.setSpatialEnabled(it) },
+                                    spatialRotationMs = spatialRotationMs,
+                                    onSpatialRotationChanged = { settingsVM.setSpatialRotationMs(it) }
                                 )
                             }
 
@@ -894,8 +894,8 @@ fun WearsicApp(
                             // YouTube Music account: connection state + liked/home.
                             composable(Screen.Account.route) {
                                 val accountState by playerViewModel.accountViewModel.uiState.collectAsStateWithLifecycle()
-                                val eightDEnabled by settingsVM.eightDEnabled.collectAsStateWithLifecycle()
-                                val eightDRotationMs by settingsVM.eightDRotationMs.collectAsStateWithLifecycle()
+                                val spatialEnabled by settingsVM.spatialEnabled.collectAsStateWithLifecycle()
+                                val spatialRotationMs by settingsVM.spatialRotationMs.collectAsStateWithLifecycle()
                                 val downloads by downloadsVM.allDownloads.collectAsStateWithLifecycle()
                                 val downloadedTrackIds = remember(downloads) {
                                     downloads.filter { it.isCompleted() }.mapTo(HashSet()) { it.trackId }

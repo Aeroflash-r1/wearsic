@@ -180,11 +180,11 @@ fun SettingsScreen(
     /** Black canvas + glossy grey cards instead of violet obsidian. */
     glossyGreySurfaces: Boolean = false,
     onGlossyGreyToggled: (Boolean) -> Unit = {},
-    /** 8D audio: rotate the stereo field (headphones only). */
-    eightDEnabled: Boolean = false,
-    onEightDToggled: (Boolean) -> Unit = {},
-    eightDRotationMs: Int = 8000,
-    onEightDRotationChanged: (Int) -> Unit = {},
+    /** Spatial effect: rotate the stereo field (headphones only). */
+    spatialEnabled: Boolean = false,
+    onSpatialToggled: (Boolean) -> Unit = {},
+    spatialRotationMs: Int = 8000,
+    onSpatialRotationChanged: (Int) -> Unit = {},
     modifier: Modifier = Modifier
 ) {
     var showClearDownloadsConfirm by remember { mutableStateOf(false) }
@@ -927,36 +927,36 @@ fun SettingsScreen(
                 )
             }
 
-            // 8D audio: off by default (continuous DSP on a watch battery).
+            // Spatial effect: off by default (continuous DSP on a watch battery).
             item {
                 SettingsPillItem(
-                    title = "8D audio",
-                    subtitle = if (eightDEnabled) "On · rotating" else "Off · stereo",
+                    title = "Spatial effect",
+                    subtitle = if (spatialEnabled) "On · rotating" else "Off · stereo",
                     icon = Icons.Rounded.Headphones,
-                    iconTint = if (eightDEnabled) LocalWearsicAccent.current else LocalFlagshipColors.current.textMuted,
-                    onClick = { onEightDToggled(!eightDEnabled) },
-                    testTag = "settings_eightd"
+                    iconTint = if (spatialEnabled) LocalWearsicAccent.current else LocalFlagshipColors.current.textMuted,
+                    onClick = { onSpatialToggled(!spatialEnabled) },
+                    testTag = "settings_spatial"
                 )
             }
 
-            if (eightDEnabled) {
+            if (spatialEnabled) {
                 // One row with the CURRENT value in the title: three tiny
                 // chips clipped their labels on the round face.
                 item {
                     SettingsPillItem(
-                        title = "8D turn speed",
-                        subtitle = "${eightDRotationMs / 1000}s per turn",
+                        title = "Spatial turn speed",
+                        subtitle = "${spatialRotationMs / 1000}s per turn",
                         icon = Icons.Rounded.Timer,
                         onClick = {
-                            onEightDRotationChanged(
-                                when (eightDRotationMs) {
+                            onSpatialRotationChanged(
+                                when (spatialRotationMs) {
                                     4000 -> 8000
                                     8000 -> 12000
                                     else -> 4000
                                 }
                             )
                         },
-                        testTag = "settings_eightd_rotation"
+                        testTag = "settings_spatial_rotation"
                     )
                 }
             }

@@ -56,3 +56,6 @@ wearsic-server/wearsic.aot.new
 
 # Generated perf artifacts (trace.jsonl, results, baselines)
 perf/out/
+
+# Generated shortcut symlinks (wearsic shortcuts) — absolute paths, never commit
+/wearsic-server/ws-*

@@ -146,42 +146,6 @@ class WearsicPlayerViewModel(
             }
         }
 
-        // Opt-in personalization: a like is also sent after 45 s of real
-        // playback (a skip never counts) when the Settings option is on.
-        viewModelScope.launch {
-            val reported = HashSet<String>()
-            var pending: Job? = null
-            var timingTrackId: String? = null
-            playbackViewModel.uiState.collect { state ->
-                val track = state.currentTrack
-                // A pause cancels the timer: only continuous listening counts.
-                if (!state.isPlaying) {
-                    pending?.cancel()
-                    pending = null
-                    timingTrackId = null
-                    return@collect
-                }
-                if (track.id.isBlank() || track.id in reported) return@collect
-                // The player emits on every position/buffer tick: restart the
-                // timer ONLY when the song changes, or it would never elapse.
-                if (track.id == timingTrackId) return@collect
-                pending?.cancel()
-                timingTrackId = track.id
-                pending = launch {
-                    delay(45_000)
-                    val now = playbackViewModel.uiState.value
-                    if (now.currentTrack.id == track.id && now.isPlaying &&
-                        settingsViewModel.shareListening.value &&
-                        accountViewModel.uiState.value.status?.connected == true &&
-                        accountViewModel.rate(track.id, "LIKE")
-                    ) {
-                        reported.add(track.id)
-                    }
-                    timingTrackId = null
-                }
-            }
-        }
-
         // Auto-eviction setup
         viewModelScope.launch {
             playbackViewModel.uiState

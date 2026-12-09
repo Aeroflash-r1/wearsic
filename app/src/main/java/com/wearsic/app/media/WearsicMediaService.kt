@@ -289,7 +289,7 @@ private class SpatialRenderersFactory(context: android.content.Context) :
         val chain = androidx.media3.exoplayer.audio.DefaultAudioSink.DefaultAudioProcessorChain(
             arrayOf(com.wearsic.app.media.audio.SpatialAudioProcessor()),
             androidx.media3.exoplayer.audio.SilenceSkippingAudioProcessor(),
-            androidx.media3.exoplayer.audio.SonicAudioProcessor(),
+            androidx.media3.common.audio.SonicAudioProcessor(),
         )
         return androidx.media3.exoplayer.audio.DefaultAudioSink.Builder(context)
             .setAudioProcessorChain(chain)

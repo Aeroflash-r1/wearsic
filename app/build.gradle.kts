@@ -170,7 +170,8 @@ val robolectricOnlyClasses = listOf(
   "com.wearsic.app.RecentPlaybackIdentityTest",
   "com.wearsic.app.RelaunchWithDataTest",
   "com.wearsic.app.ScreenGalleryTest",
-  "com.wearsic.app.SearchResultsRenderTest"
+  "com.wearsic.app.SearchResultsRenderTest",
+  "com.wearsic.app.data.db.DatabaseMigrationTest"
 )
 
 tasks.withType<Test>().configureEach {

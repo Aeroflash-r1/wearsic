@@ -31,7 +31,7 @@ abstract class WearsicDatabase : RoomDatabase() {
         @Volatile
         private var INSTANCE: WearsicDatabase? = null
 
-        private val MIGRATION_1_2 = object : Migration(1, 2) {
+        internal val MIGRATION_1_2 = object : Migration(1, 2) {
             override fun migrate(db: SupportSQLiteDatabase) {
                 db.execSQL(
                     "CREATE TABLE IF NOT EXISTS recent_tracks (" +
@@ -47,13 +47,13 @@ abstract class WearsicDatabase : RoomDatabase() {
             }
         }
 
-        private val MIGRATION_2_3 = object : Migration(2, 3) {
+        internal val MIGRATION_2_3 = object : Migration(2, 3) {
             override fun migrate(db: SupportSQLiteDatabase) {
                 db.execSQL("ALTER TABLE downloads ADD COLUMN autoCached INTEGER NOT NULL DEFAULT 0")
             }
         }
 
-        private val MIGRATION_3_4 = object : Migration(3, 4) {
+        internal val MIGRATION_3_4 = object : Migration(3, 4) {
             override fun migrate(db: SupportSQLiteDatabase) {
                 // Persisted deferred-deletion intent for COMPLETED AUTO rows
                 // whose file was in use when deletion was requested.
@@ -64,7 +64,7 @@ abstract class WearsicDatabase : RoomDatabase() {
         // Local-first favorites (1.9.39): favorites live on the watch. The
         // table is created empty; existing server favorites are merged in the
         // first time the app connects (see WearsicFavoriteRepository).
-        private val MIGRATION_4_5 = object : Migration(4, 5) {
+        internal val MIGRATION_4_5 = object : Migration(4, 5) {
             override fun migrate(db: SupportSQLiteDatabase) {
                 db.execSQL(
                     "CREATE TABLE IF NOT EXISTS favorite_tracks (" +
@@ -81,7 +81,7 @@ abstract class WearsicDatabase : RoomDatabase() {
         }
 
         // Offline lyrics cache (1.9.45): one row per saved song, lines as JSON.
-        private val MIGRATION_5_6 = object : Migration(5, 6) {
+        internal val MIGRATION_5_6 = object : Migration(5, 6) {
             override fun migrate(db: SupportSQLiteDatabase) {
                 db.execSQL(
                     "CREATE TABLE IF NOT EXISTS lyrics_cache (" +
@@ -99,7 +99,7 @@ abstract class WearsicDatabase : RoomDatabase() {
 
         // Play counts (1.9.49 redesign): cumulative listens per recent row —
         // powers the "Most played" shelf. Existing rows start at 1.
-        private val MIGRATION_6_7 = object : Migration(6, 7) {
+        internal val MIGRATION_6_7 = object : Migration(6, 7) {
             override fun migrate(db: SupportSQLiteDatabase) {
                 db.execSQL("ALTER TABLE recent_tracks ADD COLUMN playCount INTEGER NOT NULL DEFAULT 1")
             }

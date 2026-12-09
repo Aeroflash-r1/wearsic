@@ -535,6 +535,27 @@ class YouTubeAccountServiceTest {
     }
 
     @Test
+    fun `signed-out check probes candidates in parallel instead of sequentially`() = runBlocking {
+        // Every upstream answer costs 400ms and carries no account name:
+        // the guest/expired path. Sequential probing of the 4 candidate
+        // indices + the library fallback would take >= 5 x 400ms = 2.0s;
+        // probing the non-remembered indices concurrently bounds it to
+        // roughly 3 rounds (remembered+menu, parallel rest, library).
+        val service = YouTubeAccountService(postJson = { _, _, _ ->
+            kotlinx.coroutines.delay(400)
+            "{}"
+        })
+        val started = System.currentTimeMillis()
+        val status = service.validateCookie("SID=abc; SAPISID=def")
+        val elapsed = System.currentTimeMillis() - started
+        assertFalse(status.connected)
+        assertTrue(
+            elapsed < 1_700,
+            "signed-out check took ${elapsed}ms — candidates must probe in parallel",
+        )
+    }
+
+    @Test
     fun `validateCookie surfaces HTTP errors instead of pretending to connect`() = runBlocking {
         val service = YouTubeAccountService(postJson = { _, _, _ ->
             throw java.io.IOException("YouTube Music returned HTTP 401")

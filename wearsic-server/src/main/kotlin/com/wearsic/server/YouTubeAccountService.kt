@@ -295,38 +295,65 @@ class YouTubeAccountService(
                 val menuBodies = HashMap<Int, String?>()
                 var found: AccountStatus? = null
                 var lastError: String? = null
-                for ((index, authUser) in candidates.withIndex()) {
-                    // The avatar request is independent of the Home browse:
-                    // start it alongside the FIRST (most likely) candidate so
-                    // the connected path costs one round trip, not two. If the
-                    // candidate is wrong the request is simply reused later.
-                    val menuJob = if (index == 0) {
-                        async { accountMenuBody(cookie, authUser, menuBodies) }
-                    } else {
-                        null
-                    }
-                    val body = browse(HOME_BROWSE_ID, continuation = null, cookie = cookie, authUser = authUser)
-                    val name = findAccountName(json.parseToJsonElement(body))
-                    if (name != null) {
-                        val menu = menuJob?.await() ?: accountMenuBody(cookie, authUser, menuBodies)
-                        found = AccountStatus(
-                            hasCookie = true,
-                            connected = true,
-                            accountName = name,
-                            accountThumbnail = menu?.let { findAccountThumbnail(json.parseToJsonElement(it)) },
-                            checkedAtMillis = now(),
-                            authUser = authUser,
-                        )
-                        break
-                    }
+
+                // Phase 1: the remembered index, with the avatar request
+                // started alongside it (independent of the Home browse), so
+                // the common connected path costs one round trip, not two.
+                val firstAuthUser = candidates.first()
+                val menuJob = async { accountMenuBody(cookie, firstAuthUser, menuBodies) }
+                val firstBody = browse(HOME_BROWSE_ID, continuation = null, cookie = cookie, authUser = firstAuthUser)
+                val firstName = findAccountName(json.parseToJsonElement(firstBody))
+                if (firstName != null) {
+                    val menu = menuJob.await()
+                    found = AccountStatus(
+                        hasCookie = true,
+                        connected = true,
+                        accountName = firstName,
+                        accountThumbnail = menu?.let { findAccountThumbnail(json.parseToJsonElement(it)) },
+                        checkedAtMillis = now(),
+                        authUser = firstAuthUser,
+                    )
+                } else {
                     // Let the speculative fetch finish so the memo is filled
                     // before the fallback below reads it (it has usually
                     // completed by the time Home answers).
-                    menuJob?.await()
-                    lastError = if (authUser == candidates.last()) {
-                        "Cookie is not signed in to YouTube Music " +
+                    menuJob.await()
+                    // Phase 2: the remaining indices IN PARALLEL. Sequentially,
+                    // the worst case — an expired/guest cookie answering 200
+                    // guest pages for every index — cost up to five
+                    // back-to-back round trips plus retry backoffs (the 5.7s
+                    // account.check samples). Results are consumed in
+                    // candidate order and an upstream exception aborts the
+                    // check exactly like the sequential loop did, so outcomes
+                    // are unchanged; only the waiting shrinks. The menu memo
+                    // is only touched after this fan-out, from this coroutine.
+                    val probes = candidates.drop(1).map { authUser ->
+                        async {
+                            runCatching {
+                                val body = browse(HOME_BROWSE_ID, continuation = null, cookie = cookie, authUser = authUser)
+                                authUser to findAccountName(json.parseToJsonElement(body))
+                            }
+                        }
+                    }
+                    for (probe in probes) {
+                        val (authUser, name) = probe.await().getOrThrow()
+                        if (name != null) {
+                            val menu = accountMenuBody(cookie, authUser, menuBodies)
+                            found = AccountStatus(
+                                hasCookie = true,
+                                connected = true,
+                                accountName = name,
+                                accountThumbnail = menu?.let { findAccountThumbnail(json.parseToJsonElement(it)) },
+                                checkedAtMillis = now(),
+                                authUser = authUser,
+                            )
+                            break
+                        }
+                    }
+                    if (found == null) {
+                        lastError = "Cookie is not signed in to YouTube Music " +
                             "(expired, incomplete, or exported from a signed-out/incognito window)"
-                    } else null
+                    }
                 }
                 // Some accounts omit the account name from Home while their
                 // library is perfectly usable. The liked playlist is the real

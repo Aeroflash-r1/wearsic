@@ -283,6 +283,9 @@ jobs:
       - name: Run CLI shell tests (slash dispatch + shortcuts + resize)
         run: bash wearsic-server/tests/cli-shortcuts-test.sh
 
+      - name: Run CLI completions test
+        run: bash wearsic-server/tests/completions-test.sh
+
       # The Worker itself is JavaScript, so it gets a real JS engine rather
       # than a grep. Pins the two properties that decide whether audio works
       # through the front door: Range must be forwarded, and the body must

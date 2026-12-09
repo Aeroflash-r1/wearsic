@@ -15,6 +15,7 @@
 #   wearsic sideload [tag]    install the release watch app onto the watch (adb)
 #   wearsic connect [addr]    find + connect the watch (wireless debugging)
 #   wearsic device [delete]   list adb devices, or remove stale ones
+#   wearsic completions       print bash/zsh shell completion
 #   wearsic pair [url]        send address + key to the watch (adb, no typing)
 #   wearsic doctor            check the whole setup (exit 0 = READY)
 #
@@ -5836,6 +5837,69 @@ cmd_public() {
 # this CLI, so everyday commands are one short word instead of
 # `wearsic <long-command>`. Safe: only creates names that don't exist yet
 # and never overwrites an unrelated binary.
+# `wearsic completions [bash|zsh]` — print a shell completion script for
+# the wearsic command itself (the /slash shortcuts cover typing less; this
+# covers discovering what exists). Print-only: the user redirects it to a
+# file or evals it, nothing is written behind their back.
+cmd_completions() {
+  local shell="${1:-bash}"
+  case "$shell" in
+    bash|zsh) ;;
+    -h|--help) usage; return 0 ;;
+    *) die "Usage: wearsic completions [bash|zsh]  (prints the script to stdout)" ;;
+  esac
+  if [ "$shell" = bash ]; then
+    cat <<'BASH'
+_wearsic() {
+    local cur prev
+    COMPREPLY=()
+    cur="${COMP_WORDS[COMP_CWORD]}"
+    prev="${COMP_WORDS[COMP_CWORD-1]}"
+    local commands="start stop restart status logs health ready url ip version update sideload connect device pair doctor aot api-key ai cookies setup dashboard funnel cloudflare public shortcuts completions port help"
+    local server_commands="start stop restart status logs health ready url ip version update sideload connect device pair doctor aot api-key ai cookies setup dashboard funnel cloudflare public port"
+    case "$prev" in
+        server) COMPREPLY=( $(compgen -W "$server_commands" -- "$cur") ); return 0 ;;
+        cloudflare) COMPREPLY=( $(compgen -W "start status verify url logs login logout stop" -- "$cur") ); return 0 ;;
+        ai) COMPREPLY=( $(compgen -W "set-key set-url set-model unset" -- "$cur") ); return 0 ;;
+        device) COMPREPLY=( $(compgen -W "list delete" -- "$cur") ); return 0 ;;
+        aot) COMPREPLY=( $(compgen -W "train status clear" -- "$cur") ); return 0 ;;
+        completions) COMPREPLY=( $(compgen -W "bash zsh" -- "$cur") ); return 0 ;;
+        update) COMPREPLY=( $(compgen -W "--pre" -- "$cur") ); return 0 ;;
+    esac
+    COMPREPLY=( $(compgen -W "$commands" -- "$cur") )
+    return 0
+}
+complete -F _wearsic wearsic
+BASH
+  else
+    cat <<'ZSH'
+#compdef wearsic
+_wearsic() {
+  local -a commands server_commands
+  commands=(start stop restart status logs health ready url ip version update sideload connect device pair doctor aot api-key ai cookies setup dashboard funnel cloudflare public shortcuts completions port help)
+  server_commands=(start stop restart status logs health ready url ip version update sideload connect device pair doctor aot api-key ai cookies setup dashboard funnel cloudflare public port)
+  local context state line
+  _arguments -C '1:command:->cmd' '*::arg:->args'
+  case "$state" in
+    cmd) _describe 'wearsic command' commands ;;
+    args)
+      case "${words[1]}:${words[2]:-}" in
+        server:cloudflare|cloudflare:*) _values 'cloudflare command' start status verify url logs login logout stop ;;
+        server:ai|ai:*) _values 'ai command' set-key set-url set-model unset ;;
+        server:device|device:*) _values 'device command' list delete ;;
+        server:aot|aot:*) _values 'aot action' train status clear ;;
+        server:*) _values 'server command' $server_commands ;;
+        completions:*) _values 'shell' bash zsh ;;
+        update:*) _values 'update option' --pre ;;
+      esac
+      ;;
+  esac
+}
+_wearsic "$@"
+ZSH
+  fi
+}
+
 cmd_shortcuts() {
   installed
   local bin
@@ -7685,6 +7749,7 @@ usage() {
   ICOL=16
   section "Shortcuts" green
   item "shortcuts" "install ws-* links" "install 1-word aliases (ws-start) and /slash commands (/connect) for this phone"
+  item "completions" "shell completion" "print bash/zsh completion for wearsic"
   item "update" "keep it current" "update to the latest release (verified, rollback-safe)"
 
   printf '\n'
@@ -7721,6 +7786,7 @@ case "${1:-}" in
       sideload) shift 2; cmd_sideload "$@" ;;
       connect)  shift 2; cmd_connect "$@" ;;
       device)   shift 2; cmd_device "$@" ;;
+      completions) shift 2; cmd_completions "$@" ;;
       pair)     shift 2; cmd_pair "$@" ;;
       doctor)  cmd_doctor ;;
       aot)     shift 2; cmd_aot "$@" ;;
@@ -7755,6 +7821,7 @@ case "${1:-}" in
   sideload)  shift; cmd_sideload "$@" ;;
   connect)   shift; cmd_connect "$@" ;;
   device)    shift; cmd_device "$@" ;;
+  completions) shift; cmd_completions "$@" ;;
   pair)      shift; cmd_pair "$@" ;;
   doctor)    cmd_doctor ;;
   aot)       shift; cmd_aot "$@" ;;

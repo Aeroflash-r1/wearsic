@@ -56,6 +56,10 @@ dependencies {
     implementation("org.jetbrains.kotlinx:kotlinx-coroutines-slf4j:$coroutinesVersion")
     implementation("org.jetbrains.kotlinx:kotlinx-serialization-core:$serializationVersion")
     implementation("org.jetbrains.kotlinx:kotlinx-serialization-json:$serializationVersion")
+    // Protobuf wire format for the watch's big list payloads (search /
+    // related / albums / playlists / recommendations). JSON stays the
+    // default everywhere else; see Models.kt field numbers.
+    implementation("org.jetbrains.kotlinx:kotlinx-serialization-protobuf:$serializationVersion")
 
     // --- Extraction ---
     implementation("com.github.TeamNewPipe:NewPipeExtractor:v0.26.5")

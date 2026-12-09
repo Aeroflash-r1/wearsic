@@ -1,38 +1,52 @@
+@file:OptIn(kotlinx.serialization.ExperimentalSerializationApi::class)
+
 package com.wearsic.server
 
 import kotlinx.serialization.Serializable
+import kotlinx.serialization.protobuf.ProtoNumber
 
 /**
  * Matches API_CONTRACT.md exactly. The client parses these defensively with
  * kotlinx.serialization (unknown keys ignored, missing fields defaulted), so
  * new fields can be added freely later, but `videoId` must never be renamed
  * or removed within this client generation.
+ *
+ * PROTOBUF FIELD NUMBERS ARE A WIRE CONTRACT: the big list endpoints
+ * (search / related / album search / playlist tracks / recommendations /
+ * mood / ai playlist) can be answered as `application/x-protobuf` when the
+ * client sends that in Accept (see Application.respondNegotiated). The
+ * @ProtoNumber values below must match the watch's mirror DTOs in
+ * WearsicNetworkModels.kt exactly and must NEVER be renumbered or reused —
+ * deprecate a field, don't move it. JSON encoding ignores these annotations.
  */
 @Serializable
 data class TrackDto(
-    val videoId: String,
-    val title: String,
-    val uploader: String,
-    val durationMs: Long = 0L,
-    val thumbnailUrl: String? = null,
+    @ProtoNumber(1) val videoId: String,
+    @ProtoNumber(2) val title: String,
+    @ProtoNumber(3) val uploader: String,
+    @ProtoNumber(4) val durationMs: Long = 0L,
+    @ProtoNumber(5) val thumbnailUrl: String? = null,
     /**
      * Album name when the source knows it (YouTube Music search rows carry it;
      * related/radio/playlist rows usually do not). This is what lets the
      * watch's player disc resolve "open the album for this song" without
      * guessing from the title alone.
      */
-    val albumName: String? = null,
+    @ProtoNumber(6) val albumName: String? = null,
     /**
      * Raw upload-age text from the related rail ("17y ago", "3 months ago").
      * Not parsed into a date — YouTube serves human text, not timestamps —
      * so the recommendation engine translates it into a recency boost.
      * Null on sources that do not carry it (search rows, extractor path).
      */
-    val uploadAgeText: String? = null,
+    @ProtoNumber(7) val uploadAgeText: String? = null,
+    // Field 8 is RESERVED for the watch's legacy `album` alias (its TrackDto
+    // carries both `album` and `albumName`; this server only ever sends
+    // albumName). The next server-side TrackDto field must be number 9.
 )
 
 @Serializable
-data class SearchResponse(val results: List<TrackDto>)
+data class SearchResponse(@ProtoNumber(1) val results: List<TrackDto>)
 
 /** `/api/albums/resolve`: the album for a video, or null when unknown. */
 @Serializable
@@ -42,27 +56,35 @@ data class AlbumResolveResponse(val album: AlbumDto? = null)
 data class SuggestionsResponse(val suggestions: List<String>)
 
 @Serializable
-data class RelatedResponse(val results: List<TrackDto>)
+data class RelatedResponse(@ProtoNumber(1) val results: List<TrackDto>)
 
 @Serializable
 data class AlbumDto(
-    val id: String, // full playlist URL, not a bare id — per contract
-    val name: String,
-    val uploader: String,
-    val thumbnailUrl: String? = null,
+    @ProtoNumber(1) val id: String, // full playlist URL, not a bare id — per contract
+    @ProtoNumber(2) val name: String,
+    @ProtoNumber(3) val uploader: String,
+    @ProtoNumber(4) val thumbnailUrl: String? = null,
     /** Number of tracks in the album (0 = unknown) — real albums have many,
      * auto-generated single "albums" have exactly 1. Used to rank
      * same-named album search results so a real LP beats publisher junk. */
-    val trackCount: Long = 0,
+    @ProtoNumber(5) val trackCount: Long = 0,
     /** Whether YT Music marks the album's channel as verified/artist-owned. */
-    val uploaderVerified: Boolean = false,
+    @ProtoNumber(6) val uploaderVerified: Boolean = false,
 )
+
+/**
+ * Protobuf-branch shape of GET /api/search/albums. The JSON contract is a
+ * bare `AlbumDto` array and stays that way; a bare list has no Protobuf
+ * message root, so the binary branch wraps it. Never sent as JSON.
+ */
+@Serializable
+data class AlbumSearchResponse(@ProtoNumber(1) val results: List<AlbumDto>)
 
 @Serializable
 data class PlaylistTracksResponse(
-    val id: String,
-    val name: String,
-    val tracks: List<TrackDto>,
+    @ProtoNumber(1) val id: String,
+    @ProtoNumber(2) val name: String,
+    @ProtoNumber(3) val tracks: List<TrackDto>,
 )
 
 @Serializable
@@ -291,7 +313,7 @@ data class RecommendationsRequest(
 )
 
 @Serializable
-data class RecommendationsResponse(val results: List<TrackDto>)
+data class RecommendationsResponse(@ProtoNumber(1) val results: List<TrackDto>)
 
 @Serializable
 data class AiPlaylistRequest(
@@ -304,9 +326,9 @@ data class AiPlaylistRequest(
 
 @Serializable
 data class AiPlaylistResponse(
-    val name: String,
-    val tracks: List<TrackDto> = emptyList(),
-    val aiUsed: Boolean = false,
+    @ProtoNumber(1) val name: String,
+    @ProtoNumber(2) val tracks: List<TrackDto> = emptyList(),
+    @ProtoNumber(3) val aiUsed: Boolean = false,
 )
 
 /** `POST /api/mood` — a real mood mix, personalized from listening seeds. */
@@ -322,8 +344,8 @@ data class MoodRequest(
 
 @Serializable
 data class MoodResponse(
-    val mood: String,
-    val results: List<TrackDto>,
+    @ProtoNumber(1) val mood: String,
+    @ProtoNumber(2) val results: List<TrackDto>,
 )
 
 /**

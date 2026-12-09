@@ -38,12 +38,16 @@ import io.ktor.server.response.ApplicationSendPipeline
 import io.ktor.server.response.header
 import io.ktor.server.response.respond
 import io.ktor.server.response.respondBytes
+import io.ktor.util.reflect.typeInfo
 import io.ktor.server.routing.delete
 import io.ktor.server.routing.get
 import io.ktor.server.routing.post
 import io.ktor.server.routing.route
 import io.ktor.server.routing.routing
 import kotlinx.serialization.SerializationException
+import kotlinx.serialization.KSerializer
+import kotlinx.serialization.ExperimentalSerializationApi
+import kotlinx.serialization.protobuf.ProtoBuf
 import kotlinx.serialization.json.Json
 import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.Dispatchers
@@ -229,6 +233,52 @@ private fun dashboardBootJson(health: HealthResponse, diag: DiagResponse): Strin
     val healthJson = safe(dashboardJson.encodeToString(HealthResponse.serializer(), health))
     val diagJson = safe(dashboardJson.encodeToString(DiagResponse.serializer(), diag))
     return """{"health":$healthJson,"diag":$diagJson,"nowMillis":${System.currentTimeMillis()}}"""
+}
+
+/**
+ * Wire format for the watch's big list payloads. JSON stays the default for
+ * every endpoint (curl, old watches, and all error paths keep working);
+ * a client that lists `application/x-protobuf` in Accept gets the compact
+ * binary form instead. The watch decodes by the RESPONSE Content-Type, so
+ * a new watch against an old (JSON-only) server still works: it asks, the
+ * old server answers JSON, the watch decodes JSON.
+ *
+ * ACCEPT MUST CARRY A FALLBACK: Ktor's ContentNegotiation answers 406 when
+ * Accept names only `application/x-protobuf` (no converter registered for
+ * it), which would turn every JSON error response into a 406. Clients send
+ * `application/x-protobuf, application/json;q=0.9, wildcard;q=0.1` — the
+ * q-values keep JSON eligible everywhere this helper doesn't branch.
+ *
+ * Deliberately NOT Ktor's ContentNegotiation protobuf converter: explicit
+ * branching keeps auth/rate-limit/error responses JSON no matter what a
+ * client sends, and keeps this a per-endpoint opt-in. Field numbers live
+ * on the DTOs (Models.kt) and must match the watch's mirrors.
+ */
+private val ProtobufContentType = ContentType("application", "x-protobuf")
+
+@OptIn(ExperimentalSerializationApi::class)
+private suspend inline fun <reified T> ApplicationCall.respondNegotiated(
+    payload: T,
+    serializer: KSerializer<T>,
+    status: HttpStatusCode = HttpStatusCode.OK,
+) {
+    val accept = request.header(HttpHeaders.Accept).orEmpty()
+    if (accept.contains(ProtobufContentType.toString())) {
+        response.header(HttpHeaders.Vary, HttpHeaders.Accept)
+        respondBytes(ProtoBuf.encodeToByteArray(serializer, payload), ProtobufContentType, status)
+    } else {
+        respond(status, payload, typeInfo<T>())
+    }
+}
+
+/** True when the client asked for the Protobuf form of a list payload. */
+private fun ApplicationCall.wantsProtobuf(): Boolean =
+    request.header(HttpHeaders.Accept).orEmpty().contains(ProtobufContentType.toString())
+
+@OptIn(ExperimentalSerializationApi::class)
+private suspend fun <T> ApplicationCall.respondProtobuf(payload: T, serializer: KSerializer<T>) {
+    response.header(HttpHeaders.Vary, HttpHeaders.Accept)
+    respondBytes(ProtoBuf.encodeToByteArray(serializer, payload), ProtobufContentType, HttpStatusCode.OK)
 }
 
 fun main() {
@@ -618,7 +668,13 @@ fun Application.module(
         // Funnel link gzip is the difference between a sub-second open and a
         // noticeable one. Audio stays out by construction: /api/stream
         // answers content types these two never match.
-        matchContentType(ContentType.Application.Json, ContentType.Text.Html)
+        matchContentType(
+            ContentType.Application.Json,
+            ContentType.Text.Html,
+            // Protobuf list payloads: already compact, but the string fields
+            // (titles, URLs) still gzip well on metered links.
+            ContentType("application", "x-protobuf"),
+        )
         minimumSize(512)
     }
 
@@ -1215,7 +1271,7 @@ fun Application.module(
                 // cache, not a cold extraction. Warms top-2 in the background
                 // (lean path, no mutex — cheap).
                 searchOrchestrator.prefetchVideoIds(tracks.take(3).map { it.videoId })
-                call.respond(SearchResponse(tracks))
+                call.respondNegotiated(SearchResponse(tracks), SearchResponse.serializer())
             }
 
             get("/suggestions") {
@@ -1264,7 +1320,7 @@ fun Application.module(
                 // Radio plays its top results back-to-back: warm the first few
                 // streams so the hand-off between songs is instant.
                 searchOrchestrator.prefetchVideoIds(related.take(3).map { it.videoId })
-                call.respond(RelatedResponse(related))
+                call.respondNegotiated(RelatedResponse(related), RelatedResponse.serializer())
             }
 
             get("/search/albums") {
@@ -1272,13 +1328,18 @@ fun Application.module(
                     return@get
                 }
                 val q = call.request.queryParameters["q"].orEmpty()
-                call.respond(
-                    LatencyMetrics.time("albums.search.total") {
-                        albumSearchCache.getOrLoad(q.trim(), ALBUM_SEARCH_TTL_MS) {
-                            gateway.searchAlbums(q)
-                        }
+                val albums = LatencyMetrics.time("albums.search.total") {
+                    albumSearchCache.getOrLoad(q.trim(), ALBUM_SEARCH_TTL_MS) {
+                        gateway.searchAlbums(q)
                     }
-                )
+                }
+                // JSON contract is a bare AlbumDto array; the Protobuf form
+                // needs a message root, so it wraps (see AlbumSearchResponse).
+                if (call.wantsProtobuf()) {
+                    call.respondProtobuf(AlbumSearchResponse(albums), AlbumSearchResponse.serializer())
+                } else {
+                    call.respond(albums)
+                }
             }
 
             // The watch's player disc: "open the album for this song". The
@@ -1379,7 +1440,7 @@ fun Application.module(
 
                 // Warm the top picks so tapping one is instant.
                 searchOrchestrator.prefetchVideoIds(finalTracks.take(3).map { it.videoId })
-                call.respond(RecommendationsResponse(finalTracks))
+                call.respondNegotiated(RecommendationsResponse(finalTracks), RecommendationsResponse.serializer())
             }
 
             post("/mood") {
@@ -1403,7 +1464,7 @@ fun Application.module(
                     moodEngine.build(MoodEngine.MoodSeeds(mood, seeds, excluded))
                 }
                 searchOrchestrator.prefetchVideoIds(tracks.take(3).map { it.videoId })
-                call.respond(MoodResponse(mood = mood, results = tracks))
+                call.respondNegotiated(MoodResponse(mood = mood, results = tracks), MoodResponse.serializer())
             }
 
             get("/playlist") {
@@ -1430,7 +1491,7 @@ fun Application.module(
                     // the tap on track 1 hits a hot cache instead of queueing
                     // a cold extraction (the single biggest play-latency win).
                     searchOrchestrator.prefetchVideoIds(result.tracks.take(3).map { it.videoId })
-                    call.respond(result)
+                    call.respondNegotiated(result, PlaylistTracksResponse.serializer())
                 }
             }
 
@@ -1512,7 +1573,11 @@ fun Application.module(
                     dbCall { database.addTrackToPlaylist(playlist.id, track) }
                 }
                 searchOrchestrator.prefetchVideoIds(finalTracks.take(3).map { it.videoId })
-                call.respond(HttpStatusCode.Created, AiPlaylistResponse(name, finalTracks, ranked.aiApplied))
+                call.respondNegotiated(
+                    AiPlaylistResponse(name, finalTracks, ranked.aiApplied),
+                    AiPlaylistResponse.serializer(),
+                    HttpStatusCode.Created,
+                )
             }
             get("/playlists/{id}") {
                 val id = call.parameters["id"]!!
@@ -1520,12 +1585,13 @@ fun Application.module(
                 // so the watch needs no separate UI for them.
                 if (id == ACCOUNT_LIKED_PLAYLIST_ID) {
                     if (!call.requireAccountKey(apiKey)) return@get
-                    call.respond(
+                    call.respondNegotiated(
                         PlaylistTracksResponse(
                             id = id,
                             name = "Liked songs",
                             tracks = accountService.likedSongs(50).map { ytmusic.toTrackDto(it) },
-                        )
+                        ),
+                        PlaylistTracksResponse.serializer(),
                     )
                     return@get
                 }
@@ -1537,12 +1603,13 @@ fun Application.module(
                             accountService.mixTracks(mixId, 50)
                         }
                     }
-                    call.respond(
+                    call.respondNegotiated(
                         PlaylistTracksResponse(
                             id = id,
                             name = "Mix",
                             tracks = tracks.map { ytmusic.toTrackDto(it) },
-                        )
+                        ),
+                        PlaylistTracksResponse.serializer(),
                     )
                     return@get
                 }
@@ -1553,12 +1620,13 @@ fun Application.module(
                     val tracks = accountPlaylistCache.getOrLoadStale(id, ACCOUNT_PLAYLIST_TTL_MS, backgroundScope) {
                         accountService.mixTracks(browseId, 50)
                     }
-                    call.respond(
+                    call.respondNegotiated(
                         PlaylistTracksResponse(
                             id = id,
                             name = "Playlist",
                             tracks = tracks.map { ytmusic.toTrackDto(it) },
-                        )
+                        ),
+                        PlaylistTracksResponse.serializer(),
                     )
                     return@get
                 }
@@ -1572,12 +1640,13 @@ fun Application.module(
                             accountService.mixTracks(browseId, 50)
                         }
                     }
-                    call.respond(
+                    call.respondNegotiated(
                         PlaylistTracksResponse(
                             id = id,
                             name = "Album",
                             tracks = tracks.map { ytmusic.toTrackDto(it) },
-                        )
+                        ),
+                        PlaylistTracksResponse.serializer(),
                     )
                     return@get
                 }
@@ -1585,7 +1654,7 @@ fun Application.module(
                 if (result == null) {
                     call.respond(HttpStatusCode.NotFound, ErrorResponse("Playlist not found"))
                 } else {
-                    call.respond(result)
+                    call.respondNegotiated(result, PlaylistTracksResponse.serializer())
                 }
             }
             post("/playlists/{id}/tracks") {

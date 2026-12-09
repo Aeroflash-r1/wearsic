@@ -1,3 +1,5 @@
+@file:OptIn(kotlinx.serialization.ExperimentalSerializationApi::class)
+
 package com.wearsic.app.network.model
 
 import com.wearsic.app.model.Track
@@ -15,6 +17,7 @@ import com.wearsic.app.model.LyricsMode
 import kotlinx.serialization.SerialName
 import kotlinx.serialization.Serializable
 import kotlinx.serialization.Transient
+import kotlinx.serialization.protobuf.ProtoNumber
 
 @Serializable
 data class ServerHealthDto(
@@ -87,13 +90,20 @@ data class TrackDto(
     // rewrite (1.0.3) dropped these mappings, so every server response failed
     // to decode and search/favorites/playlists came back empty. The Kotlin
     // property names stay the same so domain call sites don't change.
-    @SerialName("videoId") val id: String,
-    val title: String,
-    @SerialName("uploader") val artist: String,
-    val album: String? = null,
-    @SerialName("albumName") val albumName: String? = null,
-    @SerialName("thumbnailUrl") val artworkUrl: String? = null,
-    val durationMs: Long = 0L,
+    //
+    // @ProtoNumber values are the Protobuf wire contract with the server's
+    // TrackDto (Models.kt) — property NAMES differ between the mirrors, the
+    // numbers must not. 7 = server-only uploadAgeText (unknown fields are
+    // skipped on decode); 8 = this DTO's legacy `album` alias, which the
+    // server never sends (reserved so it can never collide with a future
+    // server field). JSON encoding ignores the annotations.
+    @SerialName("videoId") @ProtoNumber(1) val id: String,
+    @ProtoNumber(2) val title: String,
+    @SerialName("uploader") @ProtoNumber(3) val artist: String,
+    @ProtoNumber(8) val album: String? = null,
+    @SerialName("albumName") @ProtoNumber(6) val albumName: String? = null,
+    @SerialName("thumbnailUrl") @ProtoNumber(5) val artworkUrl: String? = null,
+    @ProtoNumber(4) val durationMs: Long = 0L,
     // Servers never send a streamUrl — the client synthesizes it from the
     // base URL + videoId. @Transient keeps it out of (de)serialization.
     @Transient val streamUrl: String = ""
@@ -138,10 +148,10 @@ data class SearchResponseDto(
 
 @Serializable
 data class AlbumDto(
-    val id: String,
-    val name: String,
-    val uploader: String = "",
-    val thumbnailUrl: String? = null
+    @ProtoNumber(1) val id: String,
+    @ProtoNumber(2) val name: String,
+    @ProtoNumber(3) val uploader: String = "",
+    @ProtoNumber(4) val thumbnailUrl: String? = null
 ) {
     fun toDomainAlbum(): Album {
         return Album(
@@ -207,9 +217,9 @@ data class PlaylistDto(
 
 @Serializable
 data class PlaylistWithTracksDto(
-    val id: String = "",
-    val name: String = "",
-    val tracks: List<TrackDto> = emptyList()
+    @ProtoNumber(1) val id: String = "",
+    @ProtoNumber(2) val name: String = "",
+    @ProtoNumber(3) val tracks: List<TrackDto> = emptyList()
 )
 
 @Serializable
@@ -224,18 +234,28 @@ data class SuggestionsResponseDto(
 
 @Serializable
 data class RelatedResponseDto(
-    val results: List<TrackDto> = emptyList()
+    @ProtoNumber(1) val results: List<TrackDto> = emptyList()
 )
 
 @Serializable
 data class SearchResultsResponseDto(
-    val results: List<TrackDto> = emptyList()
+    @ProtoNumber(1) val results: List<TrackDto> = emptyList()
+)
+
+/**
+ * Protobuf-branch shape of GET /api/search/albums. The JSON answer is a
+ * bare AlbumDto array; a bare list has no Protobuf message root, so the
+ * binary form wraps it (server AlbumSearchResponse). Decode-only here.
+ */
+@Serializable
+data class AlbumSearchResponseDto(
+    @ProtoNumber(1) val results: List<AlbumDto> = emptyList()
 )
 
 /** "Made for you" recommendations response (server v1.9.39+). */
 @Serializable
 data class RecommendationsResponseDto(
-    val results: List<TrackDto> = emptyList()
+    @ProtoNumber(1) val results: List<TrackDto> = emptyList()
 )
 
 @Serializable
@@ -260,9 +280,9 @@ data class AiPlaylistRequestDto(
 
 @Serializable
 data class AiPlaylistResponseDto(
-    val name: String,
-    val tracks: List<TrackDto> = emptyList(),
-    val aiUsed: Boolean = false,
+    @ProtoNumber(1) val name: String,
+    @ProtoNumber(2) val tracks: List<TrackDto> = emptyList(),
+    @ProtoNumber(3) val aiUsed: Boolean = false,
 )
 
 /** POST /api/mood request (real mood mix, personalized from seeds). */
@@ -275,8 +295,8 @@ data class MoodRequestDto(
 
 @Serializable
 data class MoodResponseDto(
-    val mood: String = "",
-    val results: List<TrackDto> = emptyList(),
+    @ProtoNumber(1) val mood: String = "",
+    @ProtoNumber(2) val results: List<TrackDto> = emptyList(),
 )
 
 sealed interface ConnectionTestState {

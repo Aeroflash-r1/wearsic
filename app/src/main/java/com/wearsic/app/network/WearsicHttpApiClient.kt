@@ -9,6 +9,7 @@ import com.wearsic.app.model.UnknownError
 import com.wearsic.app.model.WearsicError
 import com.wearsic.app.network.model.AiPlaylistRequestDto
 import com.wearsic.app.network.model.AiPlaylistResponseDto
+import com.wearsic.app.network.model.AlbumSearchResponseDto
 import com.wearsic.app.network.model.AlbumDto
 import com.wearsic.app.network.model.AlbumResolveDto
 import com.wearsic.app.network.model.AccountCookieRequestDto
@@ -35,6 +36,7 @@ import com.wearsic.app.network.model.MoodResponseDto
 import com.wearsic.app.network.model.PlaylistDto
 import com.wearsic.app.network.model.PlaylistWithTracksDto
 import com.wearsic.app.network.model.ReadyResponseDto
+import com.wearsic.app.network.model.RelatedResponseDto
 import com.wearsic.app.network.model.RecommendationsRequestDto
 import com.wearsic.app.network.model.RecommendationsResponseDto
 import com.wearsic.app.network.model.SearchResponseDto
@@ -46,13 +48,16 @@ import com.wearsic.app.util.Validation
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.runInterruptible
 import kotlinx.coroutines.withContext
+import kotlinx.serialization.ExperimentalSerializationApi
 import kotlinx.serialization.encodeToString
 import kotlinx.serialization.json.Json
+import kotlinx.serialization.protobuf.ProtoBuf
 import kotlinx.serialization.json.jsonObject
 import kotlinx.serialization.json.jsonPrimitive
 import okhttp3.MediaType.Companion.toMediaType
 import okhttp3.OkHttpClient
 import okhttp3.Request
+import okhttp3.Response
 import okhttp3.RequestBody.Companion.toRequestBody
 import java.io.IOException
 import java.net.SocketTimeoutException
@@ -60,6 +65,7 @@ import java.net.URLEncoder
 import java.net.UnknownHostException
 import java.util.concurrent.TimeUnit
 
+@OptIn(ExperimentalSerializationApi::class)
 class WearsicHttpApiClient(
     // Derived from the shared pool; only the faster connect timeout differs.
     // Auth (X-Wearsic-Key) is injected centrally by WearsicHttp.
@@ -231,6 +237,7 @@ class WearsicHttpApiClient(
         try {
             val request = Request.Builder()
                 .url(searchUrl)
+                .header("Accept", PROTOBUF_ACCEPT)
                 .get()
                 .build()
 
@@ -241,9 +248,13 @@ class WearsicHttpApiClient(
                     )
                 }
 
-                val bodyString = response.body?.string() ?: ""
+                val bodyBytes = response.body?.bytes() ?: ByteArray(0)
                 val dto = try {
-                    json.decodeFromString<SearchResultsResponseDto>(bodyString)
+                    if (response.isProtobufBody()) {
+                        ProtoBuf.decodeFromByteArray(SearchResultsResponseDto.serializer(), bodyBytes)
+                    } else {
+                        json.decodeFromString<SearchResultsResponseDto>(bodyBytes.decodeToString())
+                    }
                 } catch (e: Exception) {
                     logDecodeFailure(e)
                     SearchResultsResponseDto()
@@ -381,6 +392,7 @@ class WearsicHttpApiClient(
             )
             val request = Request.Builder()
                 .url("$sanitizedUrl/api/recommendations")
+                .header("Accept", PROTOBUF_ACCEPT)
                 .post(json.encodeToString(RecommendationsRequestDto.serializer(), body).toRequestBody(JSON_MEDIA_TYPE))
                 .build()
 
@@ -390,9 +402,13 @@ class WearsicHttpApiClient(
                         HttpError("$sanitizedUrl/api/recommendations", response.code, "Server error: HTTP ${response.code}")
                     )
                 }
-                val bodyString = response.body?.string() ?: ""
+                val bodyBytes = response.body?.bytes() ?: ByteArray(0)
                 val dto = try {
-                    json.decodeFromString<RecommendationsResponseDto>(bodyString)
+                    if (response.isProtobufBody()) {
+                        ProtoBuf.decodeFromByteArray(RecommendationsResponseDto.serializer(), bodyBytes)
+                    } else {
+                        json.decodeFromString<RecommendationsResponseDto>(bodyBytes.decodeToString())
+                    }
                 } catch (e: Exception) {
                     logDecodeFailure(e)
                     RecommendationsResponseDto()
@@ -423,6 +439,7 @@ class WearsicHttpApiClient(
             )
             val request = Request.Builder()
                 .url("$sanitizedUrl/api/mood")
+                .header("Accept", PROTOBUF_ACCEPT)
                 .post(json.encodeToString(MoodRequestDto.serializer(), body).toRequestBody(JSON_MEDIA_TYPE))
                 .build()
             runInterruptible { client.newCall(request).execute() }.use { response ->
@@ -431,9 +448,13 @@ class WearsicHttpApiClient(
                         HttpError("$sanitizedUrl/api/mood", response.code, "Server error: HTTP ${response.code}")
                     )
                 }
-                val bodyString = response.body?.string() ?: ""
+                val bodyBytes = response.body?.bytes() ?: ByteArray(0)
                 val dto = try {
-                    json.decodeFromString<MoodResponseDto>(bodyString)
+                    if (response.isProtobufBody()) {
+                        ProtoBuf.decodeFromByteArray(MoodResponseDto.serializer(), bodyBytes)
+                    } else {
+                        json.decodeFromString<MoodResponseDto>(bodyBytes.decodeToString())
+                    }
                 } catch (e: Exception) {
                     logDecodeFailure(e)
                     MoodResponseDto()
@@ -554,6 +575,7 @@ class WearsicHttpApiClient(
         try {
             val request = Request.Builder()
                 .url("$sanitizedUrl/api/playlists/${URLEncoder.encode(playlistId, "UTF-8")}")
+                .header("Accept", PROTOBUF_ACCEPT)
                 .get()
                 .build()
 
@@ -563,9 +585,13 @@ class WearsicHttpApiClient(
                         HttpError("$sanitizedUrl/api/playlists", response.code, "Server error: HTTP ${response.code}")
                     )
                 }
-                val bodyString = response.body?.string() ?: "{}"
+                val bodyBytes = response.body?.bytes() ?: ByteArray(0)
                 val dto = try {
-                    json.decodeFromString<PlaylistWithTracksDto>(bodyString)
+                    if (response.isProtobufBody()) {
+                        ProtoBuf.decodeFromByteArray(PlaylistWithTracksDto.serializer(), bodyBytes)
+                    } else {
+                        json.decodeFromString<PlaylistWithTracksDto>(bodyBytes.decodeToString())
+                    }
                 } catch (e: Exception) {
                     logDecodeFailure(e)
                     PlaylistWithTracksDto(id = playlistId, name = "Playlist")
@@ -677,6 +703,7 @@ class WearsicHttpApiClient(
                 if (params.isNotEmpty()) urlBuilder.append('?').append(params.joinToString("&"))
                 val request = Request.Builder()
                     .url(urlBuilder.toString())
+                    .header("Accept", PROTOBUF_ACCEPT)
                     .get()
                     .build()
 
@@ -686,12 +713,16 @@ class WearsicHttpApiClient(
                             HttpError("$sanitizedUrl/api/related", response.code, "Server error: HTTP ${response.code}")
                         )
                     }
-                    val bodyString = response.body?.string() ?: "{}"
+                    val bodyBytes = response.body?.bytes() ?: ByteArray(0)
                     val dto = try {
-                        json.decodeFromString<com.wearsic.app.network.model.RelatedResponseDto>(bodyString)
+                        if (response.isProtobufBody()) {
+                            ProtoBuf.decodeFromByteArray(RelatedResponseDto.serializer(), bodyBytes)
+                        } else {
+                            json.decodeFromString<RelatedResponseDto>(bodyBytes.decodeToString())
+                        }
                     } catch (e: Exception) {
                     logDecodeFailure(e)
-                        com.wearsic.app.network.model.RelatedResponseDto()
+                        RelatedResponseDto()
                     }
                     Result.success(dto.results.withStreamUrls(sanitizedUrl))
                 }
@@ -1019,6 +1050,7 @@ class WearsicHttpApiClient(
             try {
                 val request = Request.Builder()
                     .url("$sanitizedUrl/api/search/albums?q=${URLEncoder.encode(queryValidation.getOrThrow(), "UTF-8")}")
+                    .header("Accept", PROTOBUF_ACCEPT)
                     .get()
                     .build()
 
@@ -1028,9 +1060,13 @@ class WearsicHttpApiClient(
                             HttpError("$sanitizedUrl/api/search/albums", response.code, "Server error: HTTP ${response.code}")
                         )
                     }
-                    val bodyString = response.body?.string() ?: "[]"
+                    val bodyBytes = response.body?.bytes() ?: ByteArray(0)
                     val albums = try {
-                        json.decodeFromString<List<AlbumDto>>(bodyString)
+                        if (response.isProtobufBody()) {
+                            ProtoBuf.decodeFromByteArray(AlbumSearchResponseDto.serializer(), bodyBytes).results
+                        } else {
+                            json.decodeFromString<List<AlbumDto>>(bodyBytes.decodeToString())
+                        }
                     } catch (e: Exception) {
                     logDecodeFailure(e)
                         emptyList()
@@ -1151,6 +1187,7 @@ class WearsicHttpApiClient(
             try {
                 val request = Request.Builder()
                     .url("$sanitizedUrl/api/playlist?url=${URLEncoder.encode(url, "UTF-8")}")
+                    .header("Accept", PROTOBUF_ACCEPT)
                     .get()
                     .build()
 
@@ -1160,9 +1197,13 @@ class WearsicHttpApiClient(
                             HttpError("$sanitizedUrl/api/playlist", response.code, "Server error: HTTP ${response.code}")
                         )
                     }
-                    val bodyString = response.body?.string() ?: "{}"
+                    val bodyBytes = response.body?.bytes() ?: ByteArray(0)
                     val dto = try {
-                        json.decodeFromString<PlaylistWithTracksDto>(bodyString)
+                        if (response.isProtobufBody()) {
+                            ProtoBuf.decodeFromByteArray(PlaylistWithTracksDto.serializer(), bodyBytes)
+                        } else {
+                            json.decodeFromString<PlaylistWithTracksDto>(bodyBytes.decodeToString())
+                        }
                     } catch (e: Exception) {
                     logDecodeFailure(e)
                         PlaylistWithTracksDto(id = url, name = "Album")
@@ -1194,13 +1235,15 @@ class WearsicHttpApiClient(
                 .toRequestBody(JSON_MEDIA_TYPE)
             val httpRequest = Request.Builder()
                 .url("$sanitizedUrl/api/ai/playlist")
+                .header("Accept", PROTOBUF_ACCEPT)
                 .post(body)
                 .build()
             // Playlist creation may need several related-track lookups and an
             // optional model call; the normal 30s API budget is too short.
             runInterruptible { slowClient.newCall(httpRequest).execute() }.use { response ->
-                val text = runInterruptible { response.body?.string() }.orEmpty()
+                val bodyBytes = runInterruptible { response.body?.bytes() } ?: ByteArray(0)
                 if (!response.isSuccessful) {
+                    val text = bodyBytes.decodeToString()
                     val serverMessage = runCatching {
                         json.parseToJsonElement(text).jsonObject["error"]
                             ?.jsonPrimitive?.content
@@ -1216,7 +1259,11 @@ class WearsicHttpApiClient(
                 }
                 WearsicHttp.noteMutation()
                 try {
-                    val dto = json.decodeFromString<AiPlaylistResponseDto>(text)
+                    val dto = if (response.isProtobufBody()) {
+                        ProtoBuf.decodeFromByteArray(AiPlaylistResponseDto.serializer(), bodyBytes)
+                    } else {
+                        json.decodeFromString<AiPlaylistResponseDto>(bodyBytes.decodeToString())
+                    }
                     Result.success(dto.copy(tracks = dto.tracks.withStreamUrls(sanitizedUrl)))
                 } catch (e: Exception) {
                     logDecodeFailure(e)
@@ -1345,6 +1392,16 @@ class WearsicHttpApiClient(
     companion object {
         private val JSON_MEDIA_TYPE = "application/json; charset=utf-8".toMediaType()
 
+        // Ask for the compact Protobuf form of the big list payloads
+        // (search / related / albums / playlists / recommendations / mood /
+        // ai playlist). The JSON + wildcard fallbacks are LOAD-BEARING:
+        // they keep older JSON-only servers answering JSON (we decode by
+        // the response Content-Type, so mixed-version pairs just work),
+        // and they stop Ktor's ContentNegotiation from answering 406 to
+        // error responses on a protobuf-only Accept.
+        const val PROTOBUF_ACCEPT =
+            "application/x-protobuf, application/json;q=0.9, */*;q=0.1"
+
         /** First search page: fast, enough to choose from. */
         const val SEARCH_PAGE_SIZE = 10
 
@@ -1367,3 +1424,12 @@ private fun logDecodeFailure(e: Exception) {
             "${e.javaClass.simpleName}: ${e.message ?: "no message"}"
     )
 }
+
+/**
+ * True when this response body is the Protobuf form of a list payload.
+ * Decoding always branches on this (never on what we asked for), so a
+ * JSON-only server paired with this watch answers JSON and is decoded
+ * as JSON — mixed-version pairs keep working.
+ */
+private fun Response.isProtobufBody(): Boolean =
+    header("Content-Type")?.contains("x-protobuf") == true

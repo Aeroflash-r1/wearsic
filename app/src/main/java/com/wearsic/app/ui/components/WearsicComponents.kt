@@ -16,6 +16,8 @@ import androidx.compose.animation.core.rememberInfiniteTransition
 import androidx.compose.animation.core.RepeatMode
 import androidx.compose.animation.core.LinearEasing
 import androidx.compose.animation.core.tween
+import androidx.compose.runtime.mutableStateOf
+import com.wearsic.app.ui.util.rememberCompositionActive
 import androidx.compose.foundation.ExperimentalFoundationApi
 import androidx.compose.foundation.MarqueeSpacing
 import androidx.compose.foundation.background
@@ -661,6 +663,18 @@ fun WearsicLoadingState(
 }
 
 /**
+ * Settled shimmer values used while a placeholder's composition is not
+ * RESUMED (ambient/screen-off/background): the sweep rests off-screen
+ * (its target end) and the pulses rest at their bright end. They are
+ * read in draw/layer phases exactly like the animated States they
+ * replace, so the swap costs no recomposition and — because no
+ * transition child is started — requests zero frames.
+ */
+private val StaticShimmerSweep = mutableStateOf(2f)
+private val StaticShimmerPulse = mutableStateOf(0.75f)
+private val StaticShimmerCompactPulse = mutableStateOf(0.7f)
+
+/**
  * Expressive search loading: a shimmer placeholder shaped like a song row.
  *
  * Reads animation state strictly in draw (`drawBehind`) and layer (`graphicsLayer`)
@@ -671,18 +685,33 @@ fun WearsicSearchShimmerRow(
     modifier: Modifier = Modifier
 ) {
     val transition = rememberInfiniteTransition(label = "searchShimmer")
-    val sweep = transition.animateFloat(
-        initialValue = -1f,
-        targetValue = 2f,
-        animationSpec = infiniteRepeatable(tween(1150, easing = LinearEasing), RepeatMode.Restart),
-        label = "searchShimmerSweep"
-    )
-    val pulse = transition.animateFloat(
-        initialValue = 0.4f,
-        targetValue = 0.75f,
-        animationSpec = infiniteRepeatable(tween(650), RepeatMode.Reverse),
-        label = "searchShimmerPulse"
-    )
+    // Battery (no smoothness cost): while the composition is not RESUMED
+    // (ambient/screen-off/background — nobody can see this placeholder) no
+    // transition child is started at all: the sweep rests off-screen and
+    // the pulse rests at its bright end via static states, so the infinite
+    // transition requests zero frames. Interactive use is bit-for-bit the
+    // original animation.
+    val shimmerActive by rememberCompositionActive()
+    val sweep = if (shimmerActive) {
+        transition.animateFloat(
+            initialValue = -1f,
+            targetValue = 2f,
+            animationSpec = infiniteRepeatable(tween(1150, easing = LinearEasing), RepeatMode.Restart),
+            label = "searchShimmerSweep"
+        )
+    } else {
+        StaticShimmerSweep
+    }
+    val pulse = if (shimmerActive) {
+        transition.animateFloat(
+            initialValue = 0.4f,
+            targetValue = 0.75f,
+            animationSpec = infiniteRepeatable(tween(650), RepeatMode.Reverse),
+            label = "searchShimmerPulse"
+        )
+    } else {
+        StaticShimmerPulse
+    }
     val base = LocalFlagshipColors.current.surfaceHigh
     val highlightBrush = remember {
         Brush.horizontalGradient(
@@ -746,18 +775,28 @@ fun WearsicAlbumShimmerCard(
     modifier: Modifier = Modifier
 ) {
     val transition = rememberInfiniteTransition(label = "albumShimmer")
-    val sweep = transition.animateFloat(
-        initialValue = -1f,
-        targetValue = 2f,
-        animationSpec = infiniteRepeatable(tween(1150, easing = LinearEasing), RepeatMode.Restart),
-        label = "albumShimmerSweep"
-    )
-    val pulse = transition.animateFloat(
-        initialValue = 0.4f,
-        targetValue = 0.75f,
-        animationSpec = infiniteRepeatable(tween(650), RepeatMode.Reverse),
-        label = "albumShimmerPulse"
-    )
+    // Same battery gate as the search shimmer: static states when not RESUMED.
+    val shimmerActive by rememberCompositionActive()
+    val sweep = if (shimmerActive) {
+        transition.animateFloat(
+            initialValue = -1f,
+            targetValue = 2f,
+            animationSpec = infiniteRepeatable(tween(1150, easing = LinearEasing), RepeatMode.Restart),
+            label = "albumShimmerSweep"
+        )
+    } else {
+        StaticShimmerSweep
+    }
+    val pulse = if (shimmerActive) {
+        transition.animateFloat(
+            initialValue = 0.4f,
+            targetValue = 0.75f,
+            animationSpec = infiniteRepeatable(tween(650), RepeatMode.Reverse),
+            label = "albumShimmerPulse"
+        )
+    } else {
+        StaticShimmerPulse
+    }
     val base = LocalFlagshipColors.current.surfaceHigh
     val highlightBrush = remember {
         Brush.horizontalGradient(
@@ -816,18 +855,28 @@ fun WearsicCompactShimmer(
     modifier: Modifier = Modifier
 ) {
     val transition = rememberInfiniteTransition(label = "compactShimmer")
-    val sweep = transition.animateFloat(
-        initialValue = -1f,
-        targetValue = 2f,
-        animationSpec = infiniteRepeatable(tween(1100, easing = LinearEasing), RepeatMode.Restart),
-        label = "compactShimmerSweep"
-    )
-    val pulse = transition.animateFloat(
-        initialValue = 0.35f,
-        targetValue = 0.7f,
-        animationSpec = infiniteRepeatable(tween(600), RepeatMode.Reverse),
-        label = "compactShimmerPulse"
-    )
+    // Same battery gate as the search shimmer: static states when not RESUMED.
+    val shimmerActive by rememberCompositionActive()
+    val sweep = if (shimmerActive) {
+        transition.animateFloat(
+            initialValue = -1f,
+            targetValue = 2f,
+            animationSpec = infiniteRepeatable(tween(1100, easing = LinearEasing), RepeatMode.Restart),
+            label = "compactShimmerSweep"
+        )
+    } else {
+        StaticShimmerSweep
+    }
+    val pulse = if (shimmerActive) {
+        transition.animateFloat(
+            initialValue = 0.35f,
+            targetValue = 0.7f,
+            animationSpec = infiniteRepeatable(tween(600), RepeatMode.Reverse),
+            label = "compactShimmerPulse"
+        )
+    } else {
+        StaticShimmerCompactPulse
+    }
     val base = LocalFlagshipColors.current.surfaceHigh
     val highlightBrush = remember {
         Brush.horizontalGradient(

@@ -1357,32 +1357,44 @@ private fun LyricsLoading(bodyHeight: Dp) {
             // draw, never a recomposition, so the loading state cannot cost a
             // frame of composition work per tick.
             val shimmer = rememberInfiniteTransition(label = "lyricsShimmer")
+            // Battery gate (same rule as the loading shimmers in
+            // WearsicComponents): when this composition is not RESUMED
+            // (ambient/screen-off) the rows settle at full alpha via a snap
+            // spec and the transition goes idle instead of requesting
+            // frames nobody can see. While the wearer is looking at the
+            // player the animation is bit-for-bit the original.
+            val shimmerActive by rememberCompositionActive()
+            val staticPulse = remember { mutableStateOf(SHIMMER_MAX_ALPHA) }
             val fractions = listOf(0.86f, 1f, 0.72f)
             val stagger = listOf(0, 170, 340)
             fractions.forEachIndexed { i, fraction ->
-                val pulse = shimmer.animateFloat(
-                    initialValue = SHIMMER_MIN_ALPHA,
-                    targetValue = SHIMMER_MAX_ALPHA,
-                    // RepeatMode.Reverse reuses ONE tween in both directions,
-                    // so it can only breathe symmetrically and it silently
-                    // dropped the asymmetry this placeholder is built on:
-                    // rise fast (420 ms), fall slowly (760 ms). Keyframes keeps
-                    // that rhythm inside a single infinite animation (which,
-                    // unlike a hand-rolled animate() loop, stays idle-safe).
-                    animationSpec = infiniteRepeatable(
-                        keyframes {
-                            durationMillis = SHIMMER_PERIOD_MS
-                            SHIMMER_MAX_ALPHA at SHIMMER_RISE_MS using FastOutSlowInEasing
-                            SHIMMER_MIN_ALPHA at SHIMMER_PERIOD_MS
-                        },
-                        // Delay, not the default FastForward: FastForward would
-                        // start each row ALREADY partway through the cycle, so
-                        // the last row would lead and the wave would travel UP
-                        // instead of down the body.
-                        initialStartOffset = StartOffset(stagger[i], StartOffsetType.Delay),
-                    ),
-                    label = "lyricsShimmerPulse$i",
-                )
+                val pulse = if (shimmerActive) {
+                    shimmer.animateFloat(
+                        initialValue = SHIMMER_MIN_ALPHA,
+                        targetValue = SHIMMER_MAX_ALPHA,
+                        // RepeatMode.Reverse reuses ONE tween in both directions,
+                        // so it can only breathe symmetrically and it silently
+                        // dropped the asymmetry this placeholder is built on:
+                        // rise fast (420 ms), fall slowly (760 ms). Keyframes keeps
+                        // that rhythm inside a single infinite animation (which,
+                        // unlike a hand-rolled animate() loop, stays idle-safe).
+                        animationSpec = infiniteRepeatable(
+                            keyframes {
+                                durationMillis = SHIMMER_PERIOD_MS
+                                SHIMMER_MAX_ALPHA at SHIMMER_RISE_MS using FastOutSlowInEasing
+                                SHIMMER_MIN_ALPHA at SHIMMER_PERIOD_MS
+                            },
+                            // Delay, not the default FastForward: FastForward would
+                            // start each row ALREADY partway through the cycle, so
+                            // the last row would lead and the wave would travel UP
+                            // instead of down the body.
+                            initialStartOffset = StartOffset(stagger[i], StartOffsetType.Delay),
+                        ),
+                        label = "lyricsShimmerPulse$i",
+                    )
+                } else {
+                    staticPulse
+                }
                 Box(
                     modifier = Modifier
                         .align(Alignment.CenterHorizontally)

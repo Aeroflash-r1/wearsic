@@ -1,8 +1,15 @@
 package com.wearsic.app.ui.util
 
+import android.content.Context
 import android.graphics.Bitmap
+import android.graphics.drawable.BitmapDrawable
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.graphics.toArgb
+import coil.Coil
+import coil.request.ImageRequest
+import kotlinx.coroutines.CancellationException
+import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.withContext
 
 /**
  * Colours derived from a track's album artwork so the player can theme itself
@@ -149,6 +156,33 @@ fun extractArtworkColors(source: Bitmap?): ArtworkColors {
     }
 
     return fromBase(base, fromArtwork = true)
+}
+
+/**
+ * Loads [url] through Coil (memory/disk cached, 32 px request — one decode
+ * per track, off the main thread) and extracts its palette. Returns
+ * [ArtworkColors.Default] for a blank URL or any load failure (cancellation
+ * still propagates). This is what lets the app shell follow the artwork
+ * accent while the Player screen is not composed: extraction used to live
+ * only inside the Player, so "Dynamic accent" could never re-theme the
+ * rest of the app — the reported not-working bug.
+ */
+suspend fun loadArtworkColors(context: Context, url: String?): ArtworkColors {
+    if (url.isNullOrBlank()) return ArtworkColors.Default
+    return try {
+        val request = ImageRequest.Builder(context)
+            .data(url)
+            .size(32)
+            .allowHardware(false)
+            .build()
+        val result = Coil.imageLoader(context).execute(request)
+        val bitmap = (result.drawable as? BitmapDrawable)?.bitmap
+        withContext(Dispatchers.Default) { extractArtworkColors(bitmap) }
+    } catch (e: CancellationException) {
+        throw e
+    } catch (_: Exception) {
+        ArtworkColors.Default
+    }
 }
 
 /** Build the Pixel Watch palette from a single dominant [base] colour. */

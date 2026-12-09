@@ -55,6 +55,7 @@ import com.wearsic.app.ui.theme.LocalWearsicDynamicAccent
 import com.wearsic.app.ui.theme.WearsicTheme
 import com.wearsic.app.ui.theme.WearsicSolarCoral
 import com.wearsic.app.ui.util.ArtworkColors
+import com.wearsic.app.ui.util.loadArtworkColors
 import com.wearsic.app.ui.util.LocalRotaryDirectionInverted
 import com.wearsic.app.ui.util.rememberCompositionActive
 import com.wearsic.app.ui.viewmodel.WearsicPlayerViewModel
@@ -127,17 +128,16 @@ fun WearsicApp(
     val savedAccentIsAurora = savedAccent?.toArgb() in auroraCatalog
     val artworkModeSelected =
         savedAccent?.toArgb() == com.wearsic.app.ui.theme.ARTWORK_ACCENT_AUTO
-    // The SHELL (everything but Now Playing) uses the user's APP COLOUR.
-    // Artwork accents are deliberately excluded here: a track's cover must
-    // not re-tint whole screens.
-    val shellAccent = if (savedAccent != null && savedAccentIsAurora && !artworkModeSelected) {
-        savedAccent
-    } else {
-        com.wearsic.app.ui.theme.WearsicDefaultAccent
-    }
+    // Dynamic accent (Settings toggle, or the "Artwork (auto)" app colour)
+    // re-themes the WHOLE app from the current track's artwork. This used
+    // to be Player-only (the shell deliberately pinned the user colour and
+    // extraction lived inside the Player), so the toggle appeared to do
+    // nothing — the reported "dynamic accent not working" bug. The shell
+    // now uses the same effective accent as the Player; artwork colours
+    // are extracted at shell level below (Coil-cached, 32 px, per track).
+    val dynamicAccentWanted = dynamicColorEnabled || artworkModeSelected
     val effectiveAccent = when {
-        (dynamicColorEnabled || artworkModeSelected) && artworkColors.fromArtwork ->
-            artworkColors.accent
+        dynamicAccentWanted && artworkColors.fromArtwork -> artworkColors.accent
         savedAccent != null && savedAccentIsAurora && !artworkModeSelected -> savedAccent
         else -> com.wearsic.app.ui.theme.WearsicDefaultAccent
     }
@@ -150,6 +150,15 @@ fun WearsicApp(
     }
 
     val appContext = LocalContext.current.applicationContext
+    // Shell-level artwork palette for dynamic accent. Keyed by artwork URL:
+    // a new track cancels the previous load (Coil execute is cancellable)
+    // and extracts once (32 px, disk-cached by Coil after the first fetch).
+    // Gated on the toggle so dynamic-off pays zero image work for this.
+    val currentArtworkUrl = stablePlaybackState.currentTrack.artworkUrl
+    LaunchedEffect(currentArtworkUrl, dynamicAccentWanted) {
+        if (!dynamicAccentWanted) return@LaunchedEffect
+        artworkColors = loadArtworkColors(appContext, currentArtworkUrl)
+    }
     LaunchedEffect(Unit) {
         com.wearsic.app.StartupDiagnostics.markUiReady(appContext)
         kotlinx.coroutines.delay(1500)
@@ -168,11 +177,11 @@ fun WearsicApp(
     }
 
     CompositionLocalProvider(
-        LocalWearsicAccent provides shellAccent,
+        LocalWearsicAccent provides effectiveAccent,
         LocalWearsicDynamicAccent provides dynamicColorEnabled,
         LocalRotaryDirectionInverted provides rotaryDirectionInverted
     ) {
-        WearsicTheme(accent = shellAccent, dynamic = dynamicColorEnabled) {
+        WearsicTheme(accent = effectiveAccent, dynamic = dynamicColorEnabled) {
             AppScaffold(
                 timeText = timeText,
                 modifier = modifier

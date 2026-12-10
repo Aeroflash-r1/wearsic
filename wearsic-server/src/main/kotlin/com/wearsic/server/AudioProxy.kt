@@ -32,9 +32,11 @@ private const val WARM_UPSTREAM_TIMEOUT_MS: Long = 12_000L
 /**
  * Upper bound on bytes a warm probe will read. A host honoring
  * `Range: bytes=0-0` answers one byte; a hop that ignores the range and
- * answers 200 must not push a whole song through a probe.
+ * answers 200 must not push a whole song through a probe. 4 KiB is plenty
+ * to pool the TLS connection and heat the edge (the first audio frame and
+ * the TLS session are what the tap was waiting on, not bulk bytes).
  */
-private const val WARM_UPSTREAM_DRAIN_CAP = 64 * 1024
+private const val WARM_UPSTREAM_DRAIN_CAP = 4 * 1024
 
 /**
  * CDN statuses that mean "this RESOLVED url is dead" — the target was cached
@@ -141,7 +143,7 @@ class UpstreamUrlGuard internal constructor(
         }.getOrDefault("<unparseable>")
 
     companion object {
-        private const val DECISION_TTL_MS = 60_000L
+        private const val DECISION_TTL_MS = 600_000L
 
         /** Hard cap on cached host decisions (see [storeDecision]). */
         internal const val MAX_DECISIONS = 256
@@ -218,6 +220,15 @@ class AudioProxy(
     private val warmScope = CoroutineScope(SupervisorJob() + Dispatchers.IO)
 
     /**
+     * Foreground playback demand supplier, wired in main from the search
+     * orchestrator. Warm probes check it and yield immediately: on a
+     * constrained home uplink a background warm draining INTO the same
+     * second as the tap's own stream measurably collapses both (baseline:
+     * concurrent transfers at 0.08 MB/s vs 0.30 MB/s sequential).
+     */
+    var foregroundDemand: () -> Int = { 0 }
+
+    /**
      * Fire-and-forget CDN warm for a PREFETCHED target. The tap that follows
      * (usually seconds later) then finds the host's connection pooled and the
      * CDN edge path hot. Live-measured: a cold first byte cost 3.8s while the
@@ -227,7 +238,13 @@ class AudioProxy(
      */
     fun warmUpstream(videoId: String, url: String) {
         warmScope.launch {
+            // Yield to a foreground tap in flight right now: this probe's
+            // bytes compete with the stream the user is waiting on.
+            if (foregroundDemand() > 0) return@launch
             // Resolve/validate off the caller's thread: DNS may block.
+            // (Doubles as the upstream-guard pre-warm: the tap that follows
+            // finds the SSRF decision cached instead of paying a cold DNS
+            // resolution inline.)
             if (!upstreamGuard.isAllowed(url)) return@launch
             val startedAt = System.currentTimeMillis()
             val startedNs = System.nanoTime()
@@ -241,6 +258,9 @@ class AudioProxy(
                         var drained = 0L
                         val buf = ByteArray(8 * 1024)
                         while (drained < WARM_UPSTREAM_DRAIN_CAP) {
+                            // A tap landed mid-probe: stop warming, the
+                            // pooled connection is already established.
+                            if (foregroundDemand() > 0) return@execute
                             val n = channel.readAvailable(buf)
                             if (n < 0) break
                             if (n == 0) {
@@ -344,7 +364,7 @@ class AudioProxy(
                     ?.url
                     ?.takeIf { upstreamGuard.isAllowed(it) }
             }
-            when (val result = transcoder.handle(call, target.url, rangeHeader, refreshForTranscode, videoId)) {
+            when (val result = transcoder.handle(call, target.url, rangeHeader, refreshForTranscode, videoId, target.contentLength)) {
                 is Transcoder.TranscodeResult.Streamed,
                 is Transcoder.TranscodeResult.Unavailable,
                 is Transcoder.TranscodeResult.Aborted,
@@ -362,7 +382,7 @@ class AudioProxy(
                     val fresh = (extractor as? YoutubeGateway)?.invalidateStreamTarget(videoId, target.itag, target.mimeType)
                     if (fresh != null) {
                         logger.info("Self-healed stale transcode URL for {}", videoId)
-                        when (val retry = transcoder.handle(call, fresh.url, rangeHeader, refreshForTranscode)) {
+                        when (val retry = transcoder.handle(call, fresh.url, rangeHeader, refreshForTranscode, null, fresh.contentLength)) {
                             is Transcoder.TranscodeResult.UpstreamError -> call.respond(
                                 HttpStatusCode.BadGateway,
                                 ErrorResponse(upstreamUnavailableText(retry.status))
@@ -449,7 +469,7 @@ class AudioProxy(
                     ?.url
                     ?.takeIf { upstreamGuard.isAllowed(it) }
             }
-            return when (val r = transcoder.handle(call, fresh.url, rangeHeader, refreshForTranscode, videoId)) {
+            return when (val r = transcoder.handle(call, fresh.url, rangeHeader, refreshForTranscode, videoId, fresh.contentLength)) {
                 is Transcoder.TranscodeResult.Streamed -> ProxyOutcome.Streamed
                 is Transcoder.TranscodeResult.Aborted -> ProxyOutcome.Aborted
                 is Transcoder.TranscodeResult.Unavailable -> ProxyOutcome.Streamed // 503 already sent
@@ -585,10 +605,23 @@ class AudioProxy(
                     // "stalls at 1:04"). Anything short of the probed length
                     // continues through rotating closed-range chunks instead.
                     if (!openDone || openWritten < expectedRemaining) {
+                        var flushedFirstChunk = false
                         val outcome = client.fetchClosedChunks(
                             target.url, start + openWritten, lastByte, blockBytes = chunkBytes,
                             maxRefreshes = 8,
-                            emit = { buf, n -> writeFully(buf, 0, n); countWrite(n) },
+                            emit = { buf, n ->
+                                writeFully(buf, 0, n)
+                                countWrite(n)
+                                // Push the first audio frame to the watch
+                                // immediately: without a flush Ktor CIO can
+                                // hold it in its buffer while the pump keeps
+                                // filling (baseline: first byte 491ms,
+                                // "flushed": false, 4088 bytes buffered).
+                                if (!flushedFirstChunk) {
+                                    flushedFirstChunk = true
+                                    flush()
+                                }
+                            },
                             refreshUrl = {
                                 // Mid-stream rotation: same-encoding tickets only
                                 // (byte offsets encode a timeline). When the pool
@@ -634,7 +667,7 @@ class AudioProxy(
      *     fallback at exactly that byte (a restart from `start` would
      *     replay already-delivered bytes and corrupt the response).
      * The upstream request carries streaming timeouts: an idle stall is
-     * noticed in ≤60s, while a slow-but-alive stream is NEVER killed at an
+     * noticed in ≤12s, while a slow-but-alive stream is NEVER killed at an
      * arbitrary total elapsed time (that was the old fixed 20s cap).
      * Throws when the caller goes away (mapped to Aborted above).
      *
@@ -677,6 +710,7 @@ class AudioProxy(
                 }
                 val channel = upstream.bodyAsChannel()
                 val buf = ByteArray(chunkBytes)
+                var flushedFirst = false
                 while (true) {
                     val n = channel.readAvailable(buf)
                     if (n < 0) break
@@ -690,6 +724,12 @@ class AudioProxy(
                     writeFully(buf, 0, take)
                     written += take
                     onBytes(take)
+                    // First frame out NOW (see the chunked path): ExoPlayer
+                    // starts buffering/decoding while the rest streams.
+                    if (!flushedFirst) {
+                        flushedFirst = true
+                        flush()
+                    }
                     if (take < n) break // window satisfied; drop the rest of this chunk
                 }
                 ok = true

@@ -164,6 +164,14 @@ class Transcoder(
     private val prefetchScope = CoroutineScope(SupervisorJob() + Dispatchers.IO)
 
     /**
+     * Foreground playback demand supplier, wired in main from the search
+     * orchestrator. Background warms (whole-song downloads) check it and
+     * yield: a warm saturating the uplink while the tap's own stream
+     * starts is measured to collapse both transfers (0.08 vs 0.30 MB/s).
+     */
+    var foregroundDemand: () -> Int = { 0 }
+
+    /**
      * Background warm: transcode the WHOLE song into the cache file ahead of
      * the first tap.
      *
@@ -178,8 +186,11 @@ class Transcoder(
      * this warm: it CANCELS it and streams from byte 0 (see [handle]) — a tap
      * must not sit behind a whole-song background transcode it interrupted.
      */
-    fun prefetch(cacheKey: String, sourceUrl: String) {
+    fun prefetch(cacheKey: String, sourceUrl: String, contentLength: Long = 0L) {
         if (cacheDir == null || !availabilityState) return
+        // A tap is already waiting: warming now would compete with the very
+        // stream it is meant to accelerate (see foregroundDemand).
+        if (foregroundDemand() > 0) return
         val file = cacheFileFor(cacheKey) ?: return
         if (file.isFile && file.length() > 0) return
         val mine = InFlightTranscode(CompletableDeferred<Boolean>(), background = true)
@@ -189,7 +200,7 @@ class Transcoder(
         val job = prefetchScope.launch(start = CoroutineStart.LAZY) {
             var ok = false
             try {
-                ok = sharedSlots.withPermit { transcodeToFile(sourceUrl, file) }
+                ok = sharedSlots.withPermit { transcodeToFile(sourceUrl, file, contentLength) }
             } catch (cancel: CancellationException) {
                 throw cancel
             } catch (e: Exception) {
@@ -214,12 +225,18 @@ class Transcoder(
      * rename). Runs on its own IO coroutine; a failure leaves nothing behind
      * that could be mistaken for a complete song.
      */
-    private suspend fun transcodeToFile(sourceUrl: String, cacheFile: File): Boolean =
+    private suspend fun transcodeToFile(sourceUrl: String, cacheFile: File, contentLength: Long = 0L): Boolean =
         withContext(Dispatchers.IO) {
             // Same closed-range validation the streaming path does: an open
             // range would 403 on a throttled network and the feed would end
-            // at byte 0.
-            val (probeStatus, probeTotal) = client.probeUpstreamLength(sourceUrl, 0)
+            // at byte 0. Skipped when the resolved target already knows its
+            // length (the common lean/extractor case) — one CDN round trip
+            // saved per warm.
+            val (probeStatus, probeTotal) = if (contentLength > 0) {
+                HttpStatusCode.PartialContent.value to contentLength
+            } else {
+                client.probeUpstreamLength(sourceUrl, 0)
+            }
             if (probeStatus != HttpStatusCode.PartialContent.value || probeTotal == null) {
                 return@withContext false
             }
@@ -247,6 +264,13 @@ class Transcoder(
                 val pump = launch(Dispatchers.IO) {
                     try {
                         val outcome = client.fetchClosedChunks(sourceUrl, 0, probeTotal - 1) { buf, n ->
+                            // A tap landed while warming: stop feeding
+                            // ffmpeg so the uplink goes to the tap's stream.
+                            // The partial file is rejected below, exactly
+                            // like a cancelled warm.
+                            if (foregroundDemand() > 0) {
+                                throw java.io.IOException("Warm yielded to foreground playback")
+                            }
                             stdin.write(buf, 0, n)
                         }
                         if (outcome is ChunkedUpstream.Done) complete.set(true)
@@ -371,6 +395,12 @@ class Transcoder(
          * per song share ONE ffmpeg run. Null disables caching (tests).
          */
         cacheKey: String? = null,
+        /**
+         * Total source length when the resolved target knows it: skips the
+         * synchronous 1-byte probe round trip before the first audio byte.
+         * 0 = unknown (probe as before).
+         */
+        contentLength: Long = 0L,
     ): TranscodeResult {
         if (!ensureAvailability()) {
             call.respond(
@@ -468,11 +498,18 @@ class Transcoder(
                 val stdout: InputStream = active.inputStream
 
                 // Validate the CDN URL with a 1-byte CLOSED probe before
-                // committing a response (open ranges 403 — see RangedUpstream).
-                // The probe ALSO yields the source's total length: the feed
-                // is bounded at that byte, so any pre-EOF 416/connection-end
-                // is provably mid-song and never dressed up as a clean end.
-                val (probeStatus, probeTotal) = client.probeUpstreamLength(sourceUrl, 0)
+                // committing a response (open ranges 403 — see RangedUpstream),
+                // unless the resolved target already carries the total
+                // length (the common case — probing then just burns a CDN
+                // round trip on the tap path). The probe ALSO yields the
+                // source's total length: the feed is bounded at that byte,
+                // so any pre-EOF 416/connection-end is provably mid-song and
+                // never dressed up as a clean end.
+                val (probeStatus, probeTotal) = if (contentLength > 0) {
+                    HttpStatusCode.PartialContent.value to contentLength
+                } else {
+                    client.probeUpstreamLength(sourceUrl, 0)
+                }
                 if (probeStatus != HttpStatusCode.PartialContent.value || probeTotal == null) {
                     // Don't respond here — let AudioProxy retry with a
                     // fresh URL first (dead-URL self-heal). It sends the
@@ -552,9 +589,18 @@ class Transcoder(
                             // forever. On expiry the writer throws, the
                             // connection tears down, and the slot + ffmpeg
                             // process are released.
+                            var flushedFirstWrite = false
                             suspend fun writeBounded(data: ByteArray, off: Int = 0, len: Int = data.size) {
                                 val done = withTimeoutOrNull(WRITE_IDLE_TIMEOUT_MS) {
                                     writeFully(data, off, off + len)
+                                    // First frame out immediately (same rule
+                                    // as the passthrough paths): ffmpeg's
+                                    // first AAC frame must not sit in Ktor's
+                                    // buffer while the pump keeps filling.
+                                    if (!flushedFirstWrite) {
+                                        flushedFirstWrite = true
+                                        flush()
+                                    }
                                 }
                                 if (done == null) {
                                     throw java.io.IOException("Client stalled while receiving transcoded audio")

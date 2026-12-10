@@ -50,7 +50,7 @@ class MetadataSearchOrchestrator(
      * here means the tap (and every seek after it) is served from a file
      * instead of starting ffmpeg at byte 0.
      */
-    private val warmTranscode: ((videoId: String, url: String, mimeType: String) -> Unit)? = null,
+    private val warmTranscode: ((videoId: String, url: String, mimeType: String, contentLength: Long) -> Unit)? = null,
 ) {
     companion object {
         private val logger = org.slf4j.LoggerFactory.getLogger("search")
@@ -588,7 +588,7 @@ class MetadataSearchOrchestrator(
                         // CDN warm. A tap on row #2 transcodes from byte 0
                         // without waiting behind row #1's background job.
                         if (track === tracks.first()) {
-                            warmTranscode?.invoke(track.videoId, target.url, target.mimeType)
+                            warmTranscode?.invoke(track.videoId, target.url, target.mimeType, target.contentLength)
                         }
                     }
                 } catch (cancelled: CancellationException) {
@@ -608,6 +608,9 @@ class MetadataSearchOrchestrator(
             foregroundPlaybackDemand.decrementAndGet()
         }
     }
+
+    /** Current foreground playback demand (0 = idle); warm paths poll this to yield. */
+    fun foregroundDemand(): Int = foregroundPlaybackDemand.get()
 
     /**
      * Resolve [requestedId] to a playable target and warm the server-side CDN
@@ -641,7 +644,7 @@ class MetadataSearchOrchestrator(
         // This is what makes the next track's tap start instantly; it costs
         // the watch nothing.
         warmUpstream?.invoke(realId, target.url)
-        warmTranscode?.invoke(realId, target.url, target.mimeType)
+        warmTranscode?.invoke(realId, target.url, target.mimeType, target.contentLength)
         return true
     }
 

@@ -413,7 +413,10 @@ fun main() {
         install(HttpTimeout) {
             connectTimeoutMillis = 10_000
             requestTimeoutMillis = HttpTimeoutConfig.INFINITE_TIMEOUT_MS
-            socketTimeoutMillis = 60_000
+            // Stall detection, not a total budget: a wedged CDN socket now
+            // fails in 12s (was 60s — at 1.5 KB/s that measured as a
+            // 2-3 minute "stalls at 192 KiB" hang before reconnect/rotate).
+            socketTimeoutMillis = 12_000
         }
         expectSuccess = false
         followRedirects = true
@@ -519,10 +522,15 @@ fun main() {
         warmUpstream = audioProxy::warmUpstream,
         // Only songs that actually need conversion are warmed: an AAC song is
         // passed through untouched and must cost no CPU at all.
-        warmTranscode = { videoId, url, mimeType ->
-            if (transcoder.needsTranscode(mimeType)) transcoder.prefetch(videoId, url)
+        warmTranscode = { videoId, url, mimeType, contentLength ->
+            if (transcoder.needsTranscode(mimeType)) transcoder.prefetch(videoId, url, contentLength)
         },
     )
+
+    // Background warms yield to a foreground tap (see AudioProxy/Transcoder
+    // foregroundDemand): one supplier, the orchestrator's demand counter.
+    audioProxy.foregroundDemand = { searchOrchestrator.foregroundDemand() }
+    transcoder.foregroundDemand = { searchOrchestrator.foregroundDemand() }
 
     // Boot warm-up: favorites are the most-tapped songs on the watch. Their
     // streams resolve here, 30s after boot (never competing with startup),

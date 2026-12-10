@@ -143,9 +143,38 @@ class YoutubeGateway(
         //  - ~128 kbps is YouTube's standard AAC-LC tier (itag 140).
         private const val TARGET_AUDIO_BITRATE_KBPS = 128
 
-        // Long enough that replaying a song within the hour is instant (no
-        // re-extraction), short enough that expired CDN URLs never linger.
+        // Fallback TTL when a resolved URL carries no `expire=` (or it has
+        // already passed): long enough that replaying a song within the
+        // hour is instant (no re-extraction), short enough that expired
+        // CDN URLs never linger. URLs WITH an expire (the common case —
+        // googlevideo serves ~6h) use [streamCacheExpiryMillis] instead.
         const val STREAM_CACHE_TTL_MILLIS: Long = 60 * 60 * 1000L // 1 hour
+
+        /** Hard cap for expire-derived stream-cache entries (5 hours). */
+        internal const val STREAM_CACHE_MAX_TTL_MILLIS: Long = 5 * 60 * 60 * 1000L
+
+        /** Safety margin shaved off a URL's own expire time (10 minutes). */
+        internal const val STREAM_EXPIRY_SAFETY_MILLIS: Long = 10 * 60 * 1000L
+
+        /**
+         * Cache expiry for a resolved CDN [url]: its own `expire=<unix-seconds>`
+         * minus a safety margin, capped at [STREAM_CACHE_MAX_TTL_MILLIS].
+         * YouTube revokes earlier only via outright refusal, which the proxy
+         * self-heals on (403/404/410 → fresh resolve), so riding near the
+         * URL's real lifetime cuts re-extractions for replays/playlists by
+         * ~5x vs the flat 1-hour TTL. An already-expired URL caches for
+         * zero time (the next request re-resolves).
+         */
+        internal fun streamCacheExpiryMillis(url: String, now: Long): Long {
+            val expireSec = url.substringAfter("expire=", "")
+                .takeWhile { it.isDigit() }.toLongOrNull()
+                ?: return now + STREAM_CACHE_TTL_MILLIS
+            val until = minOf(
+                expireSec * 1000L - STREAM_EXPIRY_SAFETY_MILLIS,
+                now + STREAM_CACHE_MAX_TTL_MILLIS,
+            )
+            return if (until > now) until else now
+        }
 
         /** NOT_PLAYABLE markers live much shorter than real targets. */
         // A transient cooldown/mode-flip miss must not poison a video for
@@ -1176,15 +1205,23 @@ fun orderByDominantArtist(tracks: List<TrackDto>): List<TrackDto> {
                 null
             } else {
                 withContext(Dispatchers.IO) {
-                    // ONE client on the hot path. Firing VISIONOS + IOS +
-                    // ANDROID_VR on every resolve cost three InnerTube POSTs
-                    // per song, times every row a search pre-warms, for
-                    // rotation tickets that are only ever needed if this URL
-                    // is refused mid-song — and by then the rotation path can
-                    // mint them from the other families. Those families are
-                    // only consulted here if the primary came back empty.
-                    resolveLeanFormats(videoId, LEAN_CLIENTS.take(1))
-                        ?: resolveLeanFormats(videoId, LEAN_CLIENTS.drop(1))
+                    // ONE client on the hot path when a visitor id exists.
+                    // Firing VISIONOS + IOS + ANDROID_VR on every resolve cost
+                    // three InnerTube POSTs per song, times every row a search
+                    // pre-warms, for rotation tickets that are only ever
+                    // needed if this URL is refused mid-song — and by then the
+                    // rotation path can mint them from the other families.
+                    // Those families are only consulted here if the primary
+                    // came back empty. WITHOUT a visitor id, though, VISIONOS
+                    // answers LOGIN_REQUIRED — paying its round trip first and
+                    // only then trying the others is pure latency, so race
+                    // every client immediately.
+                    if (currentVisitorData() == null) {
+                        resolveLeanFormats(videoId)
+                    } else {
+                        resolveLeanFormats(videoId, LEAN_CLIENTS.take(1))
+                            ?: resolveLeanFormats(videoId, LEAN_CLIENTS.drop(1))
+                    }
                 }
             }
             val lean = ranked?.firstOrNull()
@@ -1210,7 +1247,7 @@ fun orderByDominantArtist(tracks: List<TrackDto>): List<TrackDto> {
                 )
                 streamCache.put(
                     videoId,
-                    CachedStreamTarget(target, System.currentTimeMillis() + STREAM_CACHE_TTL_MILLIS)
+                    CachedStreamTarget(target, streamCacheExpiryMillis(target.url, System.currentTimeMillis()))
                 ).also { rememberTarget(videoId) }
                 return@run target
             }
@@ -1249,7 +1286,7 @@ fun orderByDominantArtist(tracks: List<TrackDto>): List<TrackDto> {
                         // trip — before the first audio byte.
                         contentLength = audio.itagItem?.contentLength?.takeIf { it > 0L } ?: 0L,
                     )
-                    streamCache.put(videoId, CachedStreamTarget(target, System.currentTimeMillis() + STREAM_CACHE_TTL_MILLIS))
+                    streamCache.put(videoId, CachedStreamTarget(target, streamCacheExpiryMillis(target.url, System.currentTimeMillis())))
                         .also { rememberTarget(videoId) }
                     LatencyMetrics.record("resolve.extract", System.currentTimeMillis() - now)
                     target
@@ -1437,7 +1474,7 @@ fun orderByDominantArtist(tracks: List<TrackDto>): List<TrackDto> {
         )
         streamCache.put(
             videoId,
-            CachedStreamTarget(target, System.currentTimeMillis() + STREAM_CACHE_TTL_MILLIS)
+            CachedStreamTarget(target, streamCacheExpiryMillis(target.url, System.currentTimeMillis()))
         )
         return target
     }
@@ -1688,10 +1725,15 @@ fun orderByDominantArtist(tracks: List<TrackDto>): List<TrackDto> {
                 answers.trySend(profile to audios)
             }
         }
-        val preferred = profiles.firstOrNull { it.wantsVisitorData } ?: profiles.first()
+        // Only a visitor-data client can be "preferred" (its tickets are the
+        // wall-safe ones). When the profile set has none (the IOS +
+        // ANDROID_VR fallback pair), there is nothing worth waiting 1400ms
+        // for: the first good answer counts as answered, and the wait
+        // drops straight to the short grace budget.
+        val preferred = profiles.firstOrNull { it.wantsVisitorData }
         val collected = mutableListOf<Pair<LeanClientProfile, List<LeanAudio>>>()
         var firstGoodAt = 0L
-        var preferredAnswered = false
+        var preferredAnswered = preferred == null
         try {
             while (collected.size < profiles.size) {
                 var answer = answers.tryReceive().getOrNull()

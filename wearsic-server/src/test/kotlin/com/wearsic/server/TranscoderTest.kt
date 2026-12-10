@@ -155,6 +155,7 @@ class TranscoderTest {
         transcoder: Transcoder,
         upstreamUrl: String,
         cacheKey: String? = null,
+        contentLength: Long = 0L,
         block: suspend (baseUrl: String) -> Unit,
     ) {
         val (streamPort, server) = startOnFreePort { streamPort ->
@@ -164,6 +165,7 @@ class TranscoderTest {
                     transcoder.handle(
                         call, upstreamUrl,
                         call.request.headers[HttpHeaders.Range], cacheKey = cacheKey,
+                        contentLength = contentLength,
                     )
                 }
             }
@@ -554,6 +556,85 @@ class TranscoderTest {
                 elapsed < 5_000,
                 "a tap must not wait behind a whole-song background warm (took ${elapsed}ms)",
             )
+        } finally {
+            upstream.stop(100, 500)
+        }
+    }
+
+    @Test
+    fun `known content length skips the upstream probe`() = runBlocking {
+        val fake = fakeFfmpeg()
+        val transcoder = Transcoder(HttpClient(CIO), ffmpegBinary = fake.absolutePath, availability = true)
+        val requests = java.util.concurrent.atomic.AtomicInteger(0)
+        val (port, origin) = startOnFreePort { p ->
+            embeddedServer(ServerCIO, port = p) {
+                routing {
+                    routeGet("/source") {
+                        requests.incrementAndGet()
+                        val (start, end) = parseRangeHeader(call.request.headers[HttpHeaders.Range])
+                        val last = minOf(end ?: (sourceBytes.size - 1).toLong(), (sourceBytes.size - 1).toLong())
+                        call.response.header(
+                            HttpHeaders.ContentRange,
+                            "bytes $start-$last/${sourceBytes.size}"
+                        )
+                        call.respondBytesWriter(
+                            contentType = ContentType.parse("audio/webm"),
+                            status = HttpStatusCode.PartialContent
+                        ) {
+                            writeFully(sourceBytes, start.toInt(), (last + 1).toInt())
+                        }
+                    }
+                }
+            }
+        }
+        try {
+            val url = "http://127.0.0.1:$port/source"
+            // Known length: exactly one chunked-fetch request, no 1-byte probe.
+            withStreamServer(transcoder, url, contentLength = sourceBytes.size.toLong()) { base ->
+                val client = HttpClient(CIO)
+                try {
+                    val resp = client.get("$base/stream")
+                    assertEquals(HttpStatusCode.OK, resp.status)
+                    assertTrue(resp.body<ByteArray>().contentEquals(sourceBytes))
+                } finally {
+                    client.close()
+                }
+            }
+            assertEquals(1, requests.get(), "known length must skip the probe round trip")
+
+            // Unknown length (control): probe + fetch = 2 requests.
+            requests.set(0)
+            withStreamServer(transcoder, url) { base ->
+                val client = HttpClient(CIO)
+                try {
+                    val resp = client.get("$base/stream")
+                    assertEquals(HttpStatusCode.OK, resp.status)
+                    assertTrue(resp.body<ByteArray>().contentEquals(sourceBytes))
+                } finally {
+                    client.close()
+                }
+            }
+            assertEquals(2, requests.get(), "unknown length pays probe + fetch")
+        } finally {
+            origin.stop(100, 500)
+        }
+    }
+
+    @Test
+    fun `prefetch yields while foreground playback is demanded`() = runBlocking {
+        val fake = fakeFfmpeg()
+        val cacheDir = Files.createTempDirectory("wearsic-tcache").toFile()
+        val transcoder = Transcoder(
+            HttpClient(CIO), ffmpegBinary = fake.absolutePath,
+            availability = true, cacheDir = cacheDir,
+        )
+        val (port, upstream) = startUpstream()
+        try {
+            transcoder.foregroundDemand = { 1 }
+            transcoder.prefetch("vid-yield", "http://127.0.0.1:$port/source", sourceBytes.size.toLong())
+            delay(300)
+            val cached = cacheDir.listFiles { f -> f.extension == "aac" }
+            assertTrue(cached.isNullOrEmpty(), "warm must not run while a tap is in flight")
         } finally {
             upstream.stop(100, 500)
         }

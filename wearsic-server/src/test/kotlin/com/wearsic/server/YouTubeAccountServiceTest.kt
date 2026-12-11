@@ -964,6 +964,116 @@ class YouTubeAccountServiceTest {
     }
 
     @Test
+    fun `parseTopSongsPlaylistIdRaw finds the shelf id without parsing`() {
+        val service = YouTubeAccountService()
+        // Title-run endpoint shape (real guest response).
+        val withTitleEndpoint = """
+            {"musicShelfRenderer":{"title":{"runs":[{"text":"Top songs",
+              "navigationEndpoint":{"browseEndpoint":{"browseId":"VLOLAK5uy_top","params":"ggMCCAI="}}}]},
+              "contents":[]}}
+        """.trimIndent()
+        assertEquals("VLOLAK5uy_top", service.parseTopSongsPlaylistIdRaw(withTitleEndpoint))
+        // Bottom-endpoint-only shape (no endpoint on the title run).
+        val withBottomEndpoint = """
+            {"musicShelfRenderer":{"title":{"runs":[{"text":"Top songs"}]},
+              "contents":[],"bottomEndpoint":{"browseEndpoint":{"browseId":"VLOLAK5uy_top"}}}}
+        """.trimIndent()
+        assertEquals("VLOLAK5uy_top", service.parseTopSongsPlaylistIdRaw(withBottomEndpoint))
+        // Radio mixes are not the catalog playlist.
+        val radio = """{"title":{"runs":[{"text":"Top songs",
+            "navigationEndpoint":{"browseEndpoint":{"browseId":"VLRDCLAK5uy_mix"}}}]}}"""
+        assertNull(service.parseTopSongsPlaylistIdRaw(radio))
+        assertNull(service.parseTopSongsPlaylistIdRaw("""{"contents":{}}"""))
+    }
+
+    @Test
+    fun `firstQualifyingArtistPage stops at a qualifying first candidate`() = runBlocking {
+        val service = YouTubeAccountService()
+        val fetched = mutableListOf<String>()
+        val page = YouTubeAccountService.AccountArtistDetail(
+            id = "UCfirst000000000000000",
+            name = "First",
+            subtitle = null,
+            thumbnailUrl = null,
+            tracks = listOf(YtmTrack(videoId = "song1")),
+        )
+        val result = service.firstQualifyingArtistPage(listOf(page.id, "UCsecond00000000000000")) { id ->
+            fetched += id
+            page
+        }
+        assertEquals(page, result)
+        assertEquals(listOf(page.id), fetched, "decoy candidates must not be fetched")
+    }
+
+    @Test
+    fun `firstQualifyingArtistPage falls through to later candidates in order`() = runBlocking {
+        val service = YouTubeAccountService()
+        val empty = YouTubeAccountService.AccountArtistDetail("UCempty000000000000000", "Empty", null, null, emptyList())
+        val good = YouTubeAccountService.AccountArtistDetail(
+            id = "UCgood0000000000000000", name = "Good", subtitle = null,
+            thumbnailUrl = "https://img/portrait.jpg", tracks = emptyList(),
+        )
+        val result = service.firstQualifyingArtistPage(
+            listOf(empty.id, "UCmid000000000000000000", good.id),
+        ) { id ->
+            when (id) {
+                empty.id -> empty
+                good.id -> good
+                else -> null
+            }
+        }
+        assertEquals(good, result)
+        // None qualify: the first candidate's page stands.
+        val fallback = service.firstQualifyingArtistPage(listOf(empty.id, "UCmid000000000000000000")) { id ->
+            if (id == empty.id) empty else null
+        }
+        assertEquals(empty, fallback)
+    }
+
+    @Test
+    fun `searchArtistIds tries the artists filter first and caches the resolve`() = runBlocking {
+        val bodies = mutableListOf<String>()
+        val filteredFixture = """
+            {"contents":[{"musicResponsiveListItemRenderer":{
+              "flexColumns":[{"musicResponsiveListItemFlexColumnRenderer":{"text":{"runs":[{"text":"Queen"}]}}}],
+              "navigationEndpoint":{"browseEndpoint":{"browseId":"UCEPMVbUzImPl4p8k4LkGevA",
+                "browseEndpointContextSupportedConfigs":{"browseEndpointContextMusicConfig":{"pageType":"MUSIC_PAGE_TYPE_ARTIST"}}}}}}]}
+        """.trimIndent()
+        val service = YouTubeAccountService(postJson = { _, body, _ ->
+            bodies += body
+            filteredFixture
+        })
+        YoutubeSession.cookie = "SID=abc; SAPISID=def"
+        val ids = service.searchArtistIds("Queen")
+        assertEquals(listOf("UCEPMVbUzImPl4p8k4LkGevA"), ids)
+        assertEquals(1, bodies.size)
+        assertTrue(bodies[0].contains(YTMusicService.ARTISTS_PARAMS), "first resolve must use the artists filter")
+        // Second resolve of the same name is served from the resolve cache.
+        assertEquals(ids, service.searchArtistIds("queen"))
+        assertEquals(1, bodies.size)
+    }
+
+    @Test
+    fun `searchArtistIds falls back to the general search when the filter is empty`() = runBlocking {
+        val bodies = mutableListOf<String>()
+        val generalFixture = """
+            {"contents":[{"musicResponsiveListItemRenderer":{
+              "flexColumns":[{"musicResponsiveListItemFlexColumnRenderer":{"text":{"runs":[{"text":"Queen"}]}}}],
+              "navigationEndpoint":{"browseEndpoint":{"browseId":"UCEPMVbUzImPl4p8k4LkGevA",
+                "browseEndpointContextSupportedConfigs":{"browseEndpointContextMusicConfig":{"pageType":"MUSIC_PAGE_TYPE_ARTIST"}}}}}}]}
+        """.trimIndent()
+        val service = YouTubeAccountService(postJson = { _, body, _ ->
+            bodies += body
+            if (body.contains(YTMusicService.ARTISTS_PARAMS)) "{}" else generalFixture
+        })
+        YoutubeSession.cookie = "SID=abc; SAPISID=def"
+        val ids = service.searchArtistIds("Queen")
+        assertEquals(listOf("UCEPMVbUzImPl4p8k4LkGevA"), ids)
+        assertEquals(2, bodies.size)
+        assertTrue(!bodies[1].contains("params"), "fallback must be the unfiltered search")
+    }
+
+    @Test
     fun `findAccountThumbnail takes the largest photo and resizes it`() {
         val service = YouTubeAccountService()
         val body = """

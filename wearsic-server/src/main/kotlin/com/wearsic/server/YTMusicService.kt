@@ -94,6 +94,15 @@ class YTMusicService(
          */
         const val VIDEOS_PARAMS = "EgWKAQIQAWoMEA4QChADEAQQCRAF"
 
+        /**
+         * InnerTube filter for the ARTISTS shelf (same protobuf shape as the
+         * Songs/Videos filters, category 4). The page is ~4x smaller than a
+         * general search (~180 KB vs ~800 KB measured) and its first rows ARE
+         * the artist candidates, so resolving an artist name costs one small
+         * parse instead of a whole general-search tree walk.
+         */
+        const val ARTISTS_PARAMS = "EgWKAQIgAWoMEA4QChADEAQQCRAF"
+
         /** Repeat searches within this window skip the InnerTube round trip. */
         const val SEARCH_CACHE_TTL_MS: Long = 5 * 60 * 1000L // 5 minutes
         private const val SEARCH_CACHE_MAX_SIZE = 64

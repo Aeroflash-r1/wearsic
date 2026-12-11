@@ -53,6 +53,7 @@ class YouTubeAccountService(
         /** A cookie check is reused for this long unless someone forces one. */
         const val STATUS_TTL_MS: Long = 5 * 60 * 1000L
         private const val MIXES_PAGE_TTL_MS: Long = 300_000L
+        private const val ARTIST_RESOLVE_TTL_MS: Long = 10 * 60 * 1000L
 
         /** Home page reuse window: Home, Mixes and shelves open together. */
         private const val HOME_PAGE_TTL_MS = 60_000L
@@ -240,6 +241,15 @@ class YouTubeAccountService(
     private val mixedForYouPages = TtlLoaderCache<String, String>(2)
 
     /**
+     * Artist-name → channel-candidate resolution. The route cache already
+     * covers repeat opens of the same page, but a cache clear, a different
+     * limit, or a re-open after the page cache was flushed re-paid the
+     * search round trip (~0.8s) every time. Channel ids for a name do not
+     * change minute-to-minute, so 10 minutes of reuse is safe.
+     */
+    private val artistResolveCache = BoundedCache<String, Pair<Long, List<String>>>(64)
+
+    /**
      * Drops the short-lived shared Home copy. A USER-initiated refresh must
      * reach YouTube instead of being answered by the 60s cache (the "pull to
      * refresh does nothing" report).
@@ -250,6 +260,7 @@ class YouTubeAccountService(
     internal fun cacheHandles(): Map<String, CacheHandle> = mapOf(
         "account-home" to homePages.handle(),
         "account-mixes" to mixedForYouPages.handle(),
+        "artist-resolve" to artistResolveCache.handle(),
     )
 
     private suspend fun homePage(cookie: String, authUser: Int = YoutubeSession.authUser): String {
@@ -931,6 +942,30 @@ class YouTubeAccountService(
         album = existing.album ?: incoming.album,
     )
 
+    /**
+     * Browse + parse the artist's full top-songs playlist. Runs inside the
+     * caller's async job so the (multi-MB) parse overlaps the artist page's
+     * own tree walks instead of serialising after them. Any failure is an
+     * empty list: the shelf rows already parsed still stand.
+     */
+    private suspend fun fetchTopSongsTracks(
+        browseId: String,
+        cookie: String?,
+        limit: Int,
+    ): List<YtmTrack> {
+        val startedTop = System.currentTimeMillis()
+        val result = try {
+            val body = browse(browseId, continuation = null, cookie = cookie)
+            val root = runCatching { json.parseToJsonElement(body) }.getOrNull()
+            if (root == null) emptyList() else parseLikedPage(root, limit)
+        } catch (e: Exception) {
+            if (e is kotlinx.coroutines.CancellationException) throw e
+            emptyList()
+        }
+        LatencyMetrics.record("artist.topsongs", System.currentTimeMillis() - startedTop)
+        return result
+    }
+
     private fun putMerged(out: MutableMap<String, YtmTrack>, track: YtmTrack) {
         val existing = out[track.videoId]
         out[track.videoId] = if (existing == null) track else mergeTrack(existing, track)
@@ -944,40 +979,38 @@ class YouTubeAccountService(
         var header: ArtistHeader? = null
         var continuation: String? = null
         var pages = 0
-        var topSongsBody: String? = null
+        var topSongsTracks: List<YtmTrack> = emptyList()
         // Continuation pages depend on the previous page's token, but the
         // full top-songs playlist depends ONLY on page 1: fetch it in
         // parallel with the remaining pages instead of after them.
         coroutineScope {
-            var topSongsJob: Deferred<String?>? = null
+            var topSongsJob: Deferred<List<YtmTrack>>? = null
             while (pages < MAX_PAGES && (out.size < limit || pages <= 1)) {
                 pages++
                 val started = System.currentTimeMillis()
                 val body = browse(channelId, continuation, cookie)
+                // Launch the top-songs fetch from the RAW body before the
+                // multi-MB JSON parse: the shelf id sits in the title run /
+                // bottom endpoint near "Top songs", which a bounded raw
+                // scan finds in milliseconds. The network round trip then
+                // overlaps the parse and every tree walk below instead of
+                // starting after them (measured ~0.2-0.3s on this CPU).
+                if (pages == 1) {
+                    parseTopSongsPlaylistIdRaw(body)?.let { id ->
+                        topSongsJob = async { fetchTopSongsTracks(id, cookie, limit) }
+                    }
+                }
                 val root = runCatching { json.parseToJsonElement(body) }.getOrNull() ?: break
                 LatencyMetrics.record(
                     if (pages == 1) "artist.page1" else "artist.continuation",
                     System.currentTimeMillis() - started,
                 )
-                // Start the top-songs fetch BEFORE the expensive tree walks
-                // below so its network time overlaps them: the shelf id is
-                // near the top of the page, the song/album shelves are not.
-                if (pages == 1) {
-                    // The Top songs shelf only shows a handful of rows, but its
-                    // bottom endpoint is the artist's full top-songs playlist.
-                    val topSongs = parseTopSongsPlaylistId(root)
-                    if (topSongs != null) {
-                        topSongsJob = async {
-                            val startedTop = System.currentTimeMillis()
-                            try {
-                                browse(topSongs, continuation = null, cookie = cookie)
-                            } catch (e: Exception) {
-                                if (e is kotlinx.coroutines.CancellationException) throw e
-                                null
-                            } finally {
-                                LatencyMetrics.record("artist.topsongs", System.currentTimeMillis() - startedTop)
-                            }
-                        }
+                // Raw scan missed (layout change): fall back to the parsed
+                // shelf, still BEFORE the expensive tree walks below so its
+                // network time overlaps them.
+                if (pages == 1 && topSongsJob == null) {
+                    parseTopSongsPlaylistId(root)?.let { id ->
+                        topSongsJob = async { fetchTopSongsTracks(id, cookie, limit) }
                     }
                 }
                 if (header == null) header = parseArtistHeader(root)
@@ -992,16 +1025,15 @@ class YouTubeAccountService(
                 if (out.size == before && pages > 1) break
                 continuation = findContinuationToken(root) ?: break
             }
-            topSongsBody = topSongsJob?.await()
+            // The top-songs job parses its own page, so by the time the loop
+            // ends only the merge is left on the critical path.
+            topSongsTracks = topSongsJob?.await().orEmpty()
         }
-        val topSongsPage = topSongsBody
-        if (topSongsPage != null && out.size < limit) {
-            val root = runCatching { json.parseToJsonElement(topSongsPage) }.getOrNull()
-            if (root != null) {
-                for (track in parseLikedPage(root, limit - out.size)) {
-                    putMerged(out, track)
-                }
-            }
+        for (track in topSongsTracks) {
+            // New tracks stop at the limit; duplicates still merge (that is
+            // where the shelf rows gain their durations).
+            if (track.videoId !in out && out.size >= limit) continue
+            putMerged(out, track)
         }
         if (out.isEmpty() && header?.name == null && albums.isEmpty()) return null
         return AccountArtistDetail(
@@ -1127,6 +1159,24 @@ class YouTubeAccountService(
         return find(root)
     }
 
+    /**
+     * Raw-body pre-scan for the Top songs playlist id: the first `VL…`
+     * browseId within a short window after the "Top songs" shelf title
+     * (its title run endpoint, or the shelf's bottom endpoint — both name
+     * the same playlist). Radio mixes (`VLRD…`) are rejected. Returns null
+     * when the window holds no candidate; the caller then falls back to
+     * [parseTopSongsPlaylistId] on the parsed tree.
+     */
+    internal fun parseTopSongsPlaylistIdRaw(body: String): String? {
+        val marker = "\"Top songs\""
+        val idx = body.indexOf(marker)
+        if (idx < 0) return null
+        val window = body.substring(idx, minOf(body.length, idx + 1500))
+        val id = Regex(""""browseId"\s*:\s*"(VL[A-Za-z0-9_-]{2,120})"""")
+            .find(window)?.groupValues?.get(1) ?: return null
+        return id.takeIf { !it.startsWith("VLRD") }
+    }
+
     /** Channel ids are `UC` + 22 URL-safe chars; anything else is a name. */
     internal fun looksLikeChannelId(value: String): Boolean =
         Regex("^UC[A-Za-z0-9_-]{20,}$").matches(value)
@@ -1198,34 +1248,44 @@ class YouTubeAccountService(
         val candidates = searchArtistIds(trimmed)
         if (candidates.isEmpty()) return null
         // Search can surface same-named topic/user channels first, so up to
-        // three candidates are tried — IN PARALLEL (each trial is its own
-        // multi-browse page fetch; sequentially that was the slow path when
-        // the first candidate was a same-named decoy). Awaited IN SEARCH
-        // ORDER so the first candidate with a portrait or songs still wins,
-        // but the remaining trials are cancelled the moment it lands instead
-        // of being awaited (the old code paid for the slowest of all three).
-        // If none qualify, the first candidate's page stands (no re-fetch).
-        return coroutineScope {
-            val trials = candidates.take(3).map { candidate ->
-                async { artistPage(candidate, limit) }
-            }
-            var fallback: AccountArtistDetail? = null
-            for (trial in trials) {
-                val page = try {
-                    trial.await()
-                } catch (e: kotlinx.coroutines.CancellationException) {
-                    throw e
-                } catch (e: Exception) {
-                    null
-                }
-                if (fallback == null) fallback = page
-                if (page != null && (page.tracks.isNotEmpty() || page.thumbnailUrl != null)) {
-                    trials.forEach { it.cancel() }
-                    return@coroutineScope page
-                }
-            }
-            fallback
+        // three candidates may be tried. The FIRST candidate is fetched
+        // alone: it is the search's best answer (Top-result / exact artist
+        // card), and fetching two decoys alongside it tripled the JSON
+        // parsing on this phone CPU — measured slower than the first page
+        // alone. Only when the first yields no portrait and no songs do the
+        // remaining candidates race in parallel. Search order still decides
+        // quality; if none qualify, the first candidate's page stands.
+        return firstQualifyingArtistPage(candidates) { artistPage(it, limit) }
+    }
+
+    /**
+     * First candidate (in list order) whose page has songs or a portrait.
+     * The first candidate runs alone; the rest (up to two more) run in
+     * parallel only if the first does not qualify. Fetch failures count as
+     * "does not qualify"; cancellation always propagates.
+     */
+    internal suspend fun firstQualifyingArtistPage(
+        candidates: List<String>,
+        fetch: suspend (String) -> AccountArtistDetail?,
+    ): AccountArtistDetail? {
+        if (candidates.isEmpty()) return null
+        fun qualifies(page: AccountArtistDetail?): Boolean =
+            page != null && (page.tracks.isNotEmpty() || page.thumbnailUrl != null)
+        suspend fun safeFetch(id: String): AccountArtistDetail? = try {
+            fetch(id)
+        } catch (e: kotlinx.coroutines.CancellationException) {
+            throw e
+        } catch (e: Exception) {
+            null
         }
+        val first = safeFetch(candidates.first())
+        if (qualifies(first)) return first
+        val rest = coroutineScope {
+            candidates.drop(1).take(2).map { candidate ->
+                async { safeFetch(candidate) }
+            }.map { it.await() }
+        }
+        return rest.firstOrNull { qualifies(it) } ?: first
     }
 
     /** Searches YouTube Music for an artist name and returns channel ids, best first. */
@@ -1233,16 +1293,29 @@ class YouTubeAccountService(
         val cookie = YoutubeSession.cookie ?: return emptyList()
         val query = name.trim().take(80)
         if (query.isEmpty()) return emptyList()
+        // Name → channel ids rarely changes: reuse for a few minutes so a
+        // re-open that missed the page cache does not re-pay the search.
+        val cacheKey = "${YoutubeSession.authUser}:${cookie.hashCode()}:${query.lowercase()}"
+        artistResolveCache.get(cacheKey)?.let { (cachedAt, ids) ->
+            if (ids.isNotEmpty() && now() - cachedAt < ARTIST_RESOLVE_TTL_MS) return ids
+        }
         // JsonPrimitive quotes and escapes the name (KR$NA, AC/DC, …) so a
         // symbol never turns into a different artist.
         val quoted = kotlinx.serialization.json.JsonPrimitive(query).toString()
-        val body = """{"context":{"client":{"clientName":"WEB_REMIX","clientVersion":"${YTMusicService.clientVersion()}","hl":"en","gl":"US"}},"query":$quoted}"""
-        val resp = postOnce(
-            "https://music.youtube.com/youtubei/v1/search?alt=json&key=${YTMusicService.API_KEY}",
-            body, cookie, YoutubeSession.authUser,
-        )
-        val resolved = parseArtistBrowseIds(resp, query)
+        suspend fun fetch(params: String?): List<String> {
+            val paramsField = params?.let { ",\"params\":\"$it\"" } ?: ""
+            val body = """{"context":{"client":{"clientName":"WEB_REMIX","clientVersion":"${YTMusicService.clientVersion()}","hl":"en","gl":"US"}},"query":$quoted$paramsField}"""
+            val url = "https://music.youtube.com/youtubei/v1/search?alt=json&key=${YTMusicService.API_KEY}"
+            val resp = postJson?.invoke(url, body, cookie)
+                ?: postOnce(url, body, cookie, YoutubeSession.authUser)
+            return parseArtistBrowseIds(resp, query)
+        }
+        // The ARTISTS-filtered shelf first: ~4x smaller page and candidates
+        // in relevance order. The general search (with its Top-result card)
+        // stays as the fallback for names the filtered shelf misses.
+        val resolved = fetch(YTMusicService.ARTISTS_PARAMS).ifEmpty { fetch(null) }
         log.info("artist resolve: '{}' -> {}", query, resolved.take(3))
+        if (resolved.isNotEmpty()) artistResolveCache.put(cacheKey, now() to resolved)
         return resolved
     }
 

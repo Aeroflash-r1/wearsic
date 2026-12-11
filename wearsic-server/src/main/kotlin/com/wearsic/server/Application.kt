@@ -428,7 +428,11 @@ fun main() {
     val ytmusic = YTMusicService()
     // Account features (liked songs, home feed, identity) on the SAME
     // YouTube cookie session used for search/playback. Read-only.
-    val accountService = YouTubeAccountService()
+    val accountService = YouTubeAccountService(
+        // Artist names from recent search rows resolve from the rows
+        // themselves (their runs link to the channel) — no extra search.
+        artistChannelHint = { name -> ytmusic.cachedArtistChannelId(name) },
+    )
     val gateway = YoutubeGateway(
         downloader = NewPipeDownloader(NewPipeDownloader.buildClient()),
         healthMeter = healthMeter,

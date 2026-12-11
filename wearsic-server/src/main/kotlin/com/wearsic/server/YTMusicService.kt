@@ -31,6 +31,13 @@ data class YtmTrack(
     val durationMs: Long? = null,
     val thumbnailUrl: String? = null,
     val album: String? = null,
+    /**
+     * The artist row's `UC…` channel id, when the source row links to the
+     * artist page. Internal only (never on the wire DTO yet): it lets the
+     * server resolve an artist NAME to its channel with no extra search
+     * round trip when the name came from a just-parsed search row.
+     */
+    val artistId: String? = null,
 )
 
 @Serializable
@@ -146,9 +153,25 @@ class YTMusicService(
     // InnerTube with identical searches (each round trip is ~300-800ms).
     private val searchCache = BoundedCache<String, Pair<Long, List<YtmTrack>>>(SEARCH_CACHE_MAX_SIZE)
 
+    /**
+     * Artist display name (lowercased) → `UC…` channel id, harvested from
+     * parsed search rows. Opening an artist by the name shown on a just-
+     * searched row then needs NO resolution search: the row already knew
+     * the channel. Bounded like the search cache; stale entries only ever
+     * mis-resolve to a same-named channel a recent search itself returned.
+     */
+    private val artistChannelCache = BoundedCache<String, String>(128)
+
+    /** Channel id for an artist name seen on a recent search row, if any. */
+    internal fun cachedArtistChannelId(artistName: String): String? =
+        artistChannelCache.get(artistName.trim().lowercase())
+
     /** Cache-admin handle (see ServerCaches.kt). */
     internal fun cacheHandles(): Map<String, CacheHandle> =
-        mapOf("ytmusic-search" to searchCache.handle())
+        mapOf(
+            "ytmusic-search" to searchCache.handle(),
+            "ytmusic-artist-channels" to artistChannelCache.handle(),
+        )
 
     override suspend fun searchSongs(query: String, limit: Int): List<YtmTrack> =
         search(query, limit, SONGS_PARAMS, "songs")
@@ -236,7 +259,16 @@ class YTMusicService(
         // Only cache usable results: a transient YTM failure must not serve
         // an empty page for the next 5 minutes (the NewPipe fallback would
         // never get its chance).
-        if (tracks.isNotEmpty()) searchCache.put(cacheKey, now to tracks)
+        if (tracks.isNotEmpty()) {
+            searchCache.put(cacheKey, now to tracks)
+            for (track in tracks) {
+                val name = track.artist?.trim()?.lowercase()
+                val channelId = track.artistId
+                if (!name.isNullOrEmpty() && channelId != null) {
+                    artistChannelCache.put(name, channelId)
+                }
+            }
+        }
         return tracks
     }
 
@@ -448,16 +480,23 @@ class YTMusicService(
                 Regex("""^[\d.,]+\s*[KMB]?\s+views?$""", RegexOption.IGNORE_CASE).matches(text) ||
                 Regex("""^\d{1,2}\s+[A-Za-z]{3}\s+\d{4}$""").matches(text) ||
                 Regex("""^[A-Za-z]{3}\s+\d{1,2},\s+\d{4}$""").matches(text)
-        val linkedArtist = subRuns.firstOrNull { run ->
+        val linkedArtistRun = subRuns.firstOrNull { run ->
             val pageType = run.getObject("navigationEndpoint")?.getObject("browseEndpoint")
                 ?.getObject("browseEndpointContextSupportedConfigs")
                 ?.getObject("browseEndpointContextMusicConfig")
                 ?.getString("pageType")
             pageType == "MUSIC_PAGE_TYPE_ARTIST" || pageType == "MUSIC_PAGE_TYPE_USER_CHANNEL"
-        }?.getString("text")?.takeIf { it.isNotBlank() && !isRowMetadata(it) }
+        }
+        val linkedArtist = linkedArtistRun?.getString("text")
+            ?.takeIf { it.isNotBlank() && !isRowMetadata(it) }
         val artist = linkedArtist
             ?: texts.firstOrNull { !isRowMetadata(it) }
             ?: return null
+        // The linked run's channel id: opening THIS artist later needs no
+        // name-resolution search (see cachedArtistChannelId).
+        val artistId = linkedArtistRun?.getObject("navigationEndpoint")
+            ?.getObject("browseEndpoint")?.getString("browseId")
+            ?.takeIf { it.startsWith("UC") }
         val durationMs = texts.lastOrNull { DURATION_REGEX.matches(it) }
             ?.let { parseDurationToMs(it) }
         val album = subRuns.firstOrNull { run ->
@@ -491,6 +530,7 @@ class YTMusicService(
             durationMs = durationMs,
             thumbnailUrl = thumbnailUrl,
             album = realAlbum,
+            artistId = artistId,
         )
     }
 

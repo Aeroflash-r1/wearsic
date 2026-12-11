@@ -1054,6 +1054,22 @@ class YouTubeAccountServiceTest {
     }
 
     @Test
+    fun `searchArtistIds uses the search-row channel hint without a network search`() = runBlocking {
+        var calls = 0
+        val service = YouTubeAccountService(
+            postJson = { _, _, _ -> calls++; "{}" },
+            artistChannelHint = { name -> if (name.equals("Queen", ignoreCase = true)) "UCEPMVbUzImPl4p8k4LkGevA" else null },
+        )
+        YoutubeSession.cookie = "SID=abc; SAPISID=def"
+        val ids = service.searchArtistIds("Queen")
+        assertEquals(listOf("UCEPMVbUzImPl4p8k4LkGevA"), ids)
+        assertEquals(0, calls, "the hint must skip the resolution search entirely")
+        // An unhinted name still pays the filtered search.
+        service.searchArtistIds("Nobody")
+        assertEquals(2, calls, "filtered miss + general fallback")
+    }
+
+    @Test
     fun `searchArtistIds falls back to the general search when the filter is empty`() = runBlocking {
         val bodies = mutableListOf<String>()
         val generalFixture = """

@@ -35,6 +35,13 @@ class YouTubeAccountService(
     private val postJson: (suspend (url: String, body: String, cookie: String?) -> String)? = null,
     /** Clock seam for the status cache. */
     private val now: () -> Long = System::currentTimeMillis,
+    /**
+     * Artist-name → channel-id hint from recently parsed search rows
+     * ([YTMusicService.cachedArtistChannelId], wired in main). Lets opening
+     * an artist by a just-searched row's name skip the resolution search
+     * entirely. Null in tests that exercise the search path directly.
+     */
+    private val artistChannelHint: ((String) -> String?)? = null,
 ) {
 
     companion object {
@@ -940,6 +947,7 @@ class YouTubeAccountService(
         durationMs = existing.durationMs?.takeIf { it > 0 } ?: incoming.durationMs,
         thumbnailUrl = existing.thumbnailUrl ?: incoming.thumbnailUrl,
         album = existing.album ?: incoming.album,
+        artistId = existing.artistId ?: incoming.artistId,
     )
 
     /**
@@ -1298,6 +1306,14 @@ class YouTubeAccountService(
         val cacheKey = "${YoutubeSession.authUser}:${cookie.hashCode()}:${query.lowercase()}"
         artistResolveCache.get(cacheKey)?.let { (cachedAt, ids) ->
             if (ids.isNotEmpty() && now() - cachedAt < ARTIST_RESOLVE_TTL_MS) return ids
+        }
+        // A recent search row for this artist already carried the channel
+        // link: trust it over a fresh resolution round trip (~1s saved).
+        artistChannelHint?.invoke(query)?.takeIf { looksLikeChannelId(it) }?.let { hinted ->
+            val ids = listOf(hinted)
+            artistResolveCache.put(cacheKey, now() to ids)
+            log.info("artist resolve: '{}' -> {} (search-row hint)", query, ids)
+            return ids
         }
         // JsonPrimitive quotes and escapes the name (KR$NA, AC/DC, …) so a
         // symbol never turns into a different artist.
@@ -1716,10 +1732,21 @@ class YouTubeAccountService(
                 ?.getObject("content")?.getObject("musicPlayButtonRenderer")
                 ?.getObject("playNavigationEndpoint")?.getObject("watchEndpoint")?.getString("videoId")
             ?: return null
-        val texts = flexColumns.getOrNull(1)?.getObject("text")?.getArray("runs")
-            ?.mapNotNull { it.asObject()?.getString("text") }
-            ?.filter { it.trim() != "•" && it.isNotBlank() } ?: emptyList()
+        val artistRuns = flexColumns.getOrNull(1)?.getObject("text")?.getArray("runs")
+            ?.mapNotNull { it.asObject() } ?: emptyList()
+        val texts = artistRuns.mapNotNull { it.getString("text") }
+            .filter { it.trim() != "•" && it.isNotBlank() }
         val artist = texts.firstOrNull { !isMetadata(it) }
+        // The artist run usually links straight to the channel page; keep
+        // its UC id so later rows/merges can resolve the name for free.
+        val artistId = artistRuns.firstOrNull { run ->
+            val pageType = run.getObject("navigationEndpoint")?.getObject("browseEndpoint")
+                ?.getObject("browseEndpointContextSupportedConfigs")
+                ?.getObject("browseEndpointContextMusicConfig")
+                ?.getString("pageType")
+            pageType == "MUSIC_PAGE_TYPE_ARTIST" || pageType == "MUSIC_PAGE_TYPE_USER_CHANNEL"
+        }?.getObject("navigationEndpoint")?.getObject("browseEndpoint")?.getString("browseId")
+            ?.takeIf { it.startsWith("UC") }
         // Duration usually rides the second column's runs (liked rows), but
         // album/playlist rows park it in later flex columns or the fixed
         // column — scan those too before giving up on it.
@@ -1753,6 +1780,7 @@ class YouTubeAccountService(
             durationMs = durationMs,
             thumbnailUrl = thumbnail(renderer),
             album = album,
+            artistId = artistId,
         )
     }
 

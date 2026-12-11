@@ -182,6 +182,29 @@ class YTMusicServiceTest {
         assertEquals(1, tracks.size)
         assertEquals("Arijit Singh", tracks[0].artist)
         assertEquals(268_000L, tracks[0].durationMs)
+        assertEquals("UC1", tracks[0].artistId, "the linked run's channel id must be captured")
+    }
+
+    @Test
+    fun `search rows harvest artist channel hints for later artist opens`() = runBlocking {
+        val row = """
+        {"musicResponsiveListItemRenderer": {"flexColumns": [
+          {"musicResponsiveListItemFlexColumnRenderer": {"text": {"runs": [
+            {"text": "Bohemian Rhapsody", "navigationEndpoint": {"watchEndpoint": {"videoId": "fJ9rUzIMcZQ"}}}]}}},
+          {"musicResponsiveListItemFlexColumnRenderer": {"text": {"runs": [
+            {"text": "Queen", "navigationEndpoint": {"browseEndpoint": {"browseId": "UCEPMVbUzImPl4p8k4LkGevA", "browseEndpointContextSupportedConfigs": {"browseEndpointContextMusicConfig": {"pageType": "MUSIC_PAGE_TYPE_ARTIST"}}}}},
+            {"text": " • "},
+            {"text": "A Night At The Opera", "navigationEndpoint": {"browseEndpoint": {"browseId": "MPREb_x", "browseEndpointContextSupportedConfigs": {"browseEndpointContextMusicConfig": {"pageType": "MUSIC_PAGE_TYPE_ALBUM"}}}}},
+            {"text": " • "},
+            {"text": "5:55"}]}}}]}}
+        """
+        val svc = YTMusicService(postJson = { _, _ -> """{"contents": {"contents": [$row]}}""" })
+        val tracks = svc.searchSongs("bohemian rhapsody queen", 1)
+        assertEquals(1, tracks.size)
+        assertEquals("UCEPMVbUzImPl4p8k4LkGevA", svc.cachedArtistChannelId("Queen"))
+        assertEquals("UCEPMVbUzImPl4p8k4LkGevA", svc.cachedArtistChannelId("queen"))
+        assertNull(svc.cachedArtistChannelId("Nobody"))
+        svc.close()
     }
 
     companion object {

@@ -1947,6 +1947,9 @@ fun Application.module(
                 if (detail == null) {
                     call.respond(HttpStatusCode.NotFound, ErrorResponse("Artist not found"))
                 } else {
+                    // Same warm as album/playlist opens: tapping any of the
+                    // first tracks while reading the page is a cache hit.
+                    searchOrchestrator.prefetchVideoIds(detail.tracks.map { it.videoId }, max = 25)
                     call.respond(
                         AccountArtistDetailDto(
                             id = detail.id,

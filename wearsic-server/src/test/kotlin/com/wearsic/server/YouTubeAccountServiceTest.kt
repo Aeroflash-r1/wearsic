@@ -672,6 +672,49 @@ class YouTubeAccountServiceTest {
         assertEquals("Some Album", tracks[0].album)
     }
 
+    @Test
+    fun `parseLikedPage reads artist top-song rows (plays column, fixed duration)`() {
+        // Real shape (recorded live): flex[2] is the play count, flex[3] the
+        // album, and the duration rides the fixed column. The album must
+        // not come back as the play count.
+        val service = YouTubeAccountService()
+        val body = """
+            {"contents":[{"musicResponsiveListItemRenderer":{
+              "playlistItemData":{"videoId":"top123"},
+              "flexColumns":[
+                {"musicResponsiveListItemFlexColumnRenderer":{"text":{"runs":[{"text":"Bohemian Rhapsody"}]}}},
+                {"musicResponsiveListItemFlexColumnRenderer":{"text":{"runs":[{"text":"Queen"}]}}},
+                {"musicResponsiveListItemFlexColumnRenderer":{"text":{"runs":[{"text":"2.7B plays"}]}}},
+                {"musicResponsiveListItemFlexColumnRenderer":{"text":{"runs":[{"text":"A Night At The Opera"}]}}}
+              ],
+              "fixedColumns":[
+                {"musicResponsiveListItemFixedColumnRenderer":{"text":{"runs":[{"text":"5:55"}]}}}
+              ]
+            }}]}
+        """.trimIndent()
+        val tracks = service.parseLikedPage(body, 10)
+        assertEquals(1, tracks.size)
+        assertEquals(355_000L, tracks[0].durationMs)
+        assertEquals("Queen", tracks[0].artist)
+        assertEquals("A Night At The Opera", tracks[0].album)
+    }
+
+    @Test
+    fun `mergeTrack fills the shelf row duration from the playlist row`() {
+        val service = YouTubeAccountService()
+        val shelf = YtmTrack(videoId = "abc123", title = "Song", artist = "Queen", album = "A Night At The Opera")
+        val fromPlaylist = YtmTrack(
+            videoId = "abc123", title = "Song", artist = "Queen",
+            durationMs = 355_000L, album = "A Night At The Opera",
+        )
+        val merged = service.mergeTrack(shelf, fromPlaylist)
+        assertEquals(355_000L, merged.durationMs)
+        assertEquals("A Night At The Opera", merged.album)
+        // A real duration already present always wins over a later parse.
+        val kept = service.mergeTrack(fromPlaylist, shelf.copy(durationMs = 1L))
+        assertEquals(355_000L, kept.durationMs)
+    }
+
     companion object {
         private const val LIKED_FIXTURE = """
         {

@@ -916,6 +916,26 @@ class YouTubeAccountService(
      * download grouping): header portrait plus every song across their
      * shelves, deduped and paged through the continuation tokens.
      */
+    /**
+     * Fills the gaps of an already-collected track from a later parse of the
+     * same video. Artist pages need this: the "Top songs" shelf rows carry
+     * no duration (and no fixed column), while the full top-songs playlist
+     * rows for the same songs do — first-wins `putIfAbsent` kept the shelf's
+     * empty duration forever.
+     */
+    internal fun mergeTrack(existing: YtmTrack, incoming: YtmTrack): YtmTrack = existing.copy(
+        title = existing.title ?: incoming.title,
+        artist = existing.artist ?: incoming.artist,
+        durationMs = existing.durationMs?.takeIf { it > 0 } ?: incoming.durationMs,
+        thumbnailUrl = existing.thumbnailUrl ?: incoming.thumbnailUrl,
+        album = existing.album ?: incoming.album,
+    )
+
+    private fun putMerged(out: MutableMap<String, YtmTrack>, track: YtmTrack) {
+        val existing = out[track.videoId]
+        out[track.videoId] = if (existing == null) track else mergeTrack(existing, track)
+    }
+
     suspend fun artistPage(channelId: String, limit: Int = 100): AccountArtistDetail? {
         if (!channelId.matches(Regex("[A-Za-z0-9_-]{2,120}"))) return null
         val cookie = YoutubeSession.cookie ?: return null
@@ -964,7 +984,7 @@ class YouTubeAccountService(
                 val before = out.size
                 if (out.size < limit) {
                     // Parsed ONCE above: every extractor below walks the same tree.
-                    for (track in parseLikedPage(root, limit - out.size)) out.putIfAbsent(track.videoId, track)
+                    for (track in parseLikedPage(root, limit - out.size)) putMerged(out, track)
                 }
                 // Albums and singles live in the carousels: collect them on every
                 // page even after the song limit is reached.
@@ -979,7 +999,7 @@ class YouTubeAccountService(
             val root = runCatching { json.parseToJsonElement(topSongsPage) }.getOrNull()
             if (root != null) {
                 for (track in parseLikedPage(root, limit - out.size)) {
-                    out.putIfAbsent(track.videoId, track)
+                    putMerged(out, track)
                 }
             }
         }
@@ -1180,16 +1200,32 @@ class YouTubeAccountService(
         // Search can surface same-named topic/user channels first, so up to
         // three candidates are tried — IN PARALLEL (each trial is its own
         // multi-browse page fetch; sequentially that was the slow path when
-        // the first candidate was a same-named decoy). The first candidate
-        // in search order that actually has a portrait or songs wins; if
-        // none qualify, the first candidate's page stands (no re-fetch).
-        val pages = coroutineScope {
-            candidates.take(3).map { candidate ->
+        // the first candidate was a same-named decoy). Awaited IN SEARCH
+        // ORDER so the first candidate with a portrait or songs still wins,
+        // but the remaining trials are cancelled the moment it lands instead
+        // of being awaited (the old code paid for the slowest of all three).
+        // If none qualify, the first candidate's page stands (no re-fetch).
+        return coroutineScope {
+            val trials = candidates.take(3).map { candidate ->
                 async { artistPage(candidate, limit) }
-            }.map { it.await() }
+            }
+            var fallback: AccountArtistDetail? = null
+            for (trial in trials) {
+                val page = try {
+                    trial.await()
+                } catch (e: kotlinx.coroutines.CancellationException) {
+                    throw e
+                } catch (e: Exception) {
+                    null
+                }
+                if (fallback == null) fallback = page
+                if (page != null && (page.tracks.isNotEmpty() || page.thumbnailUrl != null)) {
+                    trials.forEach { it.cancel() }
+                    return@coroutineScope page
+                }
+            }
+            fallback
         }
-        return pages.firstOrNull { it != null && (it.tracks.isNotEmpty() || it.thumbnailUrl != null) }
-            ?: pages.firstOrNull()
     }
 
     /** Searches YouTube Music for an artist name and returns channel ids, best first. */
@@ -1617,22 +1653,26 @@ class YouTubeAccountService(
         val extraTexts = flexColumns.drop(2).flatMap { col ->
             col.getObject("text")?.getArray("runs")
                 ?.mapNotNull { it.asObject()?.getString("text") } ?: emptyList()
-        } + listOfNotNull(
-            renderer.getArray("fixedColumns")
-                ?.firstOrNull()?.asObject()?.getObject("musicResponsiveListItemFixedColumnRenderer")
+        } + (renderer.getArray("fixedColumns")?.flatMap { fixed ->
+            fixed.asObject()?.getObject("musicResponsiveListItemFixedColumnRenderer")
                 ?.getObject("text")?.getArray("runs")
-                ?.firstOrNull()?.asObject()?.getString("text"),
-        )
+                ?.mapNotNull { it.asObject()?.getString("text") } ?: emptyList()
+        } ?: emptyList())
         val durationMs = (texts + extraTexts).lastOrNull { DURATION_REGEX.matches(it) }
             ?.let { parseDurationToMs(it) }
         // Album rows carry the album name in the third flex column (before
         // the duration run). Harmless on liked rows, which have no third
         // column — and it is the only album-name source on lean playlist
-        // responses, whose headers often carry no title at all.
-        val album = flexColumns.drop(2).firstOrNull()
-            ?.getObject("text")?.getArray("runs")
-            ?.mapNotNull { it.asObject()?.getString("text") }
-            ?.firstOrNull { it.isNotBlank() && !DURATION_REGEX.matches(it) }
+        // responses, whose headers often carry no title at all. Artist
+        // top-song rows put the PLAY COUNT in that column instead
+        // ("2.7B plays"), so metadata runs must be skipped or the album
+        // comes back as a play count.
+        val album = flexColumns.drop(2).flatMap { col ->
+            col.getObject("text")?.getArray("runs")
+                ?.mapNotNull { it.asObject()?.getString("text") } ?: emptyList()
+        }.firstOrNull {
+            it.isNotBlank() && it.trim() != "•" && !DURATION_REGEX.matches(it) && !isMetadata(it)
+        }
         return YtmTrack(
             videoId = videoId,
             title = title,

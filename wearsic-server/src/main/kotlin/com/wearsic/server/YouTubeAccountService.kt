@@ -680,8 +680,13 @@ class YouTubeAccountService(
         fun walk(element: JsonElement): String? {
             val obj = element as? JsonObject ?: return null
             // Playlist pages use musicPlaylistHeaderRenderer; album pages
-            // answer with musicResponsiveHeaderRenderer instead.
-            for (rendererKey in listOf("musicPlaylistHeaderRenderer", "musicResponsiveHeaderRenderer")) {
+            // answer with musicResponsiveHeaderRenderer or the immersive
+            // header the artist pages use.
+            for (rendererKey in listOf(
+                "musicPlaylistHeaderRenderer",
+                "musicResponsiveHeaderRenderer",
+                "musicImmersiveHeaderRenderer",
+            )) {
                 obj.getObject(rendererKey)?.let { header ->
                     val title = header.getObject("title")?.getArray("runs")
                         ?.mapNotNull { it.asObject()?.getString("text") }
@@ -690,7 +695,11 @@ class YouTubeAccountService(
                 }
             }
             for ((key, child) in obj.entries) {
-                if (key == "musicPlaylistHeaderRenderer" || key == "musicResponsiveHeaderRenderer") continue
+                if (key == "musicPlaylistHeaderRenderer" || key == "musicResponsiveHeaderRenderer" ||
+                    key == "musicImmersiveHeaderRenderer"
+                ) {
+                    continue
+                }
                 runCatching { walk(child) }.getOrNull()?.let { return it }
                 (child as? JsonArray)?.let { arr ->
                     for (item in arr) walk(item)?.let { return it }

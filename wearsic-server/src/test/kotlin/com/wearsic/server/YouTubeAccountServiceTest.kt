@@ -646,6 +646,10 @@ class YouTubeAccountServiceTest {
             """{"header":{"musicResponsiveHeaderRenderer":{"title":{"runs":[{"text":"Greatest Hits"}]}}}}""",
         )
         assertEquals("Greatest Hits", service.parsePlaylistTitle(root))
+        val immersive = kotlinx.serialization.json.Json.parseToJsonElement(
+            """{"header":{"musicImmersiveHeaderRenderer":{"title":{"runs":[{"text":"A Night at the Opera"}]}}}}""",
+        )
+        assertEquals("A Night at the Opera", service.parsePlaylistTitle(immersive))
     }
 
     @Test

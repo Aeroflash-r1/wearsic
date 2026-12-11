@@ -668,7 +668,10 @@ class YouTubeAccountService(
             if (track.thumbnailUrl == null && pageArt != null) track.copy(thumbnailUrl = pageArt) else track
         }
         if (tracks.isEmpty()) return null
-        return LeanPlaylist(browseId, parsePlaylistTitle(root), tracks)
+        // Guest browse responses carry no header renderer at all; the rows'
+        // own album column is the title then.
+        val name = parsePlaylistTitle(root) ?: tracks.firstOrNull()?.album
+        return LeanPlaylist(browseId, name, tracks)
     }
 
     /** `list=` query value from a playlist/album/watch URL, when present. */
@@ -1622,12 +1625,21 @@ class YouTubeAccountService(
         )
         val durationMs = (texts + extraTexts).lastOrNull { DURATION_REGEX.matches(it) }
             ?.let { parseDurationToMs(it) }
+        // Album rows carry the album name in the third flex column (before
+        // the duration run). Harmless on liked rows, which have no third
+        // column — and it is the only album-name source on lean playlist
+        // responses, whose headers often carry no title at all.
+        val album = flexColumns.drop(2).firstOrNull()
+            ?.getObject("text")?.getArray("runs")
+            ?.mapNotNull { it.asObject()?.getString("text") }
+            ?.firstOrNull { it.isNotBlank() && !DURATION_REGEX.matches(it) }
         return YtmTrack(
             videoId = videoId,
             title = title,
             artist = artist,
             durationMs = durationMs,
             thumbnailUrl = thumbnail(renderer),
+            album = album,
         )
     }
 

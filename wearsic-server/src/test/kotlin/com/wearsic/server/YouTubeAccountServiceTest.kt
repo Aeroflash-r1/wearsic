@@ -661,7 +661,7 @@ class YouTubeAccountServiceTest {
               "flexColumns":[
                 {"musicResponsiveListItemFlexColumnRenderer":{"text":{"runs":[{"text":"Album Song"}]}}},
                 {"musicResponsiveListItemFlexColumnRenderer":{"text":{"runs":[{"text":"The Band"}]}}},
-                {"musicResponsiveListItemFlexColumnRenderer":{"text":{"runs":[{"text":"4:12"}]}}}
+                {"musicResponsiveListItemFlexColumnRenderer":{"text":{"runs":[{"text":"Some Album"},{"text":" • "},{"text":"4:12"}]}}}
               ]
             }}]}
         """.trimIndent()
@@ -669,6 +669,7 @@ class YouTubeAccountServiceTest {
         assertEquals(1, tracks.size)
         assertEquals(252_000L, tracks[0].durationMs)
         assertEquals("The Band", tracks[0].artist)
+        assertEquals("Some Album", tracks[0].album)
     }
 
     companion object {

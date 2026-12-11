@@ -3,16 +3,28 @@
 Notable changes, newest first. The format is close to
 [Keep a Changelog](https://keepachangelog.com/).
 
-The current app and server are both **1.0.9** (`app/build.gradle.kts`,
+The current app and server are both **1.0.10** (`app/build.gradle.kts`,
 `ServerVersion.kt`).
 
-## 1.0.9 - 2026-12-11
+## 1.0.10 - 2026-12-11
 
 ### Added
 
+- Equalizer with tuned sound modes (Bass, Vocal, Treble, Rock, Pop, Jazz,
+  Classical, Late Night, Speech) applied live on the device EQ bands,
+  plus EBU R128 loudness normalization to −14 LUFS (measured server-side,
+  cached per track).
 - Wear OS tile: now-playing title/artist with prev/play-pause/next.
+- Statistics screen: plays, top artists, and an animated weekly digest.
 - Lyrics translation toggle in the lyrics header (tap translates, long-
   press cycles language; timestamps and sync are preserved).
+- Docker deployment (`Dockerfile` + `docker-compose.yml`) for Linux/NAS/Pi.
+- Setup wizard upgrades: API-key generation and watch pairing deep link
+  (`wearsic://setup?...`) on the setup page, `wearsic pair` launches it
+  on the watch.
+- Bluetooth: auto-pause on disconnect, Spatial effect auto-enables when
+  headphones connect, and media-button prev matches the UI (first press
+  restarts the song, second press goes to the previous track).
 
 ### Changed
 
@@ -27,6 +39,11 @@ The current app and server are both **1.0.9** (`app/build.gradle.kts`,
   URL-bearing error text).
 - Settings: tapping a server profile now reliably fills the URL/key
   fields (guarded-field focus sync fix).
+- `wearsic doctor` gains port-owner, firewall, cookie, and setup-page rows.
+
+## 1.0.9 - 2026-12-11
+
+### Changed
 
 - Playback perf batch 1: first-chunk flush, 12s stall timeout,
   `expire=`-aware stream TTL, probe/yield cuts for background work.

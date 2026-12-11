@@ -321,6 +321,11 @@ class WearsicPlaybackController(
     }
 
     init {
+        // Bluetooth/media buttons route through the SAME prev/next logic
+        // as the on-screen transport (restart-then-previous double-tap
+        // semantics instead of Media3's raw seekToPreviousMediaItem).
+        PlaybackCommandBus.previousHandler = { skipToPrevious() }
+        PlaybackCommandBus.nextHandler = { skipToNext() }
         StartupDiagnostics.log(context, "controller-init (eager=$eagerConnect)")
         if (eagerConnect) {
             initializeController()

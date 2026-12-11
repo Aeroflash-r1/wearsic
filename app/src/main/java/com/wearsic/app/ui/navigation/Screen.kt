@@ -9,6 +9,8 @@ sealed class Screen(val route: String) {
     data object Search : Screen("search")
     data object Player : Screen("player")
     data object Volume : Screen("volume")
+    data object Equalizer : Screen("equalizer")
+    data object Stats : Screen("stats")
     data object Settings : Screen("settings")
     data object Downloads : Screen("downloads")
     data object Queue : Screen("queue")

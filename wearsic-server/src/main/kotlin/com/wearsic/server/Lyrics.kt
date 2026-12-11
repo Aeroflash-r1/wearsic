@@ -35,6 +35,40 @@ data class LyricsResponse(
     }
 }
 
+/**
+ * `POST /api/lyrics/translate` request: the display lines to translate
+ * (timestamps stay watch-side; only text crosses) and the languages.
+ * `sourceLang` "auto" lets the provider detect per chunk.
+ */
+@Serializable
+data class LyricsTranslateRequest(
+    val lines: List<String> = emptyList(),
+    val sourceLang: String = "auto",
+    val targetLang: String = "",
+)
+
+/** Translation result: same line count/order as the request, blanks kept. */
+@Serializable
+data class LyricsTranslateResponse(
+    val lines: List<String> = emptyList(),
+    val targetLang: String = "",
+)
+
+/**
+ * `GET /api/loudness/{videoId}` response: the stored EBU R128 measurement
+ * and the gain (dB) that lands the track on the streaming target without
+ * exceeding the true-peak ceiling. 404 while unmeasured (the server
+ * measures in the background; the next ask succeeds).
+ */
+@Serializable
+data class LoudnessResponse(
+    val videoId: String = "",
+    val integratedLufs: Double = 0.0,
+    val truePeakDb: Double = 0.0,
+    val gainDb: Double = 0.0,
+    val targetLufs: Double = LoudnessAnalyzer.TARGET_LUFS,
+)
+
 /** What the watch already knows about the track, sent to the provider. */
 data class LyricsQuery(
     val videoId: String,

@@ -49,6 +49,7 @@ class WearsicPlayerViewModel(
     val settingsViewModel: SettingsViewModel
     val lyricsViewModel: LyricsViewModel
     val accountViewModel: AccountViewModel
+    val statsViewModel: StatsViewModel
 
     /** Real listening-history delivery (opt-in, queued, off the playback path). */
     private val historyReporter: ListeningHistoryReporter
@@ -70,6 +71,7 @@ class WearsicPlayerViewModel(
     val albumsState: StateFlow<LibraryViewModel.AlbumsUiState> get() = libraryViewModel.albumsState
     val artistsState: StateFlow<LibraryViewModel.ArtistsUiState> get() = libraryViewModel.artistsState
     val lyricsState: StateFlow<LyricsViewModel.LyricsUiState> get() = lyricsViewModel.state
+    val statsState: StateFlow<StatsUiState> get() = statsViewModel.state
     val storageStats: StateFlow<DownloadsViewModel.StorageStats> get() = downloadsViewModel.storageStats
     val radioState: StateFlow<LibraryViewModel.RadioState> get() = libraryViewModel.radioState
     val sleepRemainingMs: StateFlow<Long> get() = _sleepRemainingMs
@@ -117,6 +119,7 @@ class WearsicPlayerViewModel(
         settingsViewModel = SettingsViewModel(application)
         lyricsViewModel = LyricsViewModel(application)
         accountViewModel = AccountViewModel(application)
+        statsViewModel = StatsViewModel(application)
         historyReporter = ListeningHistoryReporter(
             repository = container.musicRepository,
             queueFile = java.io.File(application.filesDir, "history-events.jsonl"),

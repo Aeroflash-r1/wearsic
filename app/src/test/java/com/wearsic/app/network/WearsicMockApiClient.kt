@@ -15,6 +15,8 @@ import com.wearsic.app.network.model.AccountRateResponseDto
 import com.wearsic.app.network.model.AccountShelfDto
 import com.wearsic.app.network.model.AccountStatusDto
 import com.wearsic.app.network.model.LyricsResponseDto
+import com.wearsic.app.network.model.LyricsTranslateRequestDto
+import com.wearsic.app.network.model.LyricsTranslateResponseDto
 import com.wearsic.app.network.model.PlaylistDto
 import com.wearsic.app.network.model.PlaylistWithTracksDto
 import com.wearsic.app.network.model.ReadyResponseDto
@@ -335,6 +337,18 @@ class WearsicMockApiClient(private val context: Context) : WearsicApiClient {
         delay(300)
         return Result.success(LyricsResponseDto())
     }
+
+    override suspend fun translateLyrics(
+        baseUrl: String,
+        request: LyricsTranslateRequestDto,
+    ): Result<LyricsTranslateResponseDto> {
+        // Mock: echo lines back untranslated (UI toggle scaffolding only).
+        delay(300)
+        return Result.success(LyricsTranslateResponseDto(lines = request.lines, targetLang = request.targetLang))
+    }
+
+    override suspend fun getLoudnessGain(baseUrl: String, videoId: String): Result<Double?> =
+        Result.success(null)
 
     override suspend fun createAiPlaylist(
         baseUrl: String,

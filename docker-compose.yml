@@ -1,0 +1,32 @@
+# Wearsic server engine via Docker.
+#   docker compose up -d --build
+# Then open http://<host>:8080/setup , set WEARSIC_API_KEY (below or in
+# .env), paste your YouTube Music cookie, and pair the watch.
+services:
+  wearsic:
+    build: .
+    image: wearsic-server
+    container_name: wearsic-server
+    restart: unless-stopped
+    ports:
+      - "8080:8080"
+    volumes:
+      - wearsic-data:/data
+    environment:
+      # REQUIRED for anything beyond loopback: choose a long random key,
+      # then enter the same value in the watch app (and the setup page).
+      WEARSIC_API_KEY: "${WEARSIC_API_KEY:-}"
+      PORT: "8080"
+      WEARSIC_DB_PATH: /data/wearsic.db
+      WEARSIC_STATE_DIR: /data/state
+      # Images are immutable: update by rebuilding, not in-place.
+      WEARSIC_AUTO_UPDATE: "0"
+    healthcheck:
+      test: ["CMD", "curl", "-sf", "http://127.0.0.1:8080/health"]
+      interval: 30s
+      timeout: 5s
+      retries: 3
+      start_period: 20s
+
+volumes:
+  wearsic-data:

@@ -71,7 +71,7 @@ class RecentPlaybackIdentityTest {
         db = Room.inMemoryDatabaseBuilder(context, WearsicDatabase::class.java)
             .allowMainThreadQueries()
             .build()
-        recents = WearsicRecentRepository(context, recentTrackDao = db.recentTrackDao())
+        recents = WearsicRecentRepository(context, recentTrackDao = db.recentTrackDao(), playEventDao = db.playEventDao())
         downloads = WearsicDownloadRepository(context, downloadDao = db.downloadDao())
     }
 
@@ -182,7 +182,7 @@ class RecentPlaybackIdentityTest {
         recents.recordPlayed(recording("AAA")) // AAA latest before the restart
 
         // "Restart": brand-new repository instances over the same database.
-        val recentsAfterRestart = WearsicRecentRepository(context, recentTrackDao = db.recentTrackDao())
+        val recentsAfterRestart = WearsicRecentRepository(context, recentTrackDao = db.recentTrackDao(), playEventDao = db.playEventDao())
         val downloadsAfterRestart = WearsicDownloadRepository(context, downloadDao = db.downloadDao())
 
         // No rows were lost; the visible row is AAA with its exact stream URL.

@@ -7033,6 +7033,15 @@ cmd_pair() {
   rm -f "$pw"
   ok "address + key delivered to the watch"
 
+  # Deep link: open the pairing handler on the watch right now so the
+  # values apply immediately (older builds ignore it and use the file on
+  # next launch). The link is also shown for manual use (QR/browser).
+  local deep_link url_enc key_enc
+  url_enc="$(python3 -c 'import urllib.parse,sys;print(urllib.parse.quote(sys.argv[1],safe=""))' "$url" 2>/dev/null || printf %s "$url")"
+  key_enc="$(python3 -c 'import urllib.parse,sys;print(urllib.parse.quote(sys.argv[1],safe=""))' "$key" 2>/dev/null || printf %s "$key")"
+  deep_link="wearsic://setup?url=$url_enc&key=$key_enc"
+  adb -s "$serial" shell "am start -a android.intent.action.VIEW -d '$deep_link'" >/dev/null 2>&1 || true
+
   if [ "$restart" = "1" ]; then
     adb -s "$serial" shell am force-stop com.wearsic.app >/dev/null 2>&1
     say "closed Wearsic on the watch so the next open applies the pairing"
@@ -7042,6 +7051,7 @@ cmd_pair() {
   #    on the watch; `wearsic url` shows it when you need it).
   printf '\n'
   kv "server" "$url"
+  kv "deep link" "wearsic://setup?url=$url_enc&key=•••• launched on watch"
   if [ -n "$key" ]; then
     kv "api key" "delivered — the same one 'wearsic url' shows"
   else
@@ -7308,6 +7318,44 @@ cmd_doctor() {
     doctor_row "database" ok "wearsic.db"
   else
     doctor_row "database" off "not created yet (appears on first start)"; warns=$((warns+1))
+  fi
+
+  # Port owner: naming the squatter beats "no response" when the engine
+  # itself is fine but something else grabbed the port.
+  if [ -z "$health" ]; then
+    local port_owner=""
+    if command -v ss >/dev/null 2>&1; then
+      port_owner="$(ss -ltnp 2>/dev/null | grep ":$P " | head -1)"
+    fi
+    if [ -n "$port_owner" ]; then
+      doctor_row "port $P" warn "in use by another process — free it or pick another port"
+    else
+      doctor_row "port $P" off "free"
+    fi
+  fi
+
+  # Firewall (generic Linux only — Termux has no host firewall).
+  if [ -z "${PREFIX:-}" ]; then
+    if command -v ufw >/dev/null 2>&1 && ufw status 2>/dev/null | grep -qiE '^Status: active'; then
+      if ufw status 2>/dev/null | grep -q "$P"; then
+        doctor_row "firewall" ok "ufw allows $P"
+      else
+        doctor_row "firewall" warn "ufw active, port $P not allowed — ufw allow $P"; warns=$((warns+1))
+      fi
+    elif command -v firewall-cmd >/dev/null 2>&1 && firewall-cmd --state >/dev/null 2>&1; then
+      doctor_row "firewall" off "firewalld active — allow port $P if the watch cannot connect"
+    fi
+  fi
+
+  # Setup completeness via the boolean-only status endpoint (no secrets).
+  http_get "http://127.0.0.1:$P/setup/status"
+  if [ "$HTTP_CODE" = "200" ]; then
+    if [ "$(jbool "$HTTP_BODY" cookieConfigured)" = "true" ]; then
+      doctor_row "yt cookie" ok "set"
+    else
+      doctor_row "yt cookie" warn "not set — liked songs/home need it: http://127.0.0.1:$P/setup"; warns=$((warns+1))
+    fi
+    doctor_row "setup page" ok "http://127.0.0.1:$P/setup"
   fi
 
   section "Engine" lavender

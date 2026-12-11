@@ -33,6 +33,8 @@ import com.wearsic.app.data.db.DownloadState
 import com.wearsic.app.model.Playlist
 import com.wearsic.app.ui.screens.AlbumsScreen
 import com.wearsic.app.ui.screens.ArtistDetailScreen
+import com.wearsic.app.ui.screens.EqualizerScreen
+import com.wearsic.app.ui.screens.StatsScreen
 import com.wearsic.app.ui.screens.ArtistsScreen
 import com.wearsic.app.ui.screens.DownloadsScreen
 import com.wearsic.app.ui.screens.FavoritesScreen
@@ -161,11 +163,26 @@ fun WearsicApp(
     }
     LaunchedEffect(Unit) {
         com.wearsic.app.StartupDiagnostics.markUiReady(appContext)
-        kotlinx.coroutines.delay(1500)
-        MainActivity.pendingTileAction?.let { action ->
-            MainActivity.pendingTileAction = null
-            playbackVM.handleTileAction(action)
-        }
+    }
+    // Tile taps: observable, so a tap that lands via onNewIntent while the
+    // app is already composed is handled immediately (the old one-shot
+    // read after a 1.5s delay only ever fired on cold start).
+    val pendingTileAction by MainActivity.pendingTileAction
+    LaunchedEffect(pendingTileAction) {
+        val action = pendingTileAction ?: return@LaunchedEffect
+        MainActivity.pendingTileAction.value = null
+        playbackVM.handleTileAction(action)
+    }
+
+    // Pairing deep link: save URL+key, then land on Settings so the fill
+    // is visible (and editable) instead of happening silently.
+    val pendingSetup by MainActivity.pendingSetup
+    LaunchedEffect(pendingSetup) {
+        val (setupUrl, setupKey) = pendingSetup ?: return@LaunchedEffect
+        MainActivity.pendingSetup.value = null
+        settingsVM.saveServerUrl(setupUrl)
+        settingsVM.saveApiKey(setupKey)
+        navController.navigate(Screen.Settings.route) { launchSingleTop = true }
     }
 
     val openPlayerRequested by MainActivity.openPlayerRequest
@@ -518,6 +535,7 @@ fun WearsicApp(
                             composable(Screen.Player.route) {
                                 val livePlaybackState by playbackVM.uiState.collectAsStateWithLifecycle()
                                 val lyricsState by playerViewModel.lyricsState.collectAsStateWithLifecycle()
+                                val equalizerModeForPlayer by settingsVM.equalizerMode.collectAsStateWithLifecycle()
                                 val downloads by downloadsVM.allDownloads.collectAsStateWithLifecycle()
 
                                 val currentTrackDownload = remember(downloads, livePlaybackState.currentTrack.id) {
@@ -566,6 +584,10 @@ fun WearsicApp(
                                     onNavigateToVolume = {
                                         navController.navigate(Screen.Volume.route)
                                     },
+                                    onOpenEqualizer = {
+                                        navController.navigate(Screen.Equalizer.route)
+                                    },
+                                    equalizerMode = equalizerModeForPlayer,
                                     onNavigateToQueue = {
                                         navController.navigate(Screen.Queue.route)
                                     },
@@ -594,10 +616,32 @@ fun WearsicApp(
                                     },
                                     onRetryLyrics = {
                                         playerViewModel.lyricsViewModel.retry(livePlaybackState.currentTrack)
+                                    },
+                                    onTranslateLyrics = { language ->
+                                        playerViewModel.lyricsViewModel.translateLyrics(language)
                                     }
                                 )
                                 }
                                 }
+                            }
+
+                            // 3a. Statistics (plays, top artists, weekly digest)
+                            composable(Screen.Stats.route) {
+                                val stats by playerViewModel.statsState.collectAsStateWithLifecycle()
+                                LaunchedEffect(Unit) { playerViewModel.statsViewModel.refresh() }
+                                StatsScreen(stats = stats)
+                            }
+
+                            // 3b. Equalizer & loudness
+                            composable(Screen.Equalizer.route) {
+                                val equalizerMode by settingsVM.equalizerMode.collectAsStateWithLifecycle()
+                                val loudnessEnabled by settingsVM.loudnessNormalization.collectAsStateWithLifecycle()
+                                EqualizerScreen(
+                                    mode = equalizerMode,
+                                    onModeSelected = { settingsVM.setEqualizerMode(it) },
+                                    loudnessEnabled = loudnessEnabled,
+                                    onLoudnessToggled = { settingsVM.setLoudnessNormalization(it) },
+                                )
                             }
 
                             // 4. Volume & Output Screen
@@ -640,6 +684,7 @@ fun WearsicApp(
                                 val showNewForYouEnabled by settingsVM.showNewForYou.collectAsStateWithLifecycle()
                                 val spatialEnabled by settingsVM.spatialEnabled.collectAsStateWithLifecycle()
                                 val spatialRotationMs by settingsVM.spatialRotationMs.collectAsStateWithLifecycle()
+                                val equalizerMode by settingsVM.equalizerMode.collectAsStateWithLifecycle()
 
                                 // Check once per Settings visit. The server
                                 // caches its GitHub lookup; a download that is
@@ -730,6 +775,13 @@ fun WearsicApp(
                                     onShareListeningToggled = { settingsVM.setShareListening(it) },
                                     spatialEnabled = spatialEnabled,
                                     onSpatialToggled = { settingsVM.setSpatialEnabled(it) },
+                                    equalizerMode = equalizerMode,
+                                    onOpenEqualizer = {
+                                        navController.navigate(Screen.Equalizer.route)
+                                    },
+                                    onOpenStats = {
+                                        navController.navigate(Screen.Stats.route)
+                                    },
                                     spatialRotationMs = spatialRotationMs,
                                     onSpatialRotationChanged = { settingsVM.setSpatialRotationMs(it) }
                                 )

@@ -1,6 +1,8 @@
 package com.wearsic.app.data
 
 import android.content.Context
+import com.wearsic.app.data.db.PlayEventDao
+import com.wearsic.app.data.db.PlayEventEntity
 import com.wearsic.app.data.db.RecentTrackDao
 import com.wearsic.app.data.db.WearsicDatabase
 import com.wearsic.app.data.db.WearsicRecentTrackEntity
@@ -12,6 +14,7 @@ class WearsicRecentRepository(
     context: Context,
     // Injectable for tests (in-memory Room); production uses the singleton.
     private val recentTrackDao: RecentTrackDao = WearsicDatabase.getInstance(context).recentTrackDao(),
+    private val playEventDao: PlayEventDao = WearsicDatabase.getInstance(context).playEventDao(),
 ) {
 
     val recentTracksFlow: Flow<List<Track>> = recentTrackDao.getRecentTracksFlow()
@@ -29,6 +32,20 @@ class WearsicRecentRepository(
         // would reset the cumulative play count on every replay and break
         // the "Most played" shelf.
         val playedAt = nextPlayedAt()
+        // Statistics history: one event per play start, pruned to ~400 days
+        // (indexed delete; the table stays tiny next to the audio caches).
+        runCatching {
+            playEventDao.insert(
+                PlayEventEntity(
+                    trackId = track.id,
+                    title = track.title,
+                    artist = track.artist,
+                    durationMs = track.durationMs,
+                    playedAt = playedAt,
+                )
+            )
+            playEventDao.pruneOlderThan(playedAt - PLAY_EVENT_RETENTION_MS)
+        }
         val bumped = recentTrackDao.bumpPlayCount(
             trackId = track.id,
             title = track.title,
@@ -72,5 +89,9 @@ class WearsicRecentRepository(
 
     suspend fun clearRecent() {
         recentTrackDao.deleteAll()
+    }
+
+    companion object {
+        private const val PLAY_EVENT_RETENTION_MS = 400L * 24 * 60 * 60 * 1000
     }
 }

@@ -37,6 +37,9 @@ import androidx.compose.foundation.Canvas
 import androidx.compose.foundation.background
 import androidx.compose.foundation.border
 import androidx.compose.foundation.layout.Arrangement
+import androidx.compose.material.icons.rounded.GraphicEq
+import androidx.compose.material.icons.rounded.Language
+import androidx.compose.ui.platform.LocalConfiguration
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.BoxWithConstraints
 import androidx.compose.foundation.layout.Column
@@ -232,6 +235,13 @@ fun PlayerScreen(
     onRequestLyrics: () -> Unit = {},
     /** Retry after a failed load / unavailable state. */
     onRetryLyrics: () -> Unit = {},
+    /** Translate-toggle for the lyrics sheet (target language code). */
+    onTranslateLyrics: (String) -> Unit = {},
+    /** Opens the Equalizer & loudness screen from the Actions page. */
+    onOpenEqualizer: () -> Unit = {},
+    /** Current EQ mode (highlights the Actions entry when not Off). */
+    equalizerMode: com.wearsic.app.media.audio.EqualizerMode =
+        com.wearsic.app.media.audio.EqualizerMode.OFF,
     modifier: Modifier = Modifier
 ) {
     val track = playbackState.currentTrack
@@ -286,9 +296,24 @@ fun PlayerScreen(
         }
     }
 
+    // The bottom page indicator is touch-only: it appears while a finger is
+    // down anywhere on the player and fades out on release (no idle clutter
+    // over the artwork). Observed on the Initial pass, never consumed, so
+    // pager swipes / pull-up-to-lyrics keep working exactly as before.
+    var playerTouching by remember { mutableStateOf(false) }
+
     Box(
         modifier = modifier
             .fillMaxSize()
+            .pointerInput(Unit) {
+                awaitPointerEventScope {
+                    while (true) {
+                        val event = awaitPointerEvent(PointerEventPass.Initial)
+                        val pressed = event.changes.any { it.pressed }
+                        if (pressed != playerTouching) playerTouching = pressed
+                    }
+                }
+            }
     ) {
 
         // ── The artwork IS the background ────────────────────────────────
@@ -486,6 +511,8 @@ fun PlayerScreen(
                             onDownloadTrack = { onDownloadTrack(track) },
                             onNavigateToQueue = onNavigateToQueue,
                             onNavigateToVolume = onNavigateToVolume,
+                            onOpenEqualizer = onOpenEqualizer,
+                            equalizerMode = equalizerMode,
                             active = pageIndex == 1 && !lyricsMode,
                             artworkAccent = if (artworkColors.fromArtwork) artworkColors.accent else Color.Transparent,
                             onSaveAccent = onSaveArtworkAccent
@@ -513,12 +540,19 @@ fun PlayerScreen(
             animationSpec = tween(durationMillis = 240, easing = FastOutSlowInEasing),
             label = "playerPageIndicator"
         )
+        // Touch-only visibility: shown while the screen is touched (swipe,
+        // tap), hidden the rest of the time so the artwork stays clean.
+        val indicatorTouchAlpha by animateFloatAsState(
+            targetValue = if (playerTouching) 1f else 0f,
+            animationSpec = tween(durationMillis = 160, easing = FastOutSlowInEasing),
+            label = "playerIndicatorTouch"
+        )
         if (!lyricsMode) {
             Canvas(
                 modifier = Modifier
                     .fillMaxSize()
                     .graphicsLayer {
-                        alpha = (1f - volumeHudProgress).coerceIn(0f, 1f)
+                        alpha = ((1f - volumeHudProgress) * indicatorTouchAlpha).coerceIn(0f, 1f)
                     }
             ) {
                 val strokeWidth = 3.dp.toPx()
@@ -558,7 +592,7 @@ fun PlayerScreen(
                     .widthIn(min = WearsicDimens.TouchTarget)
                     .heightIn(min = WearsicDimens.TouchTarget)
                     .graphicsLayer {
-                        alpha = (1f - volumeHudProgress).coerceIn(0f, 1f)
+                        alpha = ((1f - volumeHudProgress) * indicatorTouchAlpha).coerceIn(0f, 1f)
                     }
                     .semantics {
                         contentDescription =
@@ -606,6 +640,7 @@ fun PlayerScreen(
                 onExit = { lyricsMode = false },
                 onRetry = onRetryLyrics,
                 onSeekTo = onSeekTo,
+                onTranslate = onTranslateLyrics,
             )
         }
     }
@@ -1014,6 +1049,8 @@ internal fun LyricsFullscreen(
     onRetry: () -> Unit,
     /** Seek to a lyric line's timestamp when the user taps it. */
     onSeekTo: (Long) -> Unit = {},
+    /** Translate-toggle (target language code); default keeps old callers working. */
+    onTranslate: (String) -> Unit = {},
 ) {
     val backdrop = if (colors.fromArtwork) {
         lerp(colors.backdrop, colors.accentStrong, 0.12f)
@@ -1028,6 +1065,24 @@ internal fun LyricsFullscreen(
     val synced = lyricsState.mode == com.wearsic.app.model.LyricsMode.Synced &&
         lyricsState.lines.isNotEmpty()
     val density = LocalDensity.current
+
+    // ── Translate toggle ───────────────────────────────────────────────
+    // Tap translates the visible lines (timestamps untouched, so sync and
+    // tap-to-seek keep working); tap again restores originals. Long-press
+    // cycles the target language (device language first, then presets).
+    val hasLyricsLines = lyricsState.lines.isNotEmpty() &&
+        lyricsState.mode != com.wearsic.app.model.LyricsMode.Unavailable
+    val configuration = LocalConfiguration.current
+    val deviceLanguage = remember(configuration) {
+        configuration.locales.get(0)?.language?.lowercase() ?: "en"
+    }
+    val translatePresets = remember(deviceLanguage) {
+        (listOf(if (deviceLanguage == "en") "es" else deviceLanguage, "es", "hi", "ta", "te", "fr", "de", "pt", "ja", "ko", "ar", "en"))
+            .distinct()
+    }
+    var selectedTranslateLang by remember { mutableStateOf(translatePresets.first()) }
+    val activeTranslateTarget = lyricsState.translationTarget
+    val shownTranslateLang = activeTranslateTarget ?: selectedTranslateLang
 
     // Framework rotary owns the crown while the lyrics are open: the notch
     // scrolls this body (framework routing, short per-step haptics) exactly
@@ -1070,6 +1125,56 @@ internal fun LyricsFullscreen(
                     .padding(top = 8.dp),
                 contentAlignment = Alignment.Center,
             ) {
+                if (hasLyricsLines) {
+                    val translateActive = activeTranslateTarget != null
+                    Row(
+                        modifier = Modifier
+                            .align(Alignment.CenterStart)
+                            .clip(RoundedCornerShape(50))
+                            .background(
+                                if (translateActive) colors.accent else Color.White.copy(alpha = 0.10f)
+                            )
+                            .wearsicClickable(
+                                onLongClick = {
+                                    val idx = translatePresets.indexOf(selectedTranslateLang)
+                                    selectedTranslateLang =
+                                        translatePresets[(idx + 1).mod(translatePresets.size)]
+                                    if (translateActive) onTranslate(selectedTranslateLang)
+                                },
+                                onClick = { onTranslate(shownTranslateLang) },
+                            )
+                            .padding(horizontal = 10.dp, vertical = 6.dp)
+                            .testTag("lyrics_translate_button"),
+                        verticalAlignment = Alignment.CenterVertically,
+                        horizontalArrangement = Arrangement.spacedBy(4.dp),
+                    ) {
+                        val pillContent = when {
+                            translateActive -> Color.Black
+                            lyricsState.translationFailed -> Color(0xFFFF8FA3)
+                            else -> Color.White.copy(alpha = 0.85f)
+                        }
+                        Icon(
+                            imageVector = Icons.Rounded.Language,
+                            contentDescription = "Translate lyrics",
+                            tint = pillContent,
+                            modifier = Modifier.size(13.dp),
+                        )
+                        Text(
+                            text = when {
+                                lyricsState.isTranslating -> "···"
+                                lyricsState.translationFailed && !translateActive ->
+                                    shownTranslateLang.uppercase() + "!"
+                                else -> shownTranslateLang.uppercase()
+                            },
+                            color = pillContent,
+                            fontFamily = WearsicDisplayFont,
+                            fontSize = 10.sp,
+                            fontWeight = FontWeight.ExtraBold,
+                            letterSpacing = 0.4.sp,
+                            maxLines = 1,
+                        )
+                    }
+                }
                 Text(
                     text = "Lyrics",
                     color = if (colors.fromArtwork) colors.accent else Color.White.copy(alpha = 0.9f),
@@ -1082,6 +1187,9 @@ internal fun LyricsFullscreen(
                 Box(
                     modifier = Modifier
                         .align(Alignment.CenterEnd)
+                        // Slightly closer to the centred "Lyrics" title
+                        // (12dp in from the trailing chord).
+                        .offset(x = (-12).dp)
                         .size(WearsicDimens.TouchTarget)
                         .wearsicClickable(onClick = onExit)
                         .testTag("lyrics_back_button"),
@@ -1518,7 +1626,10 @@ private fun ActionsPage(
     onNavigateToVolume: () -> Unit,
     active: Boolean,
     artworkAccent: Color = Color.Transparent,
-    onSaveAccent: ((Color) -> Unit)? = null
+    onSaveAccent: ((Color) -> Unit)? = null,
+    onOpenEqualizer: () -> Unit = {},
+    equalizerMode: com.wearsic.app.media.audio.EqualizerMode =
+        com.wearsic.app.media.audio.EqualizerMode.OFF
 ) {
     val listState = rememberScalingLazyListState(initialCenterItemIndex = 0)
     var savedFlash by remember { mutableStateOf(false) }
@@ -1575,6 +1686,20 @@ private fun ActionsPage(
                 enabled = true,
                 onClick = onNavigateToVolume,
                 testTag = "player_output_button"
+            )
+        }
+        item {
+            ActionRow(
+                icon = Icons.Rounded.GraphicEq,
+                label = if (equalizerMode == com.wearsic.app.media.audio.EqualizerMode.OFF) {
+                    "Equalizer"
+                } else {
+                    "Equalizer · ${equalizerMode.title}"
+                },
+                enabled = true,
+                highlighted = equalizerMode != com.wearsic.app.media.audio.EqualizerMode.OFF,
+                onClick = onOpenEqualizer,
+                testTag = "player_equalizer_button"
             )
         }
         item {

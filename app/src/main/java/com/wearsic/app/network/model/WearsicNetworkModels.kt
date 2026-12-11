@@ -202,6 +202,26 @@ data class LyricsResponseDto(
     )
 }
 
+/** POST /api/lyrics/translate — display lines only; timestamps stay local. */
+@Serializable
+data class LyricsTranslateRequestDto(
+    val lines: List<String> = emptyList(),
+    val sourceLang: String = "auto",
+    val targetLang: String = "",
+)
+
+@Serializable
+data class LyricsTranslateResponseDto(
+    val lines: List<String> = emptyList(),
+    val targetLang: String = "",
+)
+
+/** GET /api/loudness/{videoId} — only the gain is needed watch-side. */
+@Serializable
+data class LoudnessGainDto(
+    val gainDb: Double = 0.0,
+)
+
 @Serializable
 data class PlaylistDto(
     val id: String,

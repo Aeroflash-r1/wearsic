@@ -62,7 +62,7 @@ class OfflinePersistenceTest {
         // Main dispatcher is the Room transaction executor path here; route it
         // through a test dispatcher so runBlocking + Room never deadlock.
         Dispatchers.setMain(UnconfinedTestDispatcher())
-        recents = WearsicRecentRepository(context, recentTrackDao = memoryDb.recentTrackDao())
+        recents = WearsicRecentRepository(context, recentTrackDao = memoryDb.recentTrackDao(), playEventDao = memoryDb.playEventDao())
     }
 
     @After

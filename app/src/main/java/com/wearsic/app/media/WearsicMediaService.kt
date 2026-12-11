@@ -2,6 +2,12 @@ package com.wearsic.app.media
 
 import android.app.PendingIntent
 import android.content.Intent
+import android.media.AudioDeviceCallback
+import android.media.AudioDeviceInfo
+import android.media.AudioManager
+import android.os.Handler
+import android.os.Looper
+import android.view.KeyEvent
 import androidx.annotation.OptIn
 import androidx.media3.common.AudioAttributes
 import androidx.media3.common.C
@@ -14,11 +20,13 @@ import androidx.media3.session.MediaSessionService
 import com.wearsic.app.MainActivity
 import com.wearsic.app.StartupDiagnostics
 import com.wearsic.app.data.WearsicPreferencesRepository
+import com.wearsic.app.media.audio.EqualizerManager
 import com.wearsic.app.media.crossfade.WearsicCrossfadeEngine
 import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.SupervisorJob
 import kotlinx.coroutines.cancel
+import kotlinx.coroutines.launch
 
 class WearsicMediaService : MediaSessionService() {
 
@@ -34,6 +42,7 @@ class WearsicMediaService : MediaSessionService() {
 
     private var crossfadeEngine: WearsicCrossfadeEngine? = null
     private val serviceScope = CoroutineScope(SupervisorJob() + Dispatchers.Main.immediate)
+
 
     @OptIn(UnstableApi::class)
     override fun onCreate() {
@@ -57,6 +66,23 @@ class WearsicMediaService : MediaSessionService() {
         // 1-5. Build the player, the session and the crossfade engine —
         //      shared with recreateSession().
         buildSession()
+
+        // Headphone/Bluetooth connect-disconnect wiring (see callback).
+        runCatching {
+            val audioManager = getSystemService(AUDIO_SERVICE) as? AudioManager
+            audioManager?.registerAudioDeviceCallback(
+                audioDeviceCallback,
+                Handler(Looper.getMainLooper()),
+            )
+        }
+
+        // Equalizer: the saved sound mode applies live to every attached
+        // session (and to sessions created later, via attach()).
+        serviceScope.launch {
+            WearsicPreferencesRepository(this@WearsicMediaService).equalizerModeFlow.collect { mode ->
+                EqualizerManager.applyMode(mode)
+            }
+        }
     }
 
     /**
@@ -78,6 +104,7 @@ class WearsicMediaService : MediaSessionService() {
 
         val session = MediaSession.Builder(this, exoPlayer)
             .setSessionActivity(playerSessionIntent())
+            .setCallback(mediaButtonCallback())
             .build()
         mediaSession = session
 
@@ -108,6 +135,65 @@ class WearsicMediaService : MediaSessionService() {
     private fun ensureStandbyPlayer(): ExoPlayer =
         standbyPlayer ?: buildPlayer(audioAttributes(), handleAudioFocus = false)
             .also { standbyPlayer = it }
+
+    /**
+     * Bluetooth/media buttons use the SAME transport semantics as the UI:
+     * next = one press; previous = first press restarts the song, second
+     * press within the double-tap window goes to the previous track
+     * (previously BT went straight to another song via Media3 defaults).
+     * Other keys (play/pause/stop) keep Media3's default handling.
+     */
+    @OptIn(UnstableApi::class)
+    private fun mediaButtonCallback(): MediaSession.Callback = object : MediaSession.Callback {
+        @Suppress("DEPRECATION")
+        override fun onMediaButtonEvent(
+            session: MediaSession,
+            controllerInfo: MediaSession.ControllerInfo,
+            mediaButtonIntent: Intent,
+        ): Boolean {
+            val keyEvent = mediaButtonIntent.getParcelableExtra<KeyEvent>(Intent.EXTRA_KEY_EVENT)
+                ?: return super.onMediaButtonEvent(session, controllerInfo, mediaButtonIntent)
+            val handler = when (keyEvent.keyCode) {
+                KeyEvent.KEYCODE_MEDIA_PREVIOUS -> PlaybackCommandBus.previousHandler
+                KeyEvent.KEYCODE_MEDIA_NEXT -> PlaybackCommandBus.nextHandler
+                else -> null
+            } ?: return super.onMediaButtonEvent(session, controllerInfo, mediaButtonIntent)
+            if (keyEvent.action == KeyEvent.ACTION_DOWN && keyEvent.repeatCount == 0) {
+                handler.invoke()
+            }
+            return true
+        }
+    }
+
+    /**
+     * Headphone/Bluetooth lifecycle wiring:
+     *  - device removed while playing → pause (auto-pause on disconnect;
+     *    ExoPlayer's becoming-noisy handling covers wired unplug, this
+     *    covers Bluetooth teardown explicitly),
+     *  - headphones connect → Spatial effect turns on (persisted, so the
+     *    Settings toggle and the DSP mirror agree).
+     * Registered once in onCreate; the initial Added burst covers
+     * devices that were already connected when the service started.
+     */
+    private val audioDeviceCallback = object : AudioDeviceCallback() {
+        override fun onAudioDevicesAdded(addedDevices: Array<out AudioDeviceInfo>) {
+            if (addedDevices.any { it.isHeadphoneLike() }) {
+                serviceScope.launch {
+                    WearsicPreferencesRepository(this@WearsicMediaService).setSpatialEnabled(true)
+                }
+            }
+        }
+
+        override fun onAudioDevicesRemoved(removedDevices: Array<out AudioDeviceInfo>) {
+            if (removedDevices.any { it.isHeadphoneLike() }) {
+                mediaSession?.player?.let { player ->
+                    if (player.isPlaying) player.pause()
+                }
+            }
+        }
+    }
+
+    private fun AudioDeviceInfo.isHeadphoneLike(): Boolean = type in HEADPHONE_TYPES
 
     /**
      * Tapping the media notification opens the PLAYER, not the library home
@@ -161,6 +247,11 @@ class WearsicMediaService : MediaSessionService() {
     }
 
     override fun onDestroy() {
+        runCatching {
+            (getSystemService(AUDIO_SERVICE) as? AudioManager)
+                ?.unregisterAudioDeviceCallback(audioDeviceCallback)
+        }
+        EqualizerManager.releaseAll()
         crossfadeEngine?.release()
         crossfadeEngine = null
         serviceScope.cancel()
@@ -186,6 +277,18 @@ class WearsicMediaService : MediaSessionService() {
         standbyPlayer?.release()
         standbyPlayer = null
         buildSession()
+    }
+
+    private companion object {
+        /** Outputs that mean "listening privately" (vs. the watch speaker). */
+        val HEADPHONE_TYPES: Set<Int> = setOf(
+            AudioDeviceInfo.TYPE_BLUETOOTH_A2DP,
+            AudioDeviceInfo.TYPE_BLUETOOTH_SCO,
+            AudioDeviceInfo.TYPE_BLE_HEADSET,
+            AudioDeviceInfo.TYPE_WIRED_HEADSET,
+            AudioDeviceInfo.TYPE_WIRED_HEADPHONES,
+            AudioDeviceInfo.TYPE_USB_HEADSET,
+        )
     }
 
     /** 1. Audio attributes for battery-conscious music playback. */
@@ -256,7 +359,7 @@ class WearsicMediaService : MediaSessionService() {
         // player and the crossfade standby (same buildPlayer) get it. The
         // default silence-skipping and sonic processors are preserved: the
         // chain is replaced, not appended to.
-        return ExoPlayer.Builder(this, SpatialRenderersFactory(this))
+        val player = ExoPlayer.Builder(this, SpatialRenderersFactory(this))
             .setAudioAttributes(audioAttributes, handleAudioFocus)
             .setHandleAudioBecomingNoisy(true)
             // WAKE_MODE_NETWORK (not LOCAL): streams arrive over WiFi while
@@ -269,6 +372,23 @@ class WearsicMediaService : MediaSessionService() {
             .setLoadControl(loadControl)
             .setMediaSourceFactory(mediaSourceFactory)
             .build()
+
+        // Equalizer: attach hardware effects whenever this player's audio
+        // session appears (both the session player and the crossfade
+        // standby go through here, so a fade keeps one tonal balance).
+        player.addListener(object : androidx.media3.common.Player.Listener {
+            override fun onAudioSessionIdChanged(audioSessionId: Int) {
+                EqualizerManager.attach(audioSessionId)
+            }
+
+            override fun onPlaybackStateChanged(playbackState: Int) {
+                if (playbackState == androidx.media3.common.Player.STATE_READY) {
+                    EqualizerManager.attach(player.audioSessionId)
+                }
+            }
+        })
+        EqualizerManager.attach(player.audioSessionId)
+        return player
     }
 }
 

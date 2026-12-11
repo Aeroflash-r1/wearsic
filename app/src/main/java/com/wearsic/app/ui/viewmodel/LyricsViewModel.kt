@@ -40,6 +40,13 @@ class LyricsViewModel(application: Application) : AndroidViewModel(application) 
         val errorMessage: String? = null,
         /** True when the last failure was connectivity, not a missing lyric. */
         val isOffline: Boolean = false,
+        /** Original lines while [lines] shows a translation; null = showing originals. */
+        val untranslatedLines: List<LyricLine>? = null,
+        /** Active translation target ("hi", …), null when showing originals. */
+        val translationTarget: String? = null,
+        val isTranslating: Boolean = false,
+        /** Last translation attempt failed (offline/provider); originals stayed up. */
+        val translationFailed: Boolean = false,
     ) {
         val showRetry: Boolean
             get() = errorMessage != null ||
@@ -50,6 +57,7 @@ class LyricsViewModel(application: Application) : AndroidViewModel(application) 
     val state: StateFlow<LyricsUiState> = _state.asStateFlow()
 
     private var job: Job? = null
+    private var translateJob: Job? = null
 
     /** Fetch lyrics for [track] once. Safe to call on every reveal. */
     fun ensureLyrics(track: Track) {
@@ -98,6 +106,56 @@ class LyricsViewModel(application: Application) : AndroidViewModel(application) 
                         errorMessage = err.displayMessage("Could not load lyrics"),
                         isOffline = err.isOfflineFailure,
                     )
+                }
+        }
+    }
+
+    /**
+     * Translate-toggle: translates the current lines into [targetLang]
+     * (timestamps preserved, only text swaps). Tapping again with the same
+     * target restores the originals; a different target re-translates from
+     * the originals. Any failure keeps the current lines on screen.
+     */
+    fun translateLyrics(targetLang: String) {
+        val target = targetLang.trim().lowercase()
+        if (target.isBlank()) return
+        val state = _state.value
+        if (state.isTranslating) return
+        val originals = state.untranslatedLines
+        if (originals != null && state.translationTarget == target) {
+            _state.value = state.copy(
+                lines = originals,
+                untranslatedLines = null,
+                translationTarget = null,
+                translationFailed = false,
+            )
+            return
+        }
+        val sourceLines = originals ?: state.lines
+        if (sourceLines.isEmpty()) return
+        val forTrack = state.trackId
+        _state.value = state.copy(isTranslating = true, translationFailed = false)
+        translateJob?.cancel()
+        translateJob = viewModelScope.launch {
+            musicRepository.translateLyrics(sourceLines.map { it.text }, target)
+                .onSuccess { translated ->
+                    if (_state.value.trackId != forTrack) return@onSuccess
+                    _state.value = if (translated.size == sourceLines.size) {
+                        _state.value.copy(
+                            lines = sourceLines.mapIndexed { index, line ->
+                                line.copy(text = translated[index])
+                            },
+                            untranslatedLines = sourceLines,
+                            translationTarget = target,
+                            isTranslating = false,
+                        )
+                    } else {
+                        _state.value.copy(isTranslating = false, translationFailed = true)
+                    }
+                }
+                .onFailure {
+                    if (_state.value.trackId != forTrack) return@onFailure
+                    _state.value = _state.value.copy(isTranslating = false, translationFailed = true)
                 }
         }
     }

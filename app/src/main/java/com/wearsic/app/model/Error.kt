@@ -49,9 +49,41 @@ sealed class NetworkError(
     override fun getDisplayMessage(): String = "Offline"
 }
 
-/** True when this failure means the watch could not reach the server at all. */
+/**
+ * True when this failure means the watch could not reach the server at all.
+ * Walks the cause chain (UnknownError/ExternalError keep their root in a
+ * property, not Throwable.cause) and recognises the connectivity exception
+ * types OkHttp/Ktor throw — including timeouts whose raw messages carry
+ * the server URL, which must never reach the UI as an "error on this url".
+ */
 val Throwable.isOfflineFailure: Boolean
-    get() = this is NetworkError
+    get() {
+        var current: Throwable? = this
+        val seen = HashSet<Throwable>()
+        while (current != null && seen.add(current)) {
+            if (current is NetworkError) return true
+            if (current is java.net.UnknownHostException ||
+                current is java.net.ConnectException ||
+                current is java.net.SocketTimeoutException ||
+                current is java.net.SocketException ||
+                current is java.net.NoRouteToHostException ||
+                current is java.io.InterruptedIOException
+            ) {
+                return true
+            }
+            val typeName = current.javaClass.name
+            if (typeName.contains("ConnectTimeoutException") ||
+                typeName.contains("HttpRequestTimeoutException") ||
+                typeName.contains("UnresolvedAddressException")
+            ) {
+                return true
+            }
+            current = current.cause
+                ?: (current as? UnknownError)?.cause
+                ?: (current as? ExternalError)?.original
+        }
+        return false
+    }
 
 /**
  * No network connectivity detected. Unlike the transient network failures
@@ -285,15 +317,19 @@ data class ExternalError(
 /**
  * Convert a Throwable to a WearsicError
  */
-fun Throwable.toWearsicError(): WearsicError = when (this) {
-    is java.net.UnknownHostException -> HostUnreachableError(this.message ?: "unknown")
-    is java.net.ConnectException -> ConnectionRefusedError
-    is java.net.SocketTimeoutException -> TimeoutError()
-    is java.io.IOException -> when (this.message) {
+fun Throwable.toWearsicError(): WearsicError = when {
+    this is java.net.UnknownHostException -> HostUnreachableError(this.message ?: "unknown")
+    this is java.net.ConnectException -> ConnectionRefusedError
+    this is java.net.SocketTimeoutException -> TimeoutError()
+    this is java.net.SocketException -> ConnectionRefusedError
+    // Wrapped connectivity failures (OkHttp/Ktor often nest the root cause,
+    // and their wrapper messages embed the server URL): classify by the
+    // chain so the UI shows the calm "Offline" wording, never the raw text.
+    isOfflineFailure -> ConnectionRefusedError
+    this is java.io.IOException -> when (this.message) {
         "No address associated with hostname" -> DnsError(this.message ?: "unknown")
         else -> UnknownError(this.message ?: "Network error", this)
     }
-    is java.net.SocketException -> ConnectionRefusedError
     else -> UnknownError(this.message ?: "Unknown error", this)
 }
 

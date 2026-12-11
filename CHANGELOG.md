@@ -3,10 +3,16 @@
 Notable changes, newest first. The format is close to
 [Keep a Changelog](https://keepachangelog.com/).
 
-The current app and server are both **1.0.10** (`app/build.gradle.kts`,
+The current app and server are both **1.0.9** (`app/build.gradle.kts`,
 `ServerVersion.kt`).
 
-## 1.0.10 - 2026-12-11
+## 1.0.9 - 2026-12-11
+
+### Added
+
+- Wear OS tile: now-playing title/artist with prev/play-pause/next.
+- Lyrics translation toggle in the lyrics header (tap translates, long-
+  press cycles language; timestamps and sync are preserved).
 
 ### Changed
 
@@ -16,10 +22,11 @@ The current app and server are both **1.0.10** (`app/build.gradle.kts`,
   watch now sends the UC channel id directly (proto field 9, Room v8).
 - Search speculatively warms the dominant artist's page in the background,
   so opening that artist is usually a cache hit.
-
-## 1.0.9 - 2026-12-11
-
-### Changed
+- Now Playing page indicator shows only while the screen is touched.
+- Lyrics failures from connectivity show the calm Offline state (no raw
+  URL-bearing error text).
+- Settings: tapping a server profile now reliably fills the URL/key
+  fields (guarded-field focus sync fix).
 
 - Playback perf batch 1: first-chunk flush, 12s stall timeout,
   `expire=`-aware stream TTL, probe/yield cuts for background work.

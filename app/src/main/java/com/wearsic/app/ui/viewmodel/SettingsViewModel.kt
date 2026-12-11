@@ -86,6 +86,23 @@ class SettingsViewModel(application: Application) : AndroidViewModel(application
     val searchSuggestionsEnabled: StateFlow<Boolean> = preferencesRepository.searchSuggestionsEnabledFlow
         .stateIn(viewModelScope, SharingStarted.WhileSubscribed(5000), true)
 
+    /** Equalizer sound mode (applied live by the media service). */
+    val equalizerMode: StateFlow<com.wearsic.app.media.audio.EqualizerMode> =
+        preferencesRepository.equalizerModeFlow
+            .stateIn(viewModelScope, SharingStarted.WhileSubscribed(5000), com.wearsic.app.media.audio.EqualizerMode.OFF)
+
+    fun setEqualizerMode(mode: com.wearsic.app.media.audio.EqualizerMode) {
+        viewModelScope.launch { preferencesRepository.setEqualizerMode(mode) }
+    }
+
+    /** EBU R128 loudness normalization toggle (per-track gain to −14 LUFS). */
+    val loudnessNormalization: StateFlow<Boolean> = preferencesRepository.loudnessNormalizationFlow
+        .stateIn(viewModelScope, SharingStarted.WhileSubscribed(5000), true)
+
+    fun setLoudnessNormalization(enabled: Boolean) {
+        viewModelScope.launch { preferencesRepository.setLoudnessNormalizationEnabled(enabled) }
+    }
+
     /** Spatial-effect toggle + turn duration (mirrored into the audio thread). */
     val spatialEnabled: StateFlow<Boolean> = preferencesRepository.spatialEnabledFlow
         .onEach { com.wearsic.app.media.audio.SpatialEffectSettings.enabled = it }

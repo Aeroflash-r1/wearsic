@@ -30,8 +30,10 @@ class MainActivity : ComponentActivity() {
         /** Intent extra attached by the media notification's session activity. */
         const val EXTRA_OPEN_PLAYER = "com.wearsic.app.extra.OPEN_PLAYER"
 
-        @Volatile
-        var pendingTileAction: String? = null
+        /** Observable so a tile tap landing while the app is already in the
+         *  foreground (onNewIntent) is consumed immediately, not only on
+         *  the next cold start. */
+        val pendingTileAction = mutableStateOf<String?>(null)
 
         /**
          * Set when the app is opened from the media notification. The nav
@@ -39,6 +41,13 @@ class MainActivity : ComponentActivity() {
          * instead of the library home screen; it resets itself once consumed.
          */
         val openPlayerRequest = mutableStateOf(false)
+
+        /**
+         * Pairing payload from a `wearsic://setup?url=…&key=…` deep link
+         * (url, key). Observable like [openPlayerRequest]: the nav host
+         * saves both into Settings and lands there so the fill is visible.
+         */
+        val pendingSetup = mutableStateOf<Pair<String, String>?>(null)
     }
 
     private val notificationPermissionLauncher = registerForActivityResult(
@@ -104,11 +113,38 @@ class MainActivity : ComponentActivity() {
     private fun handleOpenIntent(intent: Intent?) {
         val action = intent?.getStringExtra("tile_action")
         if (!action.isNullOrBlank()) {
-            pendingTileAction = action
+            pendingTileAction.value = action
         }
         // Tapping the media notification must land on the player, not home.
         if (intent?.getBooleanExtra(EXTRA_OPEN_PLAYER, false) == true) {
             openPlayerRequest.value = true
         }
+        // Pairing deep link (wearsic pair / setup page "Pair your watch").
+        parseSetupDeepLink(intent?.dataString)?.let { pendingSetup.value = it }
     }
+}
+
+/**
+ * Parses `wearsic://setup?url=<enc>&key=<enc>` into (url, key). Pure
+ * string work (no android Uri) so it unit-tests on the JVM. Both values
+ * are required; the URL must be http(s) — anything else is not a pairing
+ * link this build should act on.
+ */
+internal fun parseSetupDeepLink(data: String?): Pair<String, String>? {
+    if (data.isNullOrBlank() || !data.startsWith("wearsic://setup")) return null
+    val query = data.substringAfter('?', "")
+    if (query.isEmpty()) return null
+    val params = query.split('&').mapNotNull { part ->
+        val eq = part.indexOf('=')
+        if (eq <= 0) null else {
+            val k = runCatching { java.net.URLDecoder.decode(part.substring(0, eq), "UTF-8") }.getOrNull()
+            val v = runCatching { java.net.URLDecoder.decode(part.substring(eq + 1), "UTF-8") }.getOrNull()
+            if (k != null && v != null) k to v else null
+        }
+    }.toMap()
+    val url = params["url"]?.trim()?.trimEnd('/')?.takeIf {
+        it.startsWith("http://") || it.startsWith("https://")
+    } ?: return null
+    val key = params["key"]?.trim()?.takeIf { it.isNotEmpty() } ?: return null
+    return url to key
 }

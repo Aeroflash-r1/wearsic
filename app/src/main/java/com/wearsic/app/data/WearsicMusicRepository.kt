@@ -396,6 +396,23 @@ class WearsicMusicRepository(
         ).map { it?.toDomainAlbum() }
     }
 
+    /** Line-preserving translation of lyric display lines (same count back). */
+    suspend fun translateLyrics(lines: List<String>, targetLang: String): Result<List<String>> {
+        val currentUrl = getServerUrl()
+        return httpApiClient.translateLyrics(
+            currentUrl,
+            com.wearsic.app.network.model.LyricsTranslateRequestDto(
+                lines = lines,
+                sourceLang = "auto",
+                targetLang = targetLang,
+            ),
+        ).map { it.lines }
+    }
+
+    /** Stored EBU R128 gain (dB) for a track; null while unmeasured. */
+    suspend fun getLoudnessGain(videoId: String): Result<Double?> =
+        httpApiClient.getLoudnessGain(getServerUrl(), videoId)
+
     /** Lyrics for a track (synced or plain); unavailable is not an error. */
     suspend fun fetchLyrics(track: Track): Result<Lyrics> {
         val currentUrl = getServerUrl()

@@ -66,6 +66,15 @@ class WearsicPreferencesRepository(private val context: Context) {
          * "eightd_enabled" name so existing installs keep their setting.)
          */
         val KEY_SPATIAL_ENABLED = booleanPreferencesKey("eightd_enabled")
+        /** Equalizer sound mode ([com.wearsic.app.media.audio.EqualizerMode] name). */
+        val KEY_EQUALIZER_MODE = stringPreferencesKey("equalizer_mode")
+        /**
+         * EBU R128 loudness normalization (per-track gain to −14 LUFS).
+         * On by default: song-to-song level jumps are the #1 loudness
+         * complaint in streaming, and the gain is ceiling-limited
+         * server-side so it can never clip.
+         */
+        val KEY_LOUDNESS_NORMALIZATION = booleanPreferencesKey("loudness_normalization_enabled")
         /** Milliseconds per full turn (2000..30000). */
         val KEY_SPATIAL_ROTATION_MS = intPreferencesKey("eightd_rotation_ms")
         /**
@@ -290,6 +299,24 @@ class WearsicPreferencesRepository(private val context: Context) {
         editPreferences { preferences ->
             preferences[KEY_SEARCH_SUGGESTIONS_ENABLED] = enabled
         }
+    }
+
+    val equalizerModeFlow: Flow<com.wearsic.app.media.audio.EqualizerMode> = context.dataStore.data
+        .catch { emit(emptyPreferences()) }
+        .map { preferences ->
+            com.wearsic.app.media.audio.EqualizerMode.fromStored(preferences[KEY_EQUALIZER_MODE])
+        }
+
+    suspend fun setEqualizerMode(mode: com.wearsic.app.media.audio.EqualizerMode) {
+        editPreferences { preferences -> preferences[KEY_EQUALIZER_MODE] = mode.name }
+    }
+
+    val loudnessNormalizationFlow: Flow<Boolean> = context.dataStore.data
+        .catch { emit(emptyPreferences()) }
+        .map { preferences -> preferences[KEY_LOUDNESS_NORMALIZATION] ?: true }
+
+    suspend fun setLoudnessNormalizationEnabled(enabled: Boolean) {
+        editPreferences { preferences -> preferences[KEY_LOUDNESS_NORMALIZATION] = enabled }
     }
 
     val spatialEnabledFlow: Flow<Boolean> = context.dataStore.data

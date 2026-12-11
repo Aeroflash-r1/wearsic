@@ -134,6 +134,20 @@ class Database(val dbPath: String) : StreamTargetPersistence {
                 // per-URL transfer budget on this network". Losing them on a
                 // restart sent the next resolve straight back into the URL
                 // family that had just refused.
+                // Loudness measurements (EBU R128 via ffmpeg loudnorm): one
+                // row per video, computed once in the background and reused
+                // forever, so per-track gain is a single indexed read.
+                st.execute(
+                    """
+                    CREATE TABLE IF NOT EXISTS loudness_measurements (
+                        video_id        TEXT PRIMARY KEY,
+                        integrated_lufs REAL NOT NULL,
+                        true_peak_db    REAL NOT NULL,
+                        gain_db         REAL NOT NULL,
+                        measured_at     INTEGER NOT NULL
+                    )
+                    """.trimIndent()
+                )
                 st.execute(
                     """
                     CREATE TABLE IF NOT EXISTS stream_marks (
@@ -471,6 +485,53 @@ class Database(val dbPath: String) : StreamTargetPersistence {
     }
 
     // ---------------- Stream target / throttle-mark persistence ----------------
+
+    // ---------------- Loudness measurements ----------------
+
+    fun getLoudness(videoId: String): LoudnessEntry? = synchronized(lock) {
+        val ps = stmt(
+            "SELECT integrated_lufs, true_peak_db, gain_db, measured_at " +
+                "FROM loudness_measurements WHERE video_id = ?"
+        )
+        ps.setString(1, videoId)
+        ps.executeQuery().use { rs ->
+            if (!rs.next()) return@synchronized null
+            LoudnessEntry(
+                integratedLufs = rs.getDouble(1),
+                truePeakDb = rs.getDouble(2),
+                gainDb = rs.getDouble(3),
+                measuredAtMillis = rs.getLong(4),
+            )
+        }
+    }
+
+    fun putLoudness(videoId: String, entry: LoudnessEntry) = synchronized(lock) {
+        conn.prepareStatement(
+            """
+            INSERT INTO loudness_measurements
+                (video_id, integrated_lufs, true_peak_db, gain_db, measured_at)
+            VALUES (?, ?, ?, ?, ?)
+            ON CONFLICT(video_id) DO UPDATE SET
+                integrated_lufs = excluded.integrated_lufs,
+                true_peak_db = excluded.true_peak_db,
+                gain_db = excluded.gain_db,
+                measured_at = excluded.measured_at
+            """.trimIndent()
+        ).use { ps ->
+            ps.setString(1, videoId)
+            ps.setDouble(2, entry.integratedLufs)
+            ps.setDouble(3, entry.truePeakDb)
+            ps.setDouble(4, entry.gainDb)
+            ps.setLong(5, entry.measuredAtMillis)
+            ps.executeUpdate()
+        }
+        // Bounded growth: measurements are one row per distinct song ever
+        // played; cap at a generous library size, oldest measured first out.
+        conn.prepareStatement(
+            "DELETE FROM loudness_measurements WHERE video_id NOT IN " +
+                "(SELECT video_id FROM loudness_measurements ORDER BY measured_at DESC LIMIT 4096)"
+        ).use { it.executeUpdate() }
+    }
 
     override fun getStreamTarget(videoId: String): CachedStreamTarget? = synchronized(lock) {
         // Reused statement: close the ResultSet, never the statement itself.

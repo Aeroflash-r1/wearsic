@@ -1,0 +1,9 @@
+.git
+.github
+.gradle
+app/build
+wearsic-server/build
+build
+**/*.db
+*.jks
+*-minified.apk

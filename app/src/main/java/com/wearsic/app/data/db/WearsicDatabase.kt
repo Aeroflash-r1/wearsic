@@ -13,8 +13,9 @@ import androidx.sqlite.db.SupportSQLiteDatabase
         WearsicRecentTrackEntity::class,
         WearsicFavoriteTrackEntity::class,
         WearsicLyricsEntity::class,
+        PlayEventEntity::class,
     ],
-    version = 8,
+    version = 9,
     exportSchema = true,
 )
 abstract class WearsicDatabase : RoomDatabase() {
@@ -26,6 +27,8 @@ abstract class WearsicDatabase : RoomDatabase() {
     abstract fun favoriteDao(): FavoriteDao
 
     abstract fun lyricsDao(): LyricsDao
+
+    abstract fun playEventDao(): PlayEventDao
 
     companion object {
         @Volatile
@@ -116,6 +119,25 @@ abstract class WearsicDatabase : RoomDatabase() {
             }
         }
 
+        // Play history for the Statistics screen (weekly digest, top
+        // artists). Starts empty; history accumulates from here.
+        internal val MIGRATION_8_9 = object : Migration(8, 9) {
+            override fun migrate(db: SupportSQLiteDatabase) {
+                db.execSQL(
+                    "CREATE TABLE IF NOT EXISTS play_events (" +
+                        "id INTEGER PRIMARY KEY AUTOINCREMENT NOT NULL, " +
+                        "trackId TEXT NOT NULL, " +
+                        "title TEXT NOT NULL, " +
+                        "artist TEXT NOT NULL, " +
+                        "durationMs INTEGER NOT NULL, " +
+                        "playedAt INTEGER NOT NULL)"
+                )
+                db.execSQL(
+                    "CREATE INDEX IF NOT EXISTS index_play_events_playedAt ON play_events(playedAt)"
+                )
+            }
+        }
+
         fun getInstance(context: Context): WearsicDatabase {
             return INSTANCE ?: synchronized(this) {
                 INSTANCE ?: Room.databaseBuilder(
@@ -131,6 +153,7 @@ abstract class WearsicDatabase : RoomDatabase() {
                         MIGRATION_5_6,
                         MIGRATION_6_7,
                         MIGRATION_7_8,
+                        MIGRATION_8_9,
                     )
                     // Safety net: a future schema change that ships without a
                     // migration (or a DB created by a package-rename build)

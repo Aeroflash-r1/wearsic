@@ -6,6 +6,7 @@ import com.wearsic.app.model.InvalidUrlError
 import com.wearsic.app.model.ServerUrlNotConfiguredError
 import com.wearsic.app.model.TimeoutError
 import com.wearsic.app.model.UnknownError
+import com.wearsic.app.model.toWearsicError
 import com.wearsic.app.model.WearsicError
 import com.wearsic.app.network.model.AiPlaylistRequestDto
 import com.wearsic.app.network.model.AiPlaylistResponseDto
@@ -31,6 +32,9 @@ import com.wearsic.app.network.model.AccountShelfDto
 import com.wearsic.app.network.model.AccountStatusDto
 import com.wearsic.app.network.model.FavoritesResponseDto
 import com.wearsic.app.network.model.LyricsResponseDto
+import com.wearsic.app.network.model.LoudnessGainDto
+import com.wearsic.app.network.model.LyricsTranslateRequestDto
+import com.wearsic.app.network.model.LyricsTranslateResponseDto
 import com.wearsic.app.network.model.MoodRequestDto
 import com.wearsic.app.network.model.MoodResponseDto
 import com.wearsic.app.network.model.PlaylistDto
@@ -1172,7 +1176,89 @@ class WearsicHttpApiClient(
                     Result.success(dto)
                 }
             } catch (e: Exception) {
-                Result.failure(UnknownError(e.message ?: "Could not load lyrics", e))
+                // Connectivity failures classify as NetworkError (displayed
+                // as a calm "Offline") instead of leaking OkHttp's raw
+                // URL-bearing message into the lyrics screen.
+                Result.failure(e.toWearsicError())
+            }
+        }
+
+    override suspend fun translateLyrics(
+        baseUrl: String,
+        request: LyricsTranslateRequestDto,
+    ): Result<LyricsTranslateResponseDto> =
+        withContext(Dispatchers.IO) {
+            val urlValidation = validateBaseUrl(baseUrl)
+            if (urlValidation.isFailure) {
+                val error = urlValidation.exceptionOrNull() as? WearsicError
+                return@withContext Result.failure(error ?: InvalidUrlError(baseUrl))
+            }
+            val sanitizedUrl = urlValidation.getOrThrow()
+            try {
+                val body = Json.encodeToString(
+                    kotlinx.serialization.serializer<LyricsTranslateRequestDto>(),
+                    request,
+                ).toRequestBody(JSON_MEDIA_TYPE)
+                val httpRequest = Request.Builder()
+                    .url("$sanitizedUrl/api/lyrics/translate")
+                    .post(body)
+                    .build()
+                runInterruptible { client.newCall(httpRequest).execute() }.use { response ->
+                    if (!response.isSuccessful) {
+                        return@use Result.failure(
+                            HttpError("$sanitizedUrl/api/lyrics/translate", response.code, "Server error: HTTP ${response.code}")
+                        )
+                    }
+                    val bodyString = response.body?.string() ?: "{}"
+                    try {
+                        Result.success(json.decodeFromString<LyricsTranslateResponseDto>(bodyString))
+                    } catch (e: Exception) {
+                        logDecodeFailure(e)
+                        Result.failure(UnknownError("Translation failed", e))
+                    }
+                }
+            } catch (e: Exception) {
+                Result.failure(e.toWearsicError())
+            }
+        }
+
+    override suspend fun getLoudnessGain(baseUrl: String, videoId: String): Result<Double?> =
+        withContext(Dispatchers.IO) {
+            val urlValidation = validateBaseUrl(baseUrl)
+            if (urlValidation.isFailure) {
+                val error = urlValidation.exceptionOrNull() as? WearsicError
+                return@withContext Result.failure(error ?: InvalidUrlError(baseUrl))
+            }
+            val sanitizedUrl = urlValidation.getOrThrow()
+            if (videoId.isBlank()) return@withContext Result.success(null)
+            try {
+                val httpRequest = Request.Builder()
+                    .url("$sanitizedUrl/api/loudness/$videoId")
+                    .get()
+                    .build()
+                runInterruptible { client.newCall(httpRequest).execute() }.use { response ->
+                    when (response.code) {
+                        // 404 = not measured yet (server is measuring in the
+                        // background): a normal, gain-less answer.
+                        404 -> Result.success(null)
+                        else -> {
+                            if (!response.isSuccessful) {
+                                return@use Result.failure(
+                                    HttpError("$sanitizedUrl/api/loudness/$videoId", response.code, "Server error: HTTP ${response.code}")
+                                )
+                            }
+                            val bodyString = response.body?.string() ?: "{}"
+                            try {
+                                Result.success(json.decodeFromString<LoudnessGainDto>(bodyString).gainDb)
+                            } catch (e: Exception) {
+                                logDecodeFailure(e)
+                                Result.failure(UnknownError("Loudness failed", e))
+                            }
+                        }
+                    }
+                }
+            } catch (e: Exception) {
+                Result.failure(e.toWearsicError())
             }
         }
 

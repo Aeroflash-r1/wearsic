@@ -163,6 +163,19 @@ data class ReadyResponse(
     val engineVersion: String = ServerVersion.VERSION,
 )
 
+/**
+ * `GET /setup/status` — booleans only (which wizard steps are done), safe
+ * to answer without the API key like /ready's liveness form. Never
+ * carries the key or cookie values.
+ */
+@Serializable
+data class SetupStatusResponse(
+    val version: String = ServerVersion.VERSION,
+    val apiKeyConfigured: Boolean = false,
+    val cookieConfigured: Boolean = false,
+    val transcoderAvailable: Boolean = false,
+)
+
 @Serializable
 data class HealthResponse(
     val status: String = "ok",

@@ -12,6 +12,8 @@ import com.wearsic.app.network.model.AccountRateResponseDto
 import com.wearsic.app.network.model.AccountShelfDto
 import com.wearsic.app.network.model.HistoryAckDto
 import com.wearsic.app.network.model.LyricsResponseDto
+import com.wearsic.app.network.model.LyricsTranslateRequestDto
+import com.wearsic.app.network.model.LyricsTranslateResponseDto
 import com.wearsic.app.network.model.PlaylistDto
 import com.wearsic.app.network.model.PlaylistWithTracksDto
 import com.wearsic.app.network.model.ReadyResponseDto
@@ -146,6 +148,23 @@ interface WearsicApiClient {
         artist: String,
         durationMs: Long,
     ): Result<LyricsResponseDto>
+
+    /**
+     * POST /api/lyrics/translate — line-preserving translation of display
+     * lines (same count/order back). Older servers 404 here; callers treat
+     * any failure as "keep the originals".
+     */
+    suspend fun translateLyrics(
+        baseUrl: String,
+        request: LyricsTranslateRequestDto,
+    ): Result<LyricsTranslateResponseDto>
+
+    /**
+     * GET /api/loudness/{videoId} — stored EBU R128 gain for a track.
+     * Success(null) while the server measures in the background (404).
+     */
+    suspend fun getLoudnessGain(baseUrl: String, videoId: String): Result<Double?>
+
     suspend fun getPlaylistByUrl(baseUrl: String, url: String): Result<PlaylistWithTracksDto>
 
     // Server-side playlists

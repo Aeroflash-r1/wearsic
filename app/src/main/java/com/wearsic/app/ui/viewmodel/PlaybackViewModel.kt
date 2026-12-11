@@ -3,15 +3,27 @@ package com.wearsic.app.ui.viewmodel
 import android.app.Application
 import androidx.lifecycle.AndroidViewModel
 import androidx.lifecycle.viewModelScope
+import com.wearsic.app.di.AppContainer
 import com.wearsic.app.media.WearsicPlaybackController
+import com.wearsic.app.media.audio.EqualizerManager
 import com.wearsic.app.model.PlaybackUiState
 import com.wearsic.app.model.Track
+import com.wearsic.app.tile.TilePlaybackStore
+import com.wearsic.app.tile.WearsicTileService
+import kotlinx.coroutines.ExperimentalCoroutinesApi
 import kotlinx.coroutines.flow.StateFlow
+import kotlinx.coroutines.flow.combine
+import kotlinx.coroutines.flow.distinctUntilChanged
+import kotlinx.coroutines.flow.flatMapLatest
+import kotlinx.coroutines.flow.flowOf
+import kotlinx.coroutines.flow.map
+import kotlinx.coroutines.launch
 
 /**
  * ViewModel responsible for playback state and control.
  * Handles all player operations: play, pause, skip, seek, shuffle, repeat, volume.
  */
+@OptIn(ExperimentalCoroutinesApi::class)
 class PlaybackViewModel(application: Application) : AndroidViewModel(application) {
 
     private val playbackController = WearsicPlaybackController(
@@ -20,6 +32,59 @@ class PlaybackViewModel(application: Application) : AndroidViewModel(application
     )
 
     val uiState: StateFlow<PlaybackUiState> = playbackController.uiState
+
+    init {
+        // Feed the Wear OS tile. Position ticks alone never refresh it —
+        // only track/play-state identity changes ask the system to
+        // re-render (TilePlaybackStore.update reports exactly that).
+        viewModelScope.launch {
+            uiState.collect { state ->
+                val track = state.currentTrack
+                val changed = TilePlaybackStore.update(
+                    title = track.title,
+                    artist = track.artist,
+                    isPlaying = state.isPlaying,
+                    hasTrack = track.id.isNotBlank(),
+                    progressFraction = if (state.durationMs > 0) {
+                        state.currentPositionMs.toFloat() / state.durationMs
+                    } else {
+                        0f
+                    },
+                )
+                if (changed) {
+                    WearsicTileService.requestRefresh(getApplication())
+                }
+            }
+        }
+
+        // Loudness normalization: per-track EBU R128 gain from the server
+        // (measured once, cached there), applied via LoudnessEnhancer.
+        // flatMapLatest cancels the previous track's fetch when the track
+        // or the toggle changes, so a stale gain can never land on the
+        // wrong song. Unmeasured tracks (null) simply play at unity gain
+        // this once; the server measures in the background for next time.
+        val container = (application as? com.wearsic.app.WearsicApp)?.container
+            ?: AppContainer(application)
+        viewModelScope.launch {
+            combine(
+                uiState.map { it.currentTrack.id }.distinctUntilChanged(),
+                container.preferencesRepository.loudnessNormalizationFlow,
+            ) { trackId, enabled -> trackId to enabled }
+                .flatMapLatest { (trackId, enabled) ->
+                    if (!enabled || trackId.isBlank()) {
+                        flowOf<Pair<Boolean, Double?>>(enabled to null)
+                    } else {
+                        kotlinx.coroutines.flow.flow {
+                            val gain = container.musicRepository.getLoudnessGain(trackId).getOrNull()
+                            emit(enabled to gain)
+                        }
+                    }
+                }
+                .collect { (enabled, gain) ->
+                    EqualizerManager.setLoudnessNormalization(enabled = enabled, gainDb = gain)
+                }
+        }
+    }
 
     // ============================================================================
     // Playback Control

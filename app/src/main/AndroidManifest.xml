@@ -55,6 +55,22 @@
             </intent-filter>
         </service>
 
+        <!-- Wear OS tile: now-playing + transport at a glance. Rendered on
+             system request from TilePlaybackStore snapshots; buttons open
+             MainActivity with the tile_action extra the player consumes. -->
+        <service
+            android:name=".tile.WearsicTileService"
+            android:exported="true"
+            android:label="@string/tile_label"
+            android:permission="com.google.android.wearable.permission.BIND_TILE_SERVICE">
+            <intent-filter>
+                <action android:name="androidx.wear.tiles.action.BIND_TILE_SERVICE" />
+            </intent-filter>
+            <meta-data
+                android:name="android.service.tile_preview"
+                android:resource="@mipmap/ic_launcher" />
+        </service>
+
         <activity
             android:name=".MainActivity"
             android:exported="true"
@@ -65,6 +81,18 @@
                 <action android:name="android.intent.action.MAIN" />
 
                 <category android:name="android.intent.category.LAUNCHER" />
+            </intent-filter>
+            <!-- Pairing deep link: wearsic://setup?url=<server>&key=<key>
+                 fills Settings automatically (see MainActivity). -->
+            <intent-filter>
+                <action android:name="android.intent.action.VIEW" />
+
+                <category android:name="android.intent.category.DEFAULT" />
+                <category android:name="android.intent.category.BROWSABLE" />
+
+                <data
+                    android:scheme="wearsic"
+                    android:host="setup" />
             </intent-filter>
         </activity>
 

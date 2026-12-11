@@ -35,6 +35,8 @@ import androidx.compose.material.icons.rounded.Delete
 import androidx.compose.material.icons.rounded.AutoAwesome
 import androidx.compose.material.icons.rounded.Dns
 import androidx.compose.material.icons.rounded.DownloadDone
+import androidx.compose.material.icons.rounded.BarChart
+import androidx.compose.material.icons.rounded.GraphicEq
 import androidx.compose.material.icons.automirrored.rounded.KeyboardArrowRight
 import androidx.compose.material.icons.rounded.MonitorHeart
 import androidx.compose.material.icons.rounded.Headphones
@@ -66,6 +68,7 @@ import androidx.compose.ui.graphics.luminance
 import androidx.compose.ui.graphics.toArgb
 import androidx.compose.ui.graphics.vector.ImageVector
 import androidx.compose.ui.platform.testTag
+import androidx.compose.ui.platform.LocalFocusManager
 import androidx.compose.ui.platform.LocalSoftwareKeyboardController
 import androidx.compose.ui.text.TextStyle
 import androidx.compose.ui.text.font.FontWeight
@@ -185,6 +188,12 @@ fun SettingsScreen(
     onSpatialToggled: (Boolean) -> Unit = {},
     spatialRotationMs: Int = 8000,
     onSpatialRotationChanged: (Int) -> Unit = {},
+    /** Opens the Statistics screen (plays / top artists / weekly digest). */
+    onOpenStats: () -> Unit = {},
+    /** Current equalizer sound mode (Equalizer screen entry subtitle). */
+    equalizerMode: com.wearsic.app.media.audio.EqualizerMode =
+        com.wearsic.app.media.audio.EqualizerMode.OFF,
+    onOpenEqualizer: () -> Unit = {},
     modifier: Modifier = Modifier
 ) {
     var showClearDownloadsConfirm by remember { mutableStateOf(false) }
@@ -197,6 +206,7 @@ fun SettingsScreen(
 
     val listState = rememberScalingLazyListState(initialCenterItemIndex = 0)
     val keyboardController = LocalSoftwareKeyboardController.current
+    val focusManager = LocalFocusManager.current
 
     // ── Editor state ─────────────────────────────────────────────────────
     // Both text fields below are persisted asynchronously (DataStore): the
@@ -940,6 +950,37 @@ fun SettingsScreen(
                 )
             }
 
+            // Statistics: plays, top artists, weekly digest.
+            item {
+                SettingsPillItem(
+                    title = "Statistics",
+                    subtitle = "Your week in music",
+                    icon = Icons.Rounded.BarChart,
+                    onClick = onOpenStats,
+                    testTag = "settings_stats"
+                )
+            }
+
+            // Equalizer + loudness: opens the sound-mode screen.
+            item {
+                SettingsPillItem(
+                    title = "Equalizer",
+                    subtitle = if (equalizerMode == com.wearsic.app.media.audio.EqualizerMode.OFF) {
+                        "Off · true original sound"
+                    } else {
+                        equalizerMode.title
+                    },
+                    icon = Icons.Rounded.GraphicEq,
+                    iconTint = if (equalizerMode != com.wearsic.app.media.audio.EqualizerMode.OFF) {
+                        LocalWearsicAccent.current
+                    } else {
+                        LocalFlagshipColors.current.textMuted
+                    },
+                    onClick = onOpenEqualizer,
+                    testTag = "settings_equalizer"
+                )
+            }
+
             if (spatialEnabled) {
                 // One row with the CURRENT value in the title: three tiny
                 // chips clipped their labels on the round face.
@@ -1047,7 +1088,18 @@ fun SettingsScreen(
                     ServerProfileRow(
                         profile = profile,
                         isActive = profile.url == serverUrl,
-                        onClick = { onApplyProfile(profile) },
+                        onClick = {
+                            // The guarded fields only adopt store values
+                            // while unfocused with no save in flight: without
+                            // this, tapping a profile while the URL field
+                            // still holds focus left the old text in place
+                            // ("clicking a profile doesn't fill the URL").
+                            urlField.pendingCommit = null
+                            keyField.pendingCommit = null
+                            focusManager.clearFocus()
+                            keyboardController?.hide()
+                            onApplyProfile(profile)
+                        },
                         onDelete = { profileToDelete = profile }
                     )
                 }
@@ -1602,24 +1654,25 @@ private class GuardedTextFieldState(initial: String) {
     var pendingCommit by mutableStateOf<String?>(null)
 }
 
+/**
+ * Whether an inbound store value may replace the editor text: only while
+ * unfocused, and only when no save of ours is still in flight (or this
+ * emission IS that save landing). Pure/callable from tests.
+ */
+internal fun guardedFieldShouldAdopt(pendingCommit: String?, external: String, focused: Boolean): Boolean =
+    !focused && (pendingCommit == null || external == pendingCommit)
+
 @Composable
 private fun rememberGuardedTextFieldState(external: String): GuardedTextFieldState {
     val state = remember { GuardedTextFieldState(external) }
 
-    LaunchedEffect(external, state.focused) {
-        if (!state.focused) {
-            val pending = state.pendingCommit
-            when {
-                // No save in flight: plain sync (covers the initial load and
-                // changes made by any other writer).
-                pending == null -> if (state.text != external) state.text = external
-                // Our own save round-tripped: consume it exactly once.
-                external == pending -> {
-                    state.pendingCommit = null
-                    if (state.text != external) state.text = external
-                }
-                // A save is still in flight: leave the editor text alone.
-            }
+    // pendingCommit is a key: when the safety valve below clears a stuck
+    // pending value, this effect re-runs and can finally adopt the store
+    // value instead of leaving the field frozen on the old text.
+    LaunchedEffect(external, state.focused, state.pendingCommit) {
+        if (guardedFieldShouldAdopt(state.pendingCommit, external, state.focused)) {
+            if (state.pendingCommit != null) state.pendingCommit = null
+            if (state.text != external) state.text = external
         }
     }
 

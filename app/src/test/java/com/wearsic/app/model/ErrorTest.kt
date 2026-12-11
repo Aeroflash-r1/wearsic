@@ -407,6 +407,25 @@ class ErrorTest {
     }
 
     @Test
+    fun `wrapped connectivity failure is offline and never leaks the url`() {
+        // The lyrics-screen bug: OkHttp's connect failure wrapped as
+        // UnknownError carried the server URL in its message and rendered
+        // as a raw error instead of the calm Offline state.
+        val wrapped = UnknownError(
+            "Failed to connect to /192.168.1.41:8080",
+            ConnectException("Failed to connect"),
+        )
+        assertTrue(wrapped.isOfflineFailure)
+        val converted = java.io.IOException("Failed to connect to /192.168.1.41:8080")
+            .initCause(ConnectException("Connection refused"))
+            .let { it.toWearsicError() }
+        assertTrue(converted is NetworkError)
+        assertEquals("Offline", converted.displayMessage("fallback"))
+        // A genuine non-network failure stays non-offline.
+        assertFalse(UnknownError("boom", IllegalStateException("x")).isOfflineFailure)
+    }
+
+    @Test
     fun `Generic Exception converts to UnknownError`() {
         val exception = Exception("Something went wrong")
         val error = exception.toWearsicError()

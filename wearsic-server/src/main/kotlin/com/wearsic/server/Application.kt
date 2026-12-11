@@ -681,6 +681,8 @@ fun Application.module(
     appUpdates: AppUpdateService? = null,
     crashReporter: CrashReporter? = null,
     lyricsService: LyricsService = LyricsService(LrclibProvider(HttpClient(CIO))),
+    lyricsTranslator: LyricsTranslator = LyricsTranslator(),
+    loudnessAnalyzer: LoudnessAnalyzer = LoudnessAnalyzer(),
     aiReRankerOverride: AiReRanker? = null,
     ytmusic: YTMusicService = YTMusicService(),
     accountService: YouTubeAccountService = YouTubeAccountService(),
@@ -877,6 +879,20 @@ fun Application.module(
                 return@get
             }
             call.respondBytes(html, ContentType.Text.Html)
+        }
+
+        // /setup/status — which wizard steps are done (booleans only, no
+        // secrets), so the setup page can light up its checklist without
+        // needing the API key entered first.
+        get("/setup/status") {
+            call.response.header(HttpHeaders.CacheControl, "no-store")
+            call.respond(
+                SetupStatusResponse(
+                    apiKeyConfigured = apiKey != null,
+                    cookieConfigured = YoutubeSession.hasCookie(),
+                    transcoderAvailable = transcoder.available,
+                )
+            )
         }
 
         // /diag — the same percentiles as /health plus the counters that
@@ -1212,6 +1228,7 @@ fun Application.module(
                 putAll(ytmusic.cacheHandles())
                 putAll(accountService.cacheHandles())
                 putAll(lyricsService.cacheHandles())
+                putAll(lyricsTranslator.cacheHandles())
                 putAll(searchOrchestrator.cacheHandles())
                 putAll((gateway as? YoutubeGateway)?.cacheHandles().orEmpty())
             }
@@ -1517,6 +1534,82 @@ fun Application.module(
                     return@get
                 }
                 call.respond(lyricsService.lyrics(LyricsQuery(videoId, title, artist, durationMs)))
+            }
+
+            // Line-preserving lyrics translation for the watch's translate
+            // toggle. Timestamps never cross the wire — only display text —
+            // so synced highlighting stays aligned on the watch.
+            post("/lyrics/translate") {
+                if (!call.checkRateLimited(metaLimiter, apiKey, "Too many translation requests; slow down and retry shortly")) {
+                    return@post
+                }
+                val req = call.receive<LyricsTranslateRequest>()
+                if (req.lines.isEmpty() || req.targetLang.isBlank()) {
+                    call.respond(HttpStatusCode.BadRequest, ErrorResponse("Missing lines or target language"))
+                    return@post
+                }
+                val translated = try {
+                    lyricsTranslator.translate(req.lines, req.sourceLang, req.targetLang)
+                } catch (e: IllegalArgumentException) {
+                    call.respond(HttpStatusCode.BadRequest, ErrorResponse(e.message ?: "Invalid translation request"))
+                    return@post
+                } catch (e: java.io.IOException) {
+                    call.respond(HttpStatusCode.BadGateway, ErrorResponse("Translation unavailable"))
+                    return@post
+                }
+                call.respond(LyricsTranslateResponse(lines = translated, targetLang = req.targetLang))
+            }
+
+            // EBU R128 loudness: stored measurement → gain for the watch's
+            // LoudnessEnhancer. Unknown tracks 404 while a background
+            // measurement runs (lean resolve + capped ffmpeg analysis,
+            // yielding to foreground playback); the next ask succeeds and
+            // the row is cached in SQLite forever.
+            get("/loudness/{videoId}") {
+                if (!call.checkRateLimited(metaLimiter, apiKey, "Too many loudness requests; slow down and retry shortly")) {
+                    return@get
+                }
+                val videoId = call.parameters["videoId"]!!
+                if (!YoutubeGateway.VIDEO_ID_RE.matches(videoId)) {
+                    call.respond(HttpStatusCode.BadRequest, ErrorResponse("Invalid video id"))
+                    return@get
+                }
+                val stored = dbCall { database.getLoudness(videoId) }
+                if (stored != null) {
+                    call.respond(
+                        LoudnessResponse(
+                            videoId = videoId,
+                            integratedLufs = stored.integratedLufs,
+                            truePeakDb = stored.truePeakDb,
+                            gainDb = stored.gainDb,
+                        )
+                    )
+                    return@get
+                }
+                backgroundScope.launch {
+                    runCatching {
+                        if (searchOrchestrator.foregroundDemand() > 0) return@runCatching
+                        val target = gateway.streamTarget(videoId, allowExtraction = false) ?: return@runCatching
+                        val measurement = loudnessAnalyzer.measure(target.url) ?: return@runCatching
+                        val gain = measurement.gainDb()
+                        dbCall {
+                            database.putLoudness(
+                                videoId,
+                                LoudnessEntry(
+                                    integratedLufs = measurement.integratedLufs,
+                                    truePeakDb = measurement.truePeakDb,
+                                    gainDb = gain,
+                                    measuredAtMillis = System.currentTimeMillis(),
+                                ),
+                            )
+                        }
+                        bootLog.info(
+                            "loudness {}: {} LUFS, TP {} dB, gain {} dB",
+                            videoId, measurement.integratedLufs, measurement.truePeakDb, gain,
+                        )
+                    }
+                }
+                call.respond(HttpStatusCode.NotFound, ErrorResponse("Loudness not measured yet"))
             }
 
             post("/recommendations") {

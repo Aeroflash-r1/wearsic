@@ -3,16 +3,19 @@
 <head>
 <meta charset="utf-8">
 <meta name="viewport" content="width=device-width, initial-scale=1">
-<title>Wearsic Account</title>
+<title>Set up Wearsic</title>
 <style>
-  :root { color-scheme: dark; --accent: #b8a6ff; --bg: #101014; --card: #1a1a22; --line: #2c2c38; --ok: #6ee7a8; --err: #ff8f9c; }
+  :root { color-scheme: dark; --accent: #b8a6ff; --bg: #101014; --card: #1a1a22; --line: #2c2c38; --ok: #6ee7a8; --err: #ff8f9c; --muted: #9a9aae; }
   * { box-sizing: border-box; }
   body { margin: 0; background: var(--bg); color: #ececf2; font: 15px/1.5 -apple-system, "Segoe UI", Roboto, sans-serif; padding: 20px; }
   .wrap { max-width: 560px; margin: 0 auto; }
   h1 { font-size: 22px; margin: 4px 0 2px; }
-  .sub { color: #9a9aae; margin: 0 0 18px; }
+  .sub { color: var(--muted); margin: 0 0 18px; }
   .card { background: var(--card); border: 1px solid var(--line); border-radius: 16px; padding: 16px; margin-bottom: 14px; }
-  label { display: block; font-size: 13px; color: #b6b6c8; margin: 0 0 6px; }
+  .card h2 { font-size: 16px; margin: 0 0 4px; display: flex; align-items: center; gap: 10px; }
+  .stepnum { width: 24px; height: 24px; border-radius: 50%; background: var(--accent); color: #14101f; font-size: 13px; font-weight: 800; display: inline-flex; align-items: center; justify-content: center; flex: none; }
+  .card.done { border-color: var(--ok); }
+  label { display: block; font-size: 13px; color: #b6b6c8; margin: 10px 0 6px; }
   input, textarea { width: 100%; background: #0c0c10; color: #ececf2; border: 1px solid var(--line); border-radius: 10px; padding: 10px 12px; font: inherit; }
   textarea { min-height: 96px; resize: vertical; font-family: ui-monospace, monospace; font-size: 12.5px; }
   .row { display: flex; gap: 10px; margin-top: 12px; }
@@ -20,31 +23,40 @@
   .primary { background: var(--accent); color: #14101f; }
   .ghost { background: transparent; color: #c9c9da; border: 1px solid var(--line); }
   .status { display: flex; align-items: center; gap: 10px; font-weight: 600; }
-  .dot { width: 10px; height: 10px; border-radius: 50%; background: #666; }
+  .dot { width: 10px; height: 10px; border-radius: 50%; background: #666; flex: none; }
   .dot.ok { background: var(--ok); } .dot.err { background: var(--err); }
-  .msg { margin-top: 8px; font-size: 13.5px; color: #9a9aae; white-space: pre-wrap; }
+  .msg { margin-top: 8px; font-size: 13.5px; color: var(--muted); white-space: pre-wrap; }
   .msg.ok { color: var(--ok); } .msg.err { color: var(--err); }
-  .hint { margin-top: 6px; font-size: 12.5px; color: #9a9aae; }
+  .hint { margin-top: 6px; font-size: 12.5px; color: var(--muted); }
   details { color: #b6b6c8; font-size: 13.5px; }
   summary { cursor: pointer; color: var(--accent); }
   code { background: #0c0c10; padding: 1px 5px; border-radius: 6px; font-size: 12.5px; }
   ol { padding-left: 20px; margin: 8px 0 0; }
+  .mono { font-family: ui-monospace, monospace; font-size: 12.5px; word-break: break-all; background: #0c0c10; border: 1px solid var(--line); border-radius: 10px; padding: 10px 12px; margin-top: 8px; }
 </style>
 </head>
 <body>
 <div class="wrap">
-  <h1>Wearsic Account</h1>
-  <p class="sub">Connect your YouTube Music account to the Wearsic server.</p>
+  <h1>Set up Wearsic</h1>
+  <p class="sub">Three quick steps — server key, your YouTube Music login, then pair the watch.</p>
 
-  <div class="card">
-    <label for="key">Server API key</label>
+  <!-- Step 1: server API key -->
+  <div class="card" id="card-key">
+    <h2><span class="stepnum">1</span> Server API key</h2>
+    <div class="hint">Every request between the watch and this server is protected by one shared key. Generate one here, then put it in the server's <code>.env</code> as <code>WEARSIC_API_KEY=&lt;key&gt;</code> and restart the server (Termux: <code>wearsic restart</code> · Docker: set it in the compose file and recreate).</div>
+    <label for="key">API key</label>
     <input id="key" type="password" autocomplete="off" placeholder="WEARSIC_API_KEY">
-    <div class="row"><button class="primary" id="check">Check status</button></div>
+    <div class="row">
+      <button class="primary" id="check">Check status</button>
+      <button class="ghost" id="generate">Generate a key</button>
+    </div>
     <div class="status" style="margin-top:14px"><span class="dot" id="dot"></span><span id="state">Not checked yet</span></div>
     <div class="msg" id="statusMsg"></div>
   </div>
 
-  <div class="card">
+  <!-- Step 2: YouTube Music cookie -->
+  <div class="card" id="card-cookie">
+    <h2><span class="stepnum">2</span> YouTube Music login</h2>
     <label for="cookie">YouTube Music cookie</label>
     <textarea id="cookie" placeholder="Paste the Cookie header, a full header block, a JSON export, or a Netscape cookies.txt"></textarea>
     <div class="hint">Accepted: a <code>Cookie</code> header, a full header block, a JSON export (Cookie-Editor / EditThisCookie) or a Netscape <code>cookies.txt</code>. It must contain your signed-in cookies (<code>SID</code>, <code>SAPISID</code>, …) - a visitor-only cookie is rejected.</div>
@@ -65,6 +77,20 @@
       Only the cookie is stored, and only on your server. It is never sent to the watch.
     </details>
   </div>
+
+  <!-- Step 3: pair the watch -->
+  <div class="card" id="card-pair">
+    <h2><span class="stepnum">3</span> Pair your watch</h2>
+    <div class="hint">Fastest: run <code>wearsic pair</code> on the server host — it sends the address + key to the watch over adb and opens this link there. Or open the link below on the watch, or type the values in Settings → Server URL / API key.</div>
+    <label>Server address</label>
+    <div class="mono" id="serverUrl">…</div>
+    <label>Pairing link</label>
+    <div class="mono" id="deepLink">Enter the API key above to build the link…</div>
+    <div class="row">
+      <button class="primary" id="copyLink">Copy pairing link</button>
+    </div>
+    <div class="msg" id="pairMsg"></div>
+  </div>
 </div>
 <script>
   const qs = new URLSearchParams(location.search);
@@ -72,12 +98,24 @@
   if (qs.get('key')) keyEl.value = qs.get('key');
   const dot = document.getElementById('dot'), state = document.getElementById('state'), statusMsg = document.getElementById('statusMsg');
   const saveMsg = document.getElementById('saveMsg');
+  const serverUrlEl = document.getElementById('serverUrl');
+  const deepLinkEl = document.getElementById('deepLink');
+  const pairMsg = document.getElementById('pairMsg');
+  serverUrlEl.textContent = location.origin;
   function headers() { return { 'X-Wearsic-Key': keyEl.value.trim(), 'Content-Type': 'application/json' }; }
+  function refreshDeepLink() {
+    const key = keyEl.value.trim();
+    if (!key) { deepLinkEl.textContent = 'Enter the API key above to build the link…'; return; }
+    deepLinkEl.textContent = 'wearsic://setup?url=' + encodeURIComponent(location.origin) + '&key=' + encodeURIComponent(key);
+  }
+  keyEl.addEventListener('input', refreshDeepLink);
+  refreshDeepLink();
   function showStatus(s) {
     dot.className = 'dot ' + (s.connected ? 'ok' : (s.error ? 'err' : ''));
     state.textContent = s.connected ? ('Connected as ' + (s.accountName || 'your account')) : (s.hasCookie ? 'Login expired' : 'Not connected');
     statusMsg.className = 'msg ' + (s.connected ? 'ok' : (s.error ? 'err' : ''));
     statusMsg.textContent = s.connected ? '' : (s.error || '');
+    document.getElementById('card-cookie').classList.toggle('done', !!s.connected);
   }
   async function check() {
     state.textContent = 'Checking…'; dot.className = 'dot';
@@ -89,6 +127,14 @@
     } catch (e) { dot.className = 'dot err'; state.textContent = 'Server unreachable'; statusMsg.className = 'msg err'; statusMsg.textContent = String(e.message || e); }
   }
   document.getElementById('check').onclick = check;
+  document.getElementById('generate').onclick = () => {
+    const bytes = new Uint8Array(32);
+    crypto.getRandomValues(bytes);
+    keyEl.value = Array.from(bytes, b => b.toString(16).padStart(2, '0')).join('');
+    refreshDeepLink();
+    statusMsg.className = 'msg';
+    statusMsg.textContent = 'Generated. Now put it in the server .env as WEARSIC_API_KEY (value above), restart the server, then Check status.';
+  };
   document.getElementById('save').onclick = async () => {
     saveMsg.className = 'msg'; saveMsg.textContent = 'Checking the cookie with YouTube Music…';
     try {
@@ -103,8 +149,25 @@
     try {
       await fetch('/api/account/cookie', { method: 'DELETE', headers: headers() });
       dot.className = 'dot'; state.textContent = 'Not connected'; statusMsg.textContent = ''; saveMsg.textContent = 'Login cleared.';
+      document.getElementById('card-cookie').classList.remove('done');
     } catch (e) { saveMsg.className = 'msg err'; saveMsg.textContent = String(e.message || e); }
   };
+  document.getElementById('copyLink').onclick = async () => {
+    try {
+      await navigator.clipboard.writeText(deepLinkEl.textContent);
+      pairMsg.className = 'msg ok'; pairMsg.textContent = 'Copied.';
+    } catch (e) { pairMsg.className = 'msg err'; pairMsg.textContent = 'Copy failed — select the link above and copy it manually.'; }
+  };
+  // Light up completed steps from the server's own booleans.
+  (async () => {
+    try {
+      const r = await fetch('/setup/status');
+      if (!r.ok) return;
+      const s = await r.json();
+      if (s.apiKeyConfigured) document.getElementById('card-key').classList.add('done');
+      if (s.cookieConfigured) document.getElementById('card-cookie').classList.add('done');
+    } catch (e) { /* server older than the wizard endpoint: steps just stay unlit */ }
+  })();
   if (keyEl.value) check();
 </script>
 </body>

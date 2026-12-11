@@ -8,7 +8,13 @@ data class Track(
     val artworkUrl: String? = null,
     val durationMs: Long = 0L,
     val mediaUri: String = "",
-    val isFavorite: Boolean = false
+    val isFavorite: Boolean = false,
+    /**
+     * `UC…` channel id of [artist] when the source row linked it (server
+     * proto field 9). Opening the artist then skips the server's
+     * name-resolution search. Null for older rows / local-only tracks.
+     */
+    val artistChannelId: String? = null
 )
 
 data class Album(

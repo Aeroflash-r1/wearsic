@@ -43,6 +43,13 @@ data class TrackDto(
     // Field 8 is RESERVED for the watch's legacy `album` alias (its TrackDto
     // carries both `album` and `albumName`; this server only ever sends
     // albumName). The next server-side TrackDto field must be number 9.
+    /**
+     * The `UC…` channel id the source row's artist links to, when known
+     * (search/playlist rows). Lets the watch open the artist page directly
+     * by channel id — no name-resolution search round trip on the server.
+     * Null on sources that do not carry the link (extractor rows).
+     */
+    @ProtoNumber(9) val artistChannelId: String? = null,
 )
 
 @Serializable

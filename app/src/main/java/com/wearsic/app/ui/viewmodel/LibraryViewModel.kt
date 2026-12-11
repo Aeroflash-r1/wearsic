@@ -745,7 +745,16 @@ class LibraryViewModel(application: Application) : AndroidViewModel(application)
             val groups = combined
                 .filter { it.artist.isNotBlank() }
                 .groupBy { it.artist.trim().lowercase() }
-                .map { (_, songs) -> ArtistGroup(name = songs.first().artist.trim(), songs = songs.sortedBy { it.title.lowercase() }) }
+                .map { (_, songs) ->
+                    val sorted = songs.sortedBy { it.title.lowercase() }
+                    ArtistGroup(
+                        name = songs.first().artist.trim(),
+                        songs = sorted,
+                        channelId = sorted.firstNotNullOfOrNull {
+                            it.artistChannelId?.takeIf { id -> id.startsWith("UC") }
+                        }
+                    )
+                }
                 .sortedBy { it.name.lowercase() }
             _artistsState.value = ArtistsUiState(artists = groups)
         }

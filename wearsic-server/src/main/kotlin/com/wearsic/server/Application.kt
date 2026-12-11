@@ -271,6 +271,26 @@ private suspend inline fun <reified T> ApplicationCall.respondNegotiated(
     }
 }
 
+/**
+ * The clearly-dominant uploader of a result page: at least two rows, at
+ * least a third of the page, strictly ahead of any other artist. This is
+ * the artist a follow-up "open artist" tap will almost certainly name —
+ * the speculative-warm trigger after search. Mixed pages (no dominant
+ * artist) return null and warm nothing.
+ */
+internal fun dominantArtistName(tracks: List<TrackDto>): String? {
+    if (tracks.size < 2) return null
+    val counts = tracks
+        .map { it.uploader.trim() }
+        .filter { it.isNotEmpty() && !it.equals("Unknown", ignoreCase = true) }
+        .groupingBy { it.lowercase() }
+        .eachCount()
+    val (key, count) = counts.maxByOrNull { it.value } ?: return null
+    if (count < 2 || count * 3 < tracks.size) return null
+    if (counts.values.count { it == count } > 1) return null
+    return tracks.firstOrNull { it.uploader.trim().lowercase() == key }?.uploader?.trim()
+}
+
 /** True when the client asked for the Protobuf form of a list payload. */
 private fun ApplicationCall.wantsProtobuf(): Boolean =
     request.header(HttpHeaders.Accept).orEmpty().contains(ProtobufContentType.toString())
@@ -1328,6 +1348,29 @@ fun Application.module(
                 // cache, not a cold extraction. Warms top-2 in the background
                 // (lean path, no mutex — cheap).
                 searchOrchestrator.prefetchVideoIds(tracks.take(3).map { it.videoId })
+                // Speculative artist warm: if one artist clearly owns this
+                // page and these very rows linked its channel, fetch that
+                // artist page in the background (yielding to foreground
+                // playback) so a follow-up "open artist" tap is a cache hit
+                // instead of a ~2s cold load. Keyed by channel id — the
+                // artist route canonicalizes name keys to the same id, so
+                // both open styles share this one load (single-flight).
+                dominantArtistName(tracks)?.let { artistName ->
+                    val channelId = ytmusic.cachedArtistChannelId(artistName)
+                    if (channelId != null) {
+                        backgroundScope.launch {
+                            kotlinx.coroutines.delay(600)
+                            if (searchOrchestrator.foregroundDemand() == 0) {
+                                bootLog.info("speculative artist warm: {}", artistName)
+                                runCatching {
+                                    artistCache.getOrLoadStale("$channelId|100", ARTIST_TTL_MS, backgroundScope) {
+                                        CachedArtist(accountService.artistPage(channelId, 100))
+                                    }
+                                }
+                            }
+                        }
+                    }
+                }
                 call.respondNegotiated(SearchResponse(tracks), SearchResponse.serializer())
             }
 
@@ -1942,9 +1985,17 @@ fun Application.module(
                 // resolve to the same real YouTube Music catalog. Cached for a
                 // few minutes: this is a multi-request upstream read.
                 val detail = LatencyMetrics.time("artist.total") {
+                    // Canonical cache key: a name with a known channel hint
+                    // keys by channel id, so it shares one entry (and the
+                    // speculative search warm) with direct UC opens.
+                    val cacheKeyId = if (accountService.looksLikeChannelId(id)) {
+                        id
+                    } else {
+                        ytmusic.cachedArtistChannelId(id) ?: id
+                    }
                     // Stale-while-revalidate: a re-open after the TTL answers
                     // instantly from the last page while it refreshes here.
-                    artistCache.getOrLoadStale("$id|$limit", ARTIST_TTL_MS, backgroundScope) {
+                    artistCache.getOrLoadStale("$cacheKeyId|$limit", ARTIST_TTL_MS, backgroundScope) {
                         CachedArtist(accountService.artistPageByRef(id, limit))
                     }.detail
                 }

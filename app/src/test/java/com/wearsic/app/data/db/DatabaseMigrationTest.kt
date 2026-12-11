@@ -19,7 +19,7 @@ import org.robolectric.annotation.Config
 /**
  * End-to-end migration-chain proof: a database file created with the v1
  * schema (the `downloads` table as it existed before the tracked
- * migrations accumulated columns) must upgrade through 1→2→…→7 with its
+ * migrations accumulated columns) must upgrade through 1→2→…→8 with its
  * rows intact, and Room's final schema validation must pass (no
  * destructive fallback is registered, so a schema mismatch would throw).
  *
@@ -85,12 +85,13 @@ class DatabaseMigrationTest {
                 WearsicDatabase.MIGRATION_4_5,
                 WearsicDatabase.MIGRATION_5_6,
                 WearsicDatabase.MIGRATION_6_7,
+                WearsicDatabase.MIGRATION_7_8,
             )
             .allowMainThreadQueries()
             .build()
 
     @Test
-    fun `v1 database migrates to v7 with the download row intact`() = runBlocking {
+    fun `v1 database migrates to v8 with the download row intact`() = runBlocking {
         dbFile = createV1Database()
         val db = openMigrated(dbFile)
 
@@ -108,7 +109,7 @@ class DatabaseMigrationTest {
             sqlite.query("PRAGMA user_version").use { cursor ->
                 if (cursor.moveToFirst()) version = cursor.getInt(0)
             }
-            assertEquals(7, version)
+            assertEquals(8, version)
 
             val tables = mutableSetOf<String>()
             sqlite.query(
@@ -125,7 +126,7 @@ class DatabaseMigrationTest {
     }
 
     @Test
-    fun `a fresh v7 database still creates cleanly`() = runBlocking {
+    fun `a fresh v8 database still creates cleanly`() = runBlocking {
         dbFile = File(context.cacheDir, "migration-fresh-${System.nanoTime()}.db")
         dbFile.delete()
         val db = openMigrated(dbFile)

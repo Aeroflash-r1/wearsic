@@ -42,7 +42,8 @@ interface RecentTrackDao {
     @Query(
         "UPDATE recent_tracks SET playCount = playCount + 1, " +
             "playedAt = :playedAt, title = :title, artist = :artist, album = :album, " +
-            "artworkUrl = :artworkUrl, durationMs = :durationMs, mediaUri = :mediaUri " +
+            "artworkUrl = :artworkUrl, durationMs = :durationMs, mediaUri = :mediaUri, " +
+            "artistChannelId = COALESCE(:artistChannelId, artistChannelId) " +
             "WHERE trackId = :trackId"
     )
     suspend fun bumpPlayCount(
@@ -53,7 +54,8 @@ interface RecentTrackDao {
         artworkUrl: String?,
         durationMs: Long,
         mediaUri: String,
-        playedAt: Long = System.currentTimeMillis()
+        playedAt: Long = System.currentTimeMillis(),
+        artistChannelId: String? = null
     ): Int
 
     /**

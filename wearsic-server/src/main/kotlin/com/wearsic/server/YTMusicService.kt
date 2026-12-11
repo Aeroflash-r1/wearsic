@@ -279,6 +279,7 @@ class YTMusicService(
         durationMs = track.durationMs ?: 0L,
         thumbnailUrl = track.thumbnailUrl,
         albumName = track.album?.takeIf { it.isNotBlank() },
+        artistChannelId = track.artistId?.takeIf { it.startsWith("UC") },
     )
 
     /**

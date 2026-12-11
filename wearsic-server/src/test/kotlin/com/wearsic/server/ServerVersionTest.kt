@@ -32,8 +32,12 @@ class ServerJsonContractTest {
         assertTrue(encoded.contains("\"uploader\":\"Crowded House\""), encoded)
         assertTrue(encoded.contains("\"durationMs\":225000"), encoded)
         assertTrue(encoded.contains("\"thumbnailUrl\":"), encoded)
-        assertFalse(encoded.contains("artist"), "client-facing artist field is named uploader")
+        assertFalse(encoded.contains("\"artist\":"), "client-facing artist field is named uploader")
         assertFalse(encoded.contains("id\":"), "client-facing id field is named videoId")
+        // Proto field 9: present (null when the source row had no channel link).
+        assertTrue(encoded.contains("\"artistChannelId\":null"), encoded)
+        val withChannel = json.encodeToString(track.copy(artistChannelId = "UC12345678901234567890"))
+        assertTrue(withChannel.contains("\"artistChannelId\":\"UC12345678901234567890\""), withChannel)
     }
 
     @Test

@@ -52,6 +52,7 @@ class WearsicFavoriteRepository(
                 artworkUrl = track.artworkUrl,
                 durationMs = track.durationMs,
                 mediaUri = track.mediaUri,
+                artistChannelId = track.artistChannelId,
             )
         )
         backupScope.launch {
@@ -93,6 +94,7 @@ class WearsicFavoriteRepository(
                     artworkUrl = track.artworkUrl,
                     durationMs = track.durationMs,
                     mediaUri = track.mediaUri,
+                    artistChannelId = track.artistChannelId,
                 )
             )
         }

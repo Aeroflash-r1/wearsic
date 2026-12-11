@@ -84,8 +84,10 @@ fun ArtistsScreen(
     /**
      * When connected, a saved-songs artist opens their REAL YouTube Music
      * catalog (portrait + every song) instead of the local download grouping.
+     * Receives (channelIdOrName, displayName): the UC id when any grouped
+     * song carried one (skips the server name-resolution search), else name.
      */
-    onOpenRealArtist: ((String) -> Unit)? = null,
+    onOpenRealArtist: ((String, String) -> Unit)? = null,
     /** Searches YouTube Music for a new artist (null hides the search bar). */
     onSearchArtist: ((String) -> Unit)? = null,
     modifier: Modifier = Modifier
@@ -254,7 +256,11 @@ fun ArtistsScreen(
                             .border(1.dp, LocalFlagshipColors.current.hairline, cardShape)
                             .wearsicClickable {
                                 val openReal = onOpenRealArtist
-                                if (openReal != null) openReal(artist.name) else selected = artist
+                                if (openReal != null) {
+                                    openReal(artist.channelId ?: artist.name, artist.name)
+                                } else {
+                                    selected = artist
+                                }
                             }
                             .padding(horizontal = 12.dp, vertical = 10.dp)
                             .testTag("artist_${artist.name}")

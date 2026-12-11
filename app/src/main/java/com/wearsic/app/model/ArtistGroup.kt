@@ -8,5 +8,8 @@ package com.wearsic.app.model
  */
 data class ArtistGroup(
     val name: String,
-    val songs: List<Track>
+    val songs: List<Track>,
+    /** UC channel id from any grouped song that carried one — opening the
+     *  real catalog by id skips the server's name-resolution search. */
+    val channelId: String? = null
 )

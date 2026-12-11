@@ -108,7 +108,8 @@ class WearsicDownloadRepository(
             progress = 0,
             fileSizeBytes = 0L,
             errorMessage = null,
-            autoCached = autoCached
+            autoCached = autoCached,
+            artistChannelId = track.artistChannelId
         )
         downloadDao.insertOrUpdate(entity)
     }

@@ -15,7 +15,9 @@ data class WearsicRecentTrackEntity(
     val mediaUri: String,
     val playedAt: Long = System.currentTimeMillis(),
     /** Cumulative handles (v1.9.49): every play bumps — powers "Most played". */
-    val playCount: Long = 1
+    val playCount: Long = 1,
+    /** UC channel id of the artist when known at play time (DB v8). */
+    val artistChannelId: String? = null
 ) {
     fun toDomainTrack(): Track {
         return Track(
@@ -25,7 +27,8 @@ data class WearsicRecentTrackEntity(
             album = album ?: "Unknown Album",
             durationMs = durationMs,
             mediaUri = mediaUri,
-            artworkUrl = artworkUrl
+            artworkUrl = artworkUrl,
+            artistChannelId = artistChannelId
         )
     }
 }

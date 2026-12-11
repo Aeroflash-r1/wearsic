@@ -1045,9 +1045,9 @@ fun WearsicApp(
                                         )
                                     },
                                     onOpenRealArtist = if (accountState.status?.connected == true) {
-                                        { name ->
+                                        { id, name ->
                                             navController.navigate(
-                                                Screen.ArtistDetail.createRoute(name, name)
+                                                Screen.ArtistDetail.createRoute(id, name)
                                             )
                                         }
                                     } else {

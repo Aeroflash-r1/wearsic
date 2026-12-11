@@ -20,6 +20,8 @@ data class WearsicFavoriteTrackEntity(
     /** The playable URI as known at favorite time (server stream URL). */
     val mediaUri: String,
     val addedAt: Long = System.currentTimeMillis(),
+    /** UC channel id of the artist when known at save time (DB v8). */
+    val artistChannelId: String? = null,
 ) {
     fun toDomainTrack(): Track = Track(
         id = trackId,
@@ -30,5 +32,6 @@ data class WearsicFavoriteTrackEntity(
         mediaUri = mediaUri,
         artworkUrl = artworkUrl,
         isFavorite = true,
+        artistChannelId = artistChannelId,
     )
 }

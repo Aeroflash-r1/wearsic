@@ -15,6 +15,7 @@ import kotlinx.serialization.protobuf.ProtoBuf
 import java.nio.file.Files
 import kotlin.test.Test
 import kotlin.test.assertEquals
+import kotlin.test.assertNull
 import kotlin.test.assertTrue
 
 /**
@@ -41,6 +42,7 @@ class ProtoPayloadTest {
             thumbnailUrl = null,
             albumName = "Whenever You Need Somebody",
             uploadAgeText = null,
+            artistChannelId = "UC12345678901234567890",
         ),
         TrackDto(
             videoId = "abc12345678",
@@ -90,6 +92,7 @@ class ProtoPayloadTest {
                         durationMs = t.durationMs,
                         thumbnailUrl = t.thumbnailUrl,
                         album = t.albumName,
+                        artistId = t.artistChannelId,
                     )
                 }
 
@@ -100,6 +103,7 @@ class ProtoPayloadTest {
                     durationMs = track.durationMs ?: 0L,
                     thumbnailUrl = track.thumbnailUrl,
                     albumName = track.album,
+                    artistChannelId = track.artistId,
                 )
             },
             youtube = gateway,
@@ -134,6 +138,11 @@ class ProtoPayloadTest {
             "Whenever You Need Somebody",
             decoded.results.first { it.videoId == "dQw4w9WgXcQ" }.albumName,
         )
+        assertEquals(
+            "UC12345678901234567890",
+            decoded.results.first { it.videoId == "dQw4w9WgXcQ" }.artistChannelId,
+        )
+        assertNull(decoded.results.first { it.videoId == "abc12345678" }.artistChannelId)
     }
 
     @Test

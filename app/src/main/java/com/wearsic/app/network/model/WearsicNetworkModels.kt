@@ -104,6 +104,9 @@ data class TrackDto(
     @SerialName("albumName") @ProtoNumber(6) val albumName: String? = null,
     @SerialName("thumbnailUrl") @ProtoNumber(5) val artworkUrl: String? = null,
     @ProtoNumber(4) val durationMs: Long = 0L,
+    // Proto field 9 (server Models.kt): the UC channel id this row's artist
+    // links to — lets "open artist" skip the server name-resolution search.
+    @ProtoNumber(9) val artistChannelId: String? = null,
     // Servers never send a streamUrl — the client synthesizes it from the
     // base URL + videoId. @Transient keeps it out of (de)serialization.
     @Transient val streamUrl: String = ""
@@ -117,7 +120,8 @@ data class TrackDto(
             artworkUrl = artworkUrl?.toHighResArtwork(),
             durationMs = durationMs,
             mediaUri = streamUrl,
-            isFavorite = false
+            isFavorite = false,
+            artistChannelId = artistChannelId
         )
     }
 

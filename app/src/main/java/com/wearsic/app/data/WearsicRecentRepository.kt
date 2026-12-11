@@ -37,7 +37,8 @@ class WearsicRecentRepository(
             artworkUrl = track.artworkUrl,
             durationMs = track.durationMs,
             mediaUri = track.mediaUri,
-            playedAt = playedAt
+            playedAt = playedAt,
+            artistChannelId = track.artistChannelId
         )
         if (bumped == 0) {
             recentTrackDao.upsert(
@@ -49,7 +50,8 @@ class WearsicRecentRepository(
                     artworkUrl = track.artworkUrl,
                     durationMs = track.durationMs,
                     mediaUri = track.mediaUri,
-                    playedAt = playedAt
+                    playedAt = playedAt,
+                    artistChannelId = track.artistChannelId
                 )
             )
         }

@@ -3,8 +3,19 @@
 Notable changes, newest first. The format is close to
 [Keep a Changelog](https://keepachangelog.com/).
 
-The current app and server are both **1.0.9** (`app/build.gradle.kts`,
+The current app and server are both **1.0.10** (`app/build.gradle.kts`,
 `ServerVersion.kt`).
+
+## 1.0.10 - 2026-12-11
+
+### Changed
+
+- Artist opens are faster end to end: lean playlist browse for albums,
+  SAPISIDHASH-authenticated lean resolves, prefetch-all warms, an
+  artists-filtered resolve search with search-row channel hints, and the
+  watch now sends the UC channel id directly (proto field 9, Room v8).
+- Search speculatively warms the dominant artist's page in the background,
+  so opening that artist is usually a cache hit.
 
 ## 1.0.9 - 2026-12-11
 

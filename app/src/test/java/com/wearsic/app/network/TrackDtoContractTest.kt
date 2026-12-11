@@ -49,6 +49,21 @@ class TrackDtoContractTest {
     }
 
     @Test
+    fun decodesArtistChannelIdAndCarriesItToDomain() {
+        // Proto/JSON field 9: the UC channel the row's artist links to.
+        // Opening the artist by this id skips the server resolve search.
+        val body = """
+            {"results":[
+              {"videoId":"fJ9rUzIMcZQ","title":"Bohemian Rhapsody","uploader":"Queen","durationMs":355000,"thumbnailUrl":null,"artistChannelId":"UCEPMVbUzImPl4p8k4LkGevA"}
+            ]}
+        """.trimIndent()
+
+        val dto = json.decodeFromString<SearchResultsResponseDto>(body)
+        assertEquals("UCEPMVbUzImPl4p8k4LkGevA", dto.results[0].artistChannelId)
+        assertEquals("UCEPMVbUzImPl4p8k4LkGevA", dto.results[0].toDomainTrack().artistChannelId)
+    }
+
+    @Test
     fun serializesPostBodyWithServerFieldNames() {
         val track = TrackDto(
             id = "NZ3Ck43m_ZY",

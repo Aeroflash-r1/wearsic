@@ -14,7 +14,7 @@ import androidx.sqlite.db.SupportSQLiteDatabase
         WearsicFavoriteTrackEntity::class,
         WearsicLyricsEntity::class,
     ],
-    version = 7,
+    version = 8,
     exportSchema = true,
 )
 abstract class WearsicDatabase : RoomDatabase() {
@@ -105,6 +105,17 @@ abstract class WearsicDatabase : RoomDatabase() {
             }
         }
 
+        // Artist channel ids (UC…): saved rows remember which channel their
+        // artist links to so "open artist" can skip the server's
+        // name-resolution search. Existing rows simply have none (null).
+        internal val MIGRATION_7_8 = object : Migration(7, 8) {
+            override fun migrate(db: SupportSQLiteDatabase) {
+                db.execSQL("ALTER TABLE recent_tracks ADD COLUMN artistChannelId TEXT")
+                db.execSQL("ALTER TABLE favorite_tracks ADD COLUMN artistChannelId TEXT")
+                db.execSQL("ALTER TABLE downloads ADD COLUMN artistChannelId TEXT")
+            }
+        }
+
         fun getInstance(context: Context): WearsicDatabase {
             return INSTANCE ?: synchronized(this) {
                 INSTANCE ?: Room.databaseBuilder(
@@ -119,6 +130,7 @@ abstract class WearsicDatabase : RoomDatabase() {
                         MIGRATION_4_5,
                         MIGRATION_5_6,
                         MIGRATION_6_7,
+                        MIGRATION_7_8,
                     )
                     // Safety net: a future schema change that ships without a
                     // migration (or a DB created by a package-rename build)

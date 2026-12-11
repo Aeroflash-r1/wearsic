@@ -38,7 +38,9 @@ data class WearsicDownloadEntity(
      * intent survives process death. Never set for MANUAL rows.
      */
     @ColumnInfo(defaultValue = "0")
-    val pendingDeletion: Boolean = false
+    val pendingDeletion: Boolean = false,
+    /** UC channel id of the artist when known at download time (DB v8). */
+    val artistChannelId: String? = null
     ) {
     fun toDomainTrack(): Track {
         return Track(
@@ -48,7 +50,8 @@ data class WearsicDownloadEntity(
             album = album ?: "Unknown Album",
             durationMs = durationMs,
             mediaUri = localFilePath,
-            artworkUrl = artworkUrl
+            artworkUrl = artworkUrl,
+            artistChannelId = artistChannelId
         )
     }
 

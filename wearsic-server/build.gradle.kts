@@ -24,6 +24,8 @@ version = {
 
 val ktorVersion = "3.6.2"
 val coroutinesVersion = "1.10.2"
+// 1.12.0 ships Kotlin-2.4 metadata (unreadable by this project's Kotlin
+// 2.2.10 toolchain) — it lands with the Kotlin 2.4 migration, not before.
 val serializationVersion = "1.11.0"
 
 dependencies {

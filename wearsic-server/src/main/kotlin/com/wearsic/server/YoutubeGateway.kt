@@ -29,6 +29,12 @@ import org.schabi.newpipe.extractor.downloader.Response
 import org.schabi.newpipe.extractor.Image
 import org.schabi.newpipe.extractor.playlist.PlaylistInfoItem
 import org.schabi.newpipe.extractor.services.youtube.extractors.YoutubeStreamExtractor
+import org.schabi.newpipe.extractor.exceptions.AccountTerminatedException
+import org.schabi.newpipe.extractor.exceptions.AgeRestrictedContentException
+import org.schabi.newpipe.extractor.exceptions.ContentNotAvailableException
+import org.schabi.newpipe.extractor.exceptions.GeographicRestrictionException
+import org.schabi.newpipe.extractor.exceptions.PaidContentException
+import org.schabi.newpipe.extractor.exceptions.PrivateContentException
 import org.schabi.newpipe.extractor.stream.AudioStream
 import org.schabi.newpipe.extractor.stream.StreamInfoItem
 import org.slf4j.LoggerFactory
@@ -88,6 +94,14 @@ class YoutubeGateway(
      * restart does not cold-start every song (see [StreamTargetPersistence]).
      */
     private val persistence: StreamTargetPersistence? = null,
+    /**
+     * Bitrate the format ranking aims at (kbps). Defaults from
+     * WEARSIC_AUDIO_BITRATE (32..192, else 128): on a constrained home
+     * uplink / tunnel (~0.3 MB/s measured) aiming at 64 kbps picks itag 139
+     * (~48 kbps AAC, ~60% fewer bytes per song) instead of itag 140, which
+     * is the difference between steady playback and constant rebuffering.
+     */
+    private val targetBitrateKbps: Int = defaultTargetBitrateKbps(),
 ) : YoutubeMetadataClient {
 
     private val logger = LoggerFactory.getLogger(YoutubeGateway::class.java)
@@ -142,6 +156,11 @@ class YoutubeGateway(
         //    uses far less battery than software-decoded Opus/Vorbis).
         //  - ~128 kbps is YouTube's standard AAC-LC tier (itag 140).
         private const val TARGET_AUDIO_BITRATE_KBPS = 128
+
+        /** WEARSIC_AUDIO_BITRATE (32..192 kbps) or the 128 kbps default. */
+        internal fun defaultTargetBitrateKbps(): Int =
+            System.getenv("WEARSIC_AUDIO_BITRATE")?.toIntOrNull()
+                ?.takeIf { it in 32..192 } ?: TARGET_AUDIO_BITRATE_KBPS
 
         // Fallback TTL when a resolved URL carries no `expire=` (or it has
         // already passed): long enough that replaying a song within the
@@ -1786,7 +1805,7 @@ fun orderByDominantArtist(tracks: List<TrackDto>): List<TrackDto> {
             compareBy(
                 { if (it.mimeType.contains("mp4", ignoreCase = true)) 0 else 1 },
                 {
-                    if (it.bitrateKbps > 0) kotlin.math.abs(it.bitrateKbps - TARGET_AUDIO_BITRATE_KBPS)
+                    if (it.bitrateKbps > 0) kotlin.math.abs(it.bitrateKbps - targetBitrateKbps)
                     else Int.MAX_VALUE
                 }
             )
@@ -1951,33 +1970,87 @@ fun orderByDominantArtist(tracks: List<TrackDto>): List<TrackDto> {
         val queuedAt = System.currentTimeMillis()
         return extractionSlots.withPermit {
             LatencyMetrics.record("resolve.extract.wait", System.currentTimeMillis() - queuedAt)
-            withContext(Dispatchers.IO) { resolveAudioStreamsWithFallback(videoId) }
+            withContext(Dispatchers.IO) {
+                // Mark the whole extraction as foreground playback work:
+                // NewPipeDownloader draws its HTTP slots from the reserved
+                // pool first, so a metadata scrape in flight cannot queue
+                // ahead of this tap's requests.
+                NewPipeConcurrency.foregroundContext.set(true)
+                try {
+                    resolveAudioStreamsWithFallback(videoId)
+                } finally {
+                    NewPipeConcurrency.foregroundContext.remove()
+                }
+            }
         }
     }
 
     private suspend fun resolveAudioStreamsWithFallback(videoId: String): List<AudioStream> {
         val mode = useIosClientMode
         val first = attemptExtraction(videoId, mode)
-        if (first.isNotEmpty()) return first
+        if (first.streams.isNotEmpty()) return first.streams
         // Nothing playable under the process-wide mode. Flip it ONCE
-        // (rate-limited) and retry. An extraction already running keeps the
-        // mode it started with, and nothing resets the flag afterwards, so the
-        // old set/reset interleaving cannot happen.
+        // (rate-limited) and retry — but ONLY when the failure looks like a
+        // client-mode mismatch. A second full fetchPage() costs 6-28s on a
+        // phone CPU; for network timeouts, login-required, or content-state
+        // failures (private/unavailable/age/geo) the other client answers
+        // identically, so flipping just burns the tap's budget (traces:
+        // two fetchPage runs back to back, 15.3s, and a 27.65s 404).
+        // An extraction already running keeps the mode it started with, and
+        // nothing resets the flag afterwards, so the old set/reset
+        // interleaving cannot happen.
+        if (!isModeMismatchFailure(first.error)) {
+            logger.info(
+                "Extraction for {} failed non-retryably ({}); not flipping client mode",
+                videoId, first.error?.message ?: "empty result",
+            )
+            return emptyList()
+        }
         if (!flipModeForRetry(mode)) return emptyList()
-        return attemptExtraction(videoId, !mode)
+        return attemptExtraction(videoId, !mode).streams
     }
 
-    private suspend fun attemptExtraction(videoId: String, useIos: Boolean): List<AudioStream> =
+    /** One extraction attempt: streams, or the failure that produced none. */
+    private class ExtractionAttempt(val streams: List<AudioStream>, val error: Throwable?)
+
+    private suspend fun attemptExtraction(videoId: String, useIos: Boolean): ExtractionAttempt =
         try {
-            resolveAudioStreams(videoId, useIosClient = useIos)
+            ExtractionAttempt(resolveAudioStreams(videoId, useIosClient = useIos), null)
         } catch (cancelled: CancellationException) {
             throw cancelled
         } catch (e: Exception) {
             logger.info(
                 "{} client failed for video {}: {}", if (useIos) "iOS" else "Default", videoId, e.message,
             )
-            emptyList()
+            ExtractionAttempt(emptyList(), e)
         }
+
+    /**
+     * True when [error] (null = the extractor parsed fine but yielded no
+     * playable audio) looks like a client-mode mismatch worth one retry
+     * under the other client identity. Network failures anywhere in the
+     * cause chain, login/bot-wall answers, and content-state failures are
+     * client-independent — the flip would just re-spend the same seconds.
+     */
+    internal fun isModeMismatchFailure(error: Throwable?): Boolean {
+        if (error == null) return true
+        val chain = generateSequence(error) { it.cause }
+        if (chain.any { it is java.io.IOException }) return false
+        val type = error
+        if (type is ContentNotAvailableException || type is PrivateContentException ||
+            type is AgeRestrictedContentException || type is GeographicRestrictionException ||
+            type is PaidContentException || type is AccountTerminatedException
+        ) {
+            return false
+        }
+        val message = error.message.orEmpty()
+        val clientIndependent = listOf(
+            "login required", "sign in to confirm", "not a bot",
+            "unplayable", "video unavailable", "video is unavailable", "private video",
+            "age-restricted", "age restricted", "not available in your country",
+        )
+        return clientIndependent.none { message.contains(it, ignoreCase = true) }
+    }
 
     /**
      * Switches the process-wide extraction client, at most once per
@@ -2021,7 +2094,7 @@ fun orderByDominantArtist(tracks: List<TrackDto>): List<TrackDto> {
             return ranked.sortedWith(
                 compareBy(
                     { if (it.format?.mimeType?.contains("mp4", ignoreCase = true) == true) 0 else 1 },
-                    { kotlin.math.abs(it.averageBitrate - TARGET_AUDIO_BITRATE_KBPS) },
+                    { kotlin.math.abs(it.averageBitrate - targetBitrateKbps) },
                 )
             )
         }

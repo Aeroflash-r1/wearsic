@@ -423,7 +423,7 @@ fun main() {
     }
     val healthMeter = ExtractionHealthMeter()
     val gateway = YoutubeGateway(
-        downloader = NewPipeDownloader(proxyClient),
+        downloader = NewPipeDownloader(NewPipeDownloader.buildClient()),
         healthMeter = healthMeter,
         // Durable target cache: a restart (engine update, reboot, lmkd kill)
         // must not cold-start every song in the library.
@@ -543,6 +543,16 @@ fun main() {
                 database.listFavorites().take(10).map { it.videoId }
             )
         }
+    }
+
+    // Boot warm for the extractor's JS challenge: the first real fetchPage()
+    // after a restart pays the player-script download + Rhino compile on the
+    // tap path (the 6-28s cold tail in the perf traces). One canary probe
+    // ~20s in compiles it in the background instead; the self-heal
+    // watchdog's own first check (60s) then reuses the warmed engine.
+    CoroutineScope(SupervisorJob() + Dispatchers.IO).launch {
+        delay(20_000)
+        runCatching { canary.maybeProbe(minIntervalMs = 0) }
     }
 
     // Ktor's CIO defaults are FRACTIONS OF THE CORE COUNT, which on a phone

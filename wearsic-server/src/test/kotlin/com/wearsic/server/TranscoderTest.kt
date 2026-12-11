@@ -312,6 +312,14 @@ class TranscoderTest {
     }
 
     @Test
+    fun `passthrough flag sends opus and ogg through untouched`() {
+        val transcoder = Transcoder(HttpClient(CIO), availability = false, passthroughOpus = true)
+        assertFalse(transcoder.needsTranscode("audio/webm"), "Opus/WebM passes through when the flag is on")
+        assertFalse(transcoder.needsTranscode("audio/ogg"), "Vorbis passes through when the flag is on")
+        assertFalse(transcoder.needsTranscode("audio/mp4"), "AAC still passes through")
+    }
+
+    @Test
     fun `upstream 4xx surfaces as 502 instead of garbage audio`() = runBlocking {
         val fake = fakeFfmpeg()
         val transcoder = Transcoder(HttpClient(CIO), ffmpegBinary = fake.absolutePath, availability = true)

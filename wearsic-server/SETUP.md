@@ -117,6 +117,17 @@ YouTube cookie) is additive.
   `Database.deletePlaylistTrack` for internal callers, but the HTTP route
   rejects `*` with `400`.
 
+## Optional environment tuning
+
+- `WEARSIC_AUDIO_BITRATE=64` (32–192 kbps, default 128): bitrate the
+  format ranking aims at. On a constrained uplink or through the tunnel,
+  64 picks ~48 kbps AAC (itag 139) — most songs still sound fine on a
+  watch speaker and stop rebuffering.
+- `WEARSIC_PASSTHROUGH_OPUS=1`: skip ffmpeg transcoding for Opus/WebM and
+  let the watch decode it natively. Removes encoder latency/CPU and the
+  seek-from-zero cost; trades hardware AAC decode for software Opus on
+  the watch. Off by default — measure on your watch before leaving it on.
+
 ## Extractor hotfix
 
 YouTube changing its player is the failure that keeps coming back, and the fix

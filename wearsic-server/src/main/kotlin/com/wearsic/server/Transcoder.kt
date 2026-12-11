@@ -77,6 +77,15 @@ class Transcoder(
      * 0 disables the throttle (tests).
      */
     private val recheckIntervalMs: Long = RECHECK_INTERVAL_MS,
+    /**
+     * Pass WebM/Ogg (Opus) through untouched instead of transcoding to AAC
+     * (WEARSIC_PASSTHROUGH_OPUS=1). Wear OS decodes Opus natively, so this
+     * removes the ffmpeg spawn and the seek-from-zero re-encode entirely —
+     * at the cost of software Opus decode on the watch instead of
+     * hardware AAC. Opt-in: measure battery/decoder behavior on the target
+     * watch before defaulting it on.
+     */
+    private val passthroughOpus: Boolean = System.getenv("WEARSIC_PASSTHROUGH_OPUS") == "1",
 ) {
 
     private val logger = LoggerFactory.getLogger(Transcoder::class.java)
@@ -140,9 +149,9 @@ class Transcoder(
         }.getOrDefault(false)
     }
 
-    /** WebM/Ogg (Opus/Vorbis) needs conversion; MP4 (AAC-LC) is already ideal. */
+    /** WebM/Ogg (Opus/Vorbis) needs conversion unless passthrough is on (see ctor). */
     fun needsTranscode(mimeType: String): Boolean =
-        !mimeType.contains("mp4", ignoreCase = true)
+        !passthroughOpus && !mimeType.contains("mp4", ignoreCase = true)
 
     // ---------------- Transcode file cache ----------------
 

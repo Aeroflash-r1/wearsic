@@ -679,14 +679,18 @@ class YouTubeAccountService(
     internal fun parsePlaylistTitle(root: JsonElement): String? {
         fun walk(element: JsonElement): String? {
             val obj = element as? JsonObject ?: return null
-            obj.getObject("musicPlaylistHeaderRenderer")?.let { header ->
-                val title = header.getObject("title")?.getArray("runs")
-                    ?.mapNotNull { it.asObject()?.getString("text") }
-                    ?.joinToString("")?.trim()?.takeIf { it.isNotEmpty() }
-                if (title != null) return title
+            // Playlist pages use musicPlaylistHeaderRenderer; album pages
+            // answer with musicResponsiveHeaderRenderer instead.
+            for (rendererKey in listOf("musicPlaylistHeaderRenderer", "musicResponsiveHeaderRenderer")) {
+                obj.getObject(rendererKey)?.let { header ->
+                    val title = header.getObject("title")?.getArray("runs")
+                        ?.mapNotNull { it.asObject()?.getString("text") }
+                        ?.joinToString("")?.trim()?.takeIf { it.isNotEmpty() }
+                    if (title != null) return title
+                }
             }
             for ((key, child) in obj.entries) {
-                if (key == "musicPlaylistHeaderRenderer") continue
+                if (key == "musicPlaylistHeaderRenderer" || key == "musicResponsiveHeaderRenderer") continue
                 runCatching { walk(child) }.getOrNull()?.let { return it }
                 (child as? JsonArray)?.let { arr ->
                     for (item in arr) walk(item)?.let { return it }
@@ -1595,7 +1599,20 @@ class YouTubeAccountService(
             ?.mapNotNull { it.asObject()?.getString("text") }
             ?.filter { it.trim() != "•" && it.isNotBlank() } ?: emptyList()
         val artist = texts.firstOrNull { !isMetadata(it) }
-        val durationMs = texts.lastOrNull { DURATION_REGEX.matches(it) }?.let { parseDurationToMs(it) }
+        // Duration usually rides the second column's runs (liked rows), but
+        // album/playlist rows park it in later flex columns or the fixed
+        // column — scan those too before giving up on it.
+        val extraTexts = flexColumns.drop(2).flatMap { col ->
+            col.getObject("text")?.getArray("runs")
+                ?.mapNotNull { it.asObject()?.getString("text") } ?: emptyList()
+        } + listOfNotNull(
+            renderer.getArray("fixedColumns")
+                ?.firstOrNull()?.asObject()?.getObject("musicResponsiveListItemFixedColumnRenderer")
+                ?.getObject("text")?.getArray("runs")
+                ?.firstOrNull()?.asObject()?.getString("text"),
+        )
+        val durationMs = (texts + extraTexts).lastOrNull { DURATION_REGEX.matches(it) }
+            ?.let { parseDurationToMs(it) }
         return YtmTrack(
             videoId = videoId,
             title = title,

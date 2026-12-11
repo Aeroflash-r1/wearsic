@@ -639,6 +639,34 @@ class YouTubeAccountServiceTest {
         assertEquals("My Album", service.parsePlaylistTitle(root))
     }
 
+    @Test
+    fun `parsePlaylistTitle reads the responsive header title`() {
+        val service = YouTubeAccountService()
+        val root = kotlinx.serialization.json.Json.parseToJsonElement(
+            """{"header":{"musicResponsiveHeaderRenderer":{"title":{"runs":[{"text":"Greatest Hits"}]}}}}""",
+        )
+        assertEquals("Greatest Hits", service.parsePlaylistTitle(root))
+    }
+
+    @Test
+    fun `parseLikedPage finds duration in a later flex column`() {
+        val service = YouTubeAccountService()
+        val body = """
+            {"contents":[{"musicResponsiveListItemRenderer":{
+              "playlistItemData":{"videoId":"dur123"},
+              "flexColumns":[
+                {"musicResponsiveListItemFlexColumnRenderer":{"text":{"runs":[{"text":"Album Song"}]}}},
+                {"musicResponsiveListItemFlexColumnRenderer":{"text":{"runs":[{"text":"The Band"}]}}},
+                {"musicResponsiveListItemFlexColumnRenderer":{"text":{"runs":[{"text":"4:12"}]}}}
+              ]
+            }}]}
+        """.trimIndent()
+        val tracks = service.parseLikedPage(body, 10)
+        assertEquals(1, tracks.size)
+        assertEquals(252_000L, tracks[0].durationMs)
+        assertEquals("The Band", tracks[0].artist)
+    }
+
     companion object {
         private const val LIKED_FIXTURE = """
         {

@@ -63,20 +63,31 @@ class PlaybackViewModel(application: Application) : AndroidViewModel(application
         // or the toggle changes, so a stale gain can never land on the
         // wrong song. Unmeasured tracks (null) simply play at unity gain
         // this once; the server measures in the background for next time.
+        // Failed fetches (server unreachable) are remembered for the
+        // session so a phone-off listening stretch doesn't re-request
+        // (and re-wake the radio) on every single track change.
         val container = (application as? com.wearsic.app.WearsicApp)?.container
             ?: AppContainer(application)
+        val loudnessMissedTracks = mutableSetOf<String>()
         viewModelScope.launch {
             combine(
                 uiState.map { it.currentTrack.id }.distinctUntilChanged(),
                 container.preferencesRepository.loudnessNormalizationFlow,
             ) { trackId, enabled -> trackId to enabled }
                 .flatMapLatest { (trackId, enabled) ->
-                    if (!enabled || trackId.isBlank()) {
+                    val alreadyMissed = synchronized(loudnessMissedTracks) { trackId in loudnessMissedTracks }
+                    if (!enabled || trackId.isBlank() || alreadyMissed) {
                         flowOf<Pair<Boolean, Double?>>(enabled to null)
                     } else {
                         kotlinx.coroutines.flow.flow {
-                            val gain = container.musicRepository.getLoudnessGain(trackId).getOrNull()
-                            emit(enabled to gain)
+                            val result = container.musicRepository.getLoudnessGain(trackId)
+                            if (result.isFailure) {
+                                synchronized(loudnessMissedTracks) {
+                                    if (loudnessMissedTracks.size > 256) loudnessMissedTracks.clear()
+                                    loudnessMissedTracks += trackId
+                                }
+                            }
+                            emit(enabled to result.getOrNull())
                         }
                     }
                 }

@@ -12,6 +12,11 @@ services:
       - "8080:8080"
     volumes:
       - wearsic-data:/data
+      # The engine itself lives on a volume so the signed self-update
+      # (staged in /data/state, applied at boot) survives container
+      # restarts — same zero-touch flow as the Termux install. Rebuild
+      # the image only when you want a pinned/older engine.
+      - wearsic-engine:/opt/wearsic
     environment:
       # REQUIRED for anything beyond loopback: choose a long random key,
       # then enter the same value in the watch app (and the setup page).
@@ -19,8 +24,10 @@ services:
       PORT: "8080"
       WEARSIC_DB_PATH: /data/wearsic.db
       WEARSIC_STATE_DIR: /data/state
-      # Images are immutable: update by rebuilding, not in-place.
-      WEARSIC_AUTO_UPDATE: "0"
+      WEARSIC_DIR: /opt/wearsic
+      # Auto-update stays ON (the default): signed releases are staged
+      # and applied at boot, exactly like the Termux self-heal path.
+      # Set WEARSIC_AUTO_UPDATE=0 only to pin this exact image forever.
     healthcheck:
       test: ["CMD", "curl", "-sf", "http://127.0.0.1:8080/health"]
       interval: 30s
@@ -30,3 +37,4 @@ services:
 
 volumes:
   wearsic-data:
+  wearsic-engine:

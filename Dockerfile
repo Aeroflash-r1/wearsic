@@ -17,11 +17,15 @@ RUN apt-get update \
     && rm -rf /var/lib/apt/lists/*
 
 COPY --from=build /src/wearsic-server/build/install/wearsic-server /opt/wearsic
+# The operator CLI travels with the engine (same layout the Termux
+# installer produces); WEARSIC_DIR points it at the install root.
+COPY --from=build /src/wearsic-server/wearsic /opt/wearsic/wearsic
+RUN chmod +x /opt/wearsic/wearsic && ln -s /opt/wearsic/wearsic /usr/local/bin/wearsic
 
 ENV PORT=8080 \
     WEARSIC_DB_PATH=/data/wearsic.db \
     WEARSIC_STATE_DIR=/data/state \
-    WEARSIC_AUTO_UPDATE=0
+    WEARSIC_DIR=/opt/wearsic
 
 VOLUME ["/data"]
 EXPOSE 8080

@@ -5,7 +5,7 @@ YouTube itself. It talks to a small server you run at home, on a phone or a
 Linux box, so there is no hosted service in the middle and nothing to
 subscribe to. The interface is made for round 40 to 44 mm screens.
 
-The app is Apache-2.0. The server is GPL-3.0-only.
+The app and server are both Apache-2.0.
 
 ## Getting started
 
@@ -48,10 +48,12 @@ docker compose up -d --build
 ```
 
 That builds the engine image (Java + ffmpeg included) and starts it on
-port 8080 with a persistent data volume — no Java/dependency wrangling.
-Open `http://<host>:8080/setup` for the guided setup (API key + YouTube
-Music cookie + watch pairing), or set `WEARSIC_API_KEY` in the compose
-file first.
+port 8080 with persistent data and engine volumes — no Java/dependency
+wrangling. Signed auto-updates stay on (staged releases apply at boot,
+just like the Termux self-heal path); rebuild the image only to pin or
+downgrade. Open `http://<host>:8080/setup` for the guided setup (API
+key + YouTube Music cookie + watch pairing), or set `WEARSIC_API_KEY`
+in the compose file first.
 
 To check that the server is alive:
 
@@ -184,5 +186,5 @@ See [CHANGELOG.md](CHANGELOG.md).
 
 ## License
 
-The app is Apache-2.0; the server is GPL-3.0-only. Third-party licenses are
+Wearsic (app and server) is Apache-2.0. Third-party licenses are
 listed in [NOTICE](NOTICE).

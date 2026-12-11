@@ -14,7 +14,7 @@ not use the software.
 ## 2. Software license
 
 - The App is licensed under **Apache-2.0**.
-- The Server is licensed under **GPL-3.0-only**.
+- The Server is licensed under **Apache-2.0**.
 - Third-party components keep their own licenses (see `LICENSE` and
   `NOTICE`).
 

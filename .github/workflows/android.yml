@@ -549,9 +549,9 @@ jobs:
           cp wearsic-server/wearsic-cloudflare-worker.js "$STAGE/"
           cp wearsic-server/.env.example "$STAGE/"
           cp wearsic-server/README.md "$STAGE/"
-          # Licence files must travel with the distributed server. The server
-          # is GPL-3.0-only (LICENSE); the Apache-2.0 text is renamed so it is
-          # obvious it covers the Wear OS app, not the server.
+          # Licence files must travel with the distributed server. App and
+          # server are both Apache-2.0; LICENSE.apache-2.0 is the same text
+          # under the name watch-side tooling expects.
           cp wearsic-server/LICENSE "$STAGE/LICENSE"
           cp LICENSE "$STAGE/LICENSE.apache-2.0"
           cp NOTICE "$STAGE/NOTICE"

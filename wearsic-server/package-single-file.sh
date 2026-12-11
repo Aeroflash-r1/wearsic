@@ -1,5 +1,5 @@
 #!/usr/bin/env bash
-# SPDX-License-Identifier: GPL-3.0-only
+# SPDX-License-Identifier: Apache-2.0
 # ─────────────────────────────────────────────────────────────────────────────
 # Builds THE single-file Wearsic server bundle: one downloadable .sh that
 # contains the entire server (engine + launcher + CLI) inside itself.
@@ -35,9 +35,8 @@ trap 'rm -rf "$STAGE"' EXIT
 cp -r "$SRC/bin" "$SRC/lib" "$STAGE/"
 cp "$HERE/run-termux.sh" "$HERE/wearsic" "$HERE/wearsic-cloudflare-worker.js" "$HERE/.env.example" "$STAGE/"
 
-# Licence files travel with the binary. The server itself is GPL-3.0-only, so
-# the GPL text is the LICENSE in this directory; the Apache-2.0 text is renamed
-# to make clear it covers the Wear OS app, not this server.
+# Licence files travel with the binary: Apache-2.0 covers app and server
+# alike (see NOTICE).
 cp "$HERE/LICENSE" "$STAGE/LICENSE"
 cp "$HERE/../LICENSE" "$STAGE/LICENSE.apache-2.0"
 cp "$HERE/../NOTICE" "$STAGE/NOTICE"

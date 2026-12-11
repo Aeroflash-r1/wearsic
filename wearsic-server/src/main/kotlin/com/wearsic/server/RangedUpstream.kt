@@ -216,16 +216,26 @@ internal suspend fun HttpClient.fetchClosedChunks(
     require(blockBytes > 0) { "blockBytes must be positive" }
     // Depth of ONE upstream chunk: enough to hide the seam, bounded so a
     // phone's heap never holds more than ~1 MB of audio here.
-    val queue = Channel<ByteArray>(
-        capacity = (UPSTREAM_CHUNK_BYTES / blockBytes).toInt().coerceIn(2, 32)
-    )
+    val queueCapacity = (UPSTREAM_CHUNK_BYTES / blockBytes).toInt().coerceIn(2, 32)
+    val queue = Channel<Pair<ByteArray, Int>>(capacity = queueCapacity)
+    // Reusable slice buffers between producer and consumer. The producer
+    // used to allocate a fresh 64 KiB array per read (~50-90 garbage
+    // arrays per song); the math copy is unavoidable (the sequential
+    // layer reuses its read buffer), but pooling removes the allocation
+    // churn and its G1GC pressure on the phone's heap. The pool is
+    // bounded by the queue depth, so total held audio stays ~1 chunk.
+    val pool = java.util.concurrent.ConcurrentLinkedQueue<ByteArray>()
     var outcome: ChunkedUpstream = ChunkedUpstream.Done
     coroutineScope {
         val producer = launch(Dispatchers.IO) {
             try {
                 outcome = fetchClosedChunksSequential(
                     url, startByte, endByteInclusive, blockBytes, refreshUrl, maxRefreshes,
-                ) { buf, n -> queue.send(buf.copyOf(n)) }
+                ) { buf, n ->
+                    val pooled = pool.poll() ?: ByteArray(blockBytes)
+                    buf.copyInto(pooled, 0, 0, n)
+                    queue.send(pooled to n)
+                }
                 queue.close()
             } catch (t: Throwable) {
                 // Propagates Refused (nothing was emitted: it is a FIRST-chunk
@@ -234,7 +244,13 @@ internal suspend fun HttpClient.fetchClosedChunks(
             }
         }
         try {
-            for (bytes in queue) emit(bytes, bytes.size)
+            for ((bytes, n) in queue) {
+                try {
+                    emit(bytes, n)
+                } finally {
+                    if (pool.size < queueCapacity) pool.offer(bytes)
+                }
+            }
         } catch (t: Throwable) {
             producer.cancel()
             throw t

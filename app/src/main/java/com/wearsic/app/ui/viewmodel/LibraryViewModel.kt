@@ -132,6 +132,9 @@ class LibraryViewModel(application: Application) : AndroidViewModel(application)
     /** One health-confirmation ping at a time (a search burst must not spam). */
     private val confirmPingGate = java.util.concurrent.atomic.AtomicBoolean(false)
 
+    /** Launch gate for opportunistic LAN-preference checks (see below). */
+    private var lastLanPreferenceLaunchAt = 0L
+
     private fun reportServerResult(result: Result<*>) {
         val e = result.exceptionOrNull()
         if (e == null || !isNetworkFailure(e)) {
@@ -141,6 +144,16 @@ class LibraryViewModel(application: Application) : AndroidViewModel(application)
             // Let the failover coordinator see successes too: they clear its
             // "no alternative" state, and age out the switched banner.
             container.serverFailover.onServerReachable()
+            // Opportunistic LAN preference: healthy-but-slow cloud is
+            // "reachable" forever, so without this the watch hairpins
+            // through the tunnel while sitting next to its LAN server.
+            // The coordinator debounces hard (10 min); this launch gate
+            // just keeps success bursts from spawning coroutines at all.
+            val nowMs = System.currentTimeMillis()
+            if (nowMs - lastLanPreferenceLaunchAt > 60_000L) {
+                lastLanPreferenceLaunchAt = nowMs
+                viewModelScope.launch { container.serverFailover.maybePreferLan() }
+            }
             return
         }
         val stale = everSucceeded &&

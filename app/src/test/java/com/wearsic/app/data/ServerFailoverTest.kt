@@ -262,6 +262,66 @@ class ServerFailoverTest {
         )
     }
 
+    // ---------------- LAN preference ----------------
+
+    @Test
+    fun `preferLan switches from healthy cloud to a reachable LAN profile`() {
+        val f = F()
+        f.currentUrl = cloud.url
+        f.healthy[home.url] = true
+        val coordinator = f.coordinator()
+
+        runBlocking { coordinator.maybePreferLan() }
+
+        assertEquals("LAN profile activated", listOf(home), f.activations.toList())
+        assertEquals(
+            FailoverState.Switched(fromUrl = cloud.url, toUrl = home.url, profileName = home.name),
+            coordinator.state.value,
+        )
+        assertTrue("only the LAN candidate was probed", f.probedUrls.contains(home.url))
+        assertTrue("the active cloud url is never a candidate", !f.probedUrls.contains(cloud.url))
+    }
+
+    @Test
+    fun `preferLan is a no-op when already on LAN`() {
+        val f = F() // currentUrl defaults to home (LAN)
+        f.healthy[home.url] = true
+
+        runBlocking { f.coordinator().maybePreferLan() }
+
+        assertEquals("no probing needed when already local", 0, f.probeCalls.get())
+        assertTrue(f.activations.isEmpty())
+    }
+
+    @Test
+    fun `preferLan does nothing when every LAN profile is dead`() {
+        val f = F()
+        f.currentUrl = cloud.url
+        val coordinator = f.coordinator()
+
+        runBlocking { coordinator.maybePreferLan() }
+
+        assertTrue("still on cloud: nothing activated", f.activations.isEmpty())
+        assertEquals(FailoverState.Idle, coordinator.state.value)
+        assertTrue("the LAN profile was probed", f.probedUrls.contains(home.url))
+    }
+
+    @Test
+    fun `preferLan debounces - at most one LAN probe per ten minutes`() {
+        val f = F()
+        f.currentUrl = cloud.url
+        val coordinator = f.coordinator()
+
+        runBlocking { coordinator.maybePreferLan() }
+        val afterFirst = f.probeCalls.get()
+        runBlocking { coordinator.maybePreferLan() }
+        assertEquals("inside the gap nothing re-probes", afterFirst, f.probeCalls.get())
+
+        f.advance(10 * 60_000L + 1)
+        runBlocking { coordinator.maybePreferLan() }
+        assertEquals("after the gap a fresh LAN probe runs", afterFirst + 1, f.probeCalls.get())
+    }
+
     // ---------------- activation contract ----------------
 
     @Test

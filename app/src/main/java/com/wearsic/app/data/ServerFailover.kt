@@ -1,5 +1,6 @@
 package com.wearsic.app.data
 
+import com.wearsic.app.util.ServerUrlPolicy
 import kotlinx.coroutines.async
 import kotlinx.coroutines.coroutineScope
 import kotlinx.coroutines.flow.MutableStateFlow
@@ -8,6 +9,7 @@ import kotlinx.coroutines.flow.asStateFlow
 import kotlinx.coroutines.sync.Mutex
 import kotlinx.coroutines.sync.withLock
 import kotlinx.coroutines.withTimeoutOrNull
+import java.net.URI
 
 /**
  * The visible outcome of the failover coordinator.
@@ -68,10 +70,16 @@ sealed interface FailoverState {
  *  - Probes run in parallel with a short per-probe budget and prefer the
  *    SAVED ORDER: if home and cloud both answer, home wins (the user's
  *    first choice is never preempted by an accident of probe timing).
- *  - Recovery does NOT switch back. The fallback may be doing fine, the
- *    queue may hold its URLs, and a flip-flop between two half-alive
- *    servers is worse than settling on either. The user restores their
- *    preferred profile with one tap; the banner clears itself.
+ *  - Recovery does NOT switch back on failure grounds. The fallback may be
+ *    doing fine, the queue may hold its URLs, and a flip-flop between two
+ *    half-alive servers is worse than settling on either. The user restores
+ *    their preferred profile with one tap; the banner clears itself.
+ *  - The ONE opportunistic exception is LAN preference ([maybePreferLan]):
+ *    a healthy-but-slow cloud profile never "fails", so without it the
+ *    watch would hairpin through workers.dev forever while sitting at
+ *    home next to its LAN server. When the active profile is non-local
+ *    and a saved LOCAL profile answers, switch to it (banner shown,
+ *    debounced hard). LAN→cloud still only happens via the failure path.
  *  - The [probe] hits `/health`, which is public and secret-free: probing
  *    needs no API key, so even a profile whose key was never typed can be
  *    recognized as "reachable, and therefore switchable".
@@ -107,6 +115,9 @@ class ServerFailoverCoordinator(
 
         /** Switched-banner auto-expiry after a success on the fallback. */
         const val SWITCHED_BANNER_MS = 10 * 60_000L
+
+        /** Minimum spacing between opportunistic LAN-preference probes. */
+        const val LAN_PROBE_GAP_MS = 10 * 60_000L
     }
 
     /** Serializes all probe rounds; also the single-flight mechanism. */
@@ -118,6 +129,10 @@ class ServerFailoverCoordinator(
     /** Start time of the last round (for the debounce) and of the last switch. */
     private var lastRoundStartedAt = 0L
     private var lastSwitchedAt = 0L
+
+    /** Last opportunistic LAN probe (volatile: read on the fast path). */
+    @Volatile
+    private var lastLanProbeAt = 0L
 
     /**
      * The active server is confirmed unreachable. Probes every OTHER profile
@@ -167,6 +182,44 @@ class ServerFailoverCoordinator(
     }
 
     /**
+     * Opportunistic LAN preference: if the active profile is non-local
+     * (cloud/tunnel) and a saved LOCAL profile answers health right now,
+     * switch to it — at home, the hairpin through the public front door is
+     * pure latency (measured: 0.28 MB/s tunnel vs ~0.6 MB/s LAN stream).
+     * Debounced to [LAN_PROBE_GAP_MS] across all callers; the fast path
+     * (inside the gap) is one volatile read + clock check, no provider
+     * calls. Never switches LAN→cloud (that remains the failure path's
+     * job), and never fires while a failover round is running.
+     */
+    suspend fun maybePreferLan() {
+        if (lastLanProbeAt != 0L && clock() - lastLanProbeAt < LAN_PROBE_GAP_MS) return
+        roundMutex.withLock {
+            val now = clock()
+            if (lastLanProbeAt != 0L && now - lastLanProbeAt < LAN_PROBE_GAP_MS) return
+            lastLanProbeAt = now
+            val fromUrl = currentUrlProvider()
+            if (isLocalUrl(fromUrl)) return
+            val candidates = profilesProvider()
+                .filter { it.url.isNotBlank() && it.url != fromUrl && isLocalUrl(it.url) }
+                .distinctBy { it.url.trimEnd('/') }
+            if (candidates.isEmpty()) return
+            val healthy = probeInParallelPreferOrder(candidates) ?: return
+            activate(healthy)
+            lastSwitchedAt = clock()
+            _state.value = FailoverState.Switched(
+                fromUrl = fromUrl,
+                toUrl = healthy.url,
+                profileName = healthy.name,
+            )
+        }
+    }
+
+    private fun isLocalUrl(url: String): Boolean {
+        val host = runCatching { URI(url).host }.getOrNull() ?: return false
+        return ServerUrlPolicy.isLocalNetworkHost(host)
+    }
+
+    /**
      * A request just succeeded against the active server.
      *
      * Clears [FailoverState.NoAlternative] immediately (recovery is news) but
@@ -190,6 +243,7 @@ class ServerFailoverCoordinator(
         _state.value = FailoverState.Idle
         lastRoundStartedAt = 0L
         lastSwitchedAt = 0L
+        lastLanProbeAt = 0L
     }
 
     /**

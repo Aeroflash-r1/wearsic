@@ -422,12 +422,28 @@ fun main() {
         followRedirects = true
     }
     val healthMeter = ExtractionHealthMeter()
+    // YouTube Music metadata + account services are built BEFORE the
+    // gateway: the gateway's lean playlist path delegates to the account
+    // service's browse (one round trip instead of a full scrape).
+    val ytmusic = YTMusicService()
+    // Account features (liked songs, home feed, identity) on the SAME
+    // YouTube cookie session used for search/playback. Read-only.
+    val accountService = YouTubeAccountService()
     val gateway = YoutubeGateway(
         downloader = NewPipeDownloader(NewPipeDownloader.buildClient()),
         healthMeter = healthMeter,
         // Durable target cache: a restart (engine update, reboot, lmkd kill)
         // must not cold-start every song in the library.
         persistence = database,
+        leanPlaylist = { url ->
+            accountService.leanPlaylistByUrl(url)?.let { lean ->
+                PlaylistTracksResponse(
+                    id = lean.browseId,
+                    name = lean.name ?: "Playlist",
+                    tracks = lean.tracks.map { ytmusic.toTrackDto(it) },
+                )
+            }
+        },
     )
     // Fetch the session visitor id in the background NOW. VISIONOS (the
     // wall-safe lean client) needs it, and paying for it on the first tap
@@ -459,7 +475,7 @@ fun main() {
     // self-heal exists for, and proxyClient's whole-call 20s request timeout
     // aborted every real download mid-transfer (the same trap that
     // previously killed song streams). streamClient has NO whole-request
-    // budget — its 60s socket-inactivity watchdog still fails fast on truly
+    // budget — its 12s socket-inactivity watchdog still fails fast on truly
     // dead links while slow-but-alive transfers complete.
     val engineUpdater = EngineUpdater(streamClient, stateDir)
     // App self-update source: serves the newest Wear OS APK (a locally placed
@@ -487,13 +503,6 @@ fun main() {
     )
     selfHeal.start()
 
-    // /api/search is YouTube Music-first: official titles/artists/durations
-    // with REAL videoIds (no surrogate matching step). The orchestrator
-    // pre-resolves streams in the background so taps are instant.
-    val ytmusic = YTMusicService()
-    // Account features (liked songs, home feed, identity) on the SAME
-    // YouTube cookie session used for search/playback. Read-only.
-    val accountService = YouTubeAccountService()
     // Opt-in listening-history reporting (WEARSIC_SEND_HISTORY=1|dry).
     // Off by default; every send happens on its own worker, never on the
     // audio path. The queue survives restarts in the state dir.
@@ -1575,7 +1584,7 @@ fun Application.module(
                     // tracks' streams while the watch renders the list, so
                     // the tap on track 1 hits a hot cache instead of queueing
                     // a cold extraction (the single biggest play-latency win).
-                    searchOrchestrator.prefetchVideoIds(result.tracks.take(3).map { it.videoId })
+                    searchOrchestrator.prefetchVideoIds(result.tracks.map { it.videoId }, max = 25)
                     call.respondNegotiated(result, PlaylistTracksResponse.serializer())
                 }
             }
@@ -1670,11 +1679,13 @@ fun Application.module(
                 // so the watch needs no separate UI for them.
                 if (id == ACCOUNT_LIKED_PLAYLIST_ID) {
                     if (!call.requireAccountKey(apiKey)) return@get
+                    val likedTracks = accountService.likedSongs(50).map { ytmusic.toTrackDto(it) }
+                    searchOrchestrator.prefetchVideoIds(likedTracks.map { it.videoId }, max = 25)
                     call.respondNegotiated(
                         PlaylistTracksResponse(
                             id = id,
                             name = "Liked songs",
-                            tracks = accountService.likedSongs(50).map { ytmusic.toTrackDto(it) },
+                            tracks = likedTracks,
                         ),
                         PlaylistTracksResponse.serializer(),
                     )
@@ -1688,6 +1699,7 @@ fun Application.module(
                             accountService.mixTracks(mixId, 50)
                         }
                     }
+                    searchOrchestrator.prefetchVideoIds(tracks.map { it.videoId }, max = 25)
                     call.respondNegotiated(
                         PlaylistTracksResponse(
                             id = id,
@@ -1705,6 +1717,7 @@ fun Application.module(
                     val tracks = accountPlaylistCache.getOrLoadStale(id, ACCOUNT_PLAYLIST_TTL_MS, backgroundScope) {
                         accountService.mixTracks(browseId, 50)
                     }
+                    searchOrchestrator.prefetchVideoIds(tracks.map { it.videoId }, max = 25)
                     call.respondNegotiated(
                         PlaylistTracksResponse(
                             id = id,
@@ -1725,6 +1738,7 @@ fun Application.module(
                             accountService.mixTracks(browseId, 50)
                         }
                     }
+                    searchOrchestrator.prefetchVideoIds(tracks.map { it.videoId }, max = 25)
                     call.respondNegotiated(
                         PlaylistTracksResponse(
                             id = id,
@@ -1739,6 +1753,7 @@ fun Application.module(
                 if (result == null) {
                     call.respond(HttpStatusCode.NotFound, ErrorResponse("Playlist not found"))
                 } else {
+                    searchOrchestrator.prefetchVideoIds(result.tracks.map { it.videoId }, max = 25)
                     call.respondNegotiated(result, PlaylistTracksResponse.serializer())
                 }
             }

@@ -604,6 +604,41 @@ class YouTubeAccountServiceTest {
         assertEquals(2, calls)
     }
 
+    // ---- lean playlist (album-open fast path) ----------------------------
+
+    @Test
+    fun `leanPlaylistByUrl browses the VL id and parses tracks`() = runBlocking {
+        val service = YouTubeAccountService(postJson = { _, _, _ -> LIKED_FIXTURE })
+        val lean = service.leanPlaylistByUrl("https://music.youtube.com/playlist?list=OLAK123")
+        assertEquals("VLOLAK123", lean?.browseId)
+        assertEquals(listOf("abc123", "def456"), lean?.tracks?.map { it.videoId })
+    }
+
+    @Test
+    fun `leanPlaylistByUrl returns null without a list id`() = runBlocking {
+        val service = YouTubeAccountService(postJson = { _, _, _ -> LIKED_FIXTURE })
+        assertEquals(null, service.leanPlaylistByUrl("https://music.youtube.com/watch?v=abc12345678"))
+    }
+
+    @Test
+    fun `parsePlaylistIdFromUrl extracts list values`() {
+        val service = YouTubeAccountService()
+        assertEquals(
+            "PLxyz_-12",
+            service.parsePlaylistIdFromUrl("https://www.youtube.com/watch?v=x&list=PLxyz_-12&index=3"),
+        )
+        assertEquals(null, service.parsePlaylistIdFromUrl("https://music.youtube.com/playlist"))
+    }
+
+    @Test
+    fun `parsePlaylistTitle reads the header title`() {
+        val service = YouTubeAccountService()
+        val root = kotlinx.serialization.json.Json.parseToJsonElement(
+            """{"header":{"musicPlaylistHeaderRenderer":{"title":{"runs":[{"text":"My "},{"text":"Album"}]}}}}""",
+        )
+        assertEquals("My Album", service.parsePlaylistTitle(root))
+    }
+
     companion object {
         private const val LIKED_FIXTURE = """
         {

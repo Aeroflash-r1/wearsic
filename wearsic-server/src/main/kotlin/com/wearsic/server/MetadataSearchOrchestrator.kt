@@ -538,8 +538,8 @@ class MetadataSearchOrchestrator(
      * radio results): by the time the user reads the list and taps, the first
      * tracks resolve instantly instead of queueing a cold extraction.
      */
-    fun prefetchVideoIds(videoIds: List<String>) {
-        val ids = videoIds.filter { it.isNotBlank() && !it.startsWith(LEGACY_IT_PREFIX) }.distinct().take(PREFETCH_COUNT)
+    fun prefetchVideoIds(videoIds: List<String>, max: Int = PREFETCH_COUNT) {
+        val ids = videoIds.filter { it.isNotBlank() && !it.startsWith(LEGACY_IT_PREFIX) }.distinct().take(max.coerceAtLeast(1))
         if (ids.isEmpty()) return
         prefetch(ids.map { YtmTrack(videoId = it) })
     }

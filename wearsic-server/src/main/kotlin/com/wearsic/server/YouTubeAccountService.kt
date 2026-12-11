@@ -8,6 +8,7 @@ import kotlinx.serialization.Serializable
 import kotlinx.serialization.encodeToString
 import kotlinx.serialization.json.Json
 import kotlinx.serialization.json.JsonArray
+import kotlinx.serialization.json.JsonElement
 import kotlinx.serialization.json.JsonObject
 import kotlinx.serialization.json.jsonArray
 import kotlinx.serialization.json.jsonObject
@@ -642,6 +643,60 @@ class YouTubeAccountService(
         return playlistTracks(browseId, limit)
     }
 
+    /** A public playlist/album fetched the lean way (one browse round trip). */
+    internal data class LeanPlaylist(
+        val browseId: String,
+        val name: String?,
+        val tracks: List<YtmTrack>,
+    )
+
+    /**
+     * Lean first step for opening an album/playlist URL: ONE InnerTube
+     * browse of the playlist instead of a full NewPipe playlist scrape
+     * (seconds of page parsing on the phone CPU). Public playlists answer
+     * as a guest; the signed-in cookie rides along when configured.
+     * Returns null on any miss — the caller falls back to the extractor.
+     */
+    internal suspend fun leanPlaylistByUrl(url: String, limit: Int = 50): LeanPlaylist? {
+        val listId = parsePlaylistIdFromUrl(url) ?: return null
+        val browseId = if (listId.startsWith("VL")) listId else "VL$listId"
+        if (!browseId.matches(Regex("[A-Za-z0-9_-]{2,120}"))) return null
+        val body = runCatching { browse(browseId, null, YoutubeSession.cookie) }.getOrNull() ?: return null
+        val root = runCatching { json.parseToJsonElement(body) }.getOrNull() ?: return null
+        val pageArt = runCatching { headerThumbnail(root) }.getOrNull()
+        val tracks = parseLikedPage(root, limit).map { track ->
+            if (track.thumbnailUrl == null && pageArt != null) track.copy(thumbnailUrl = pageArt) else track
+        }
+        if (tracks.isEmpty()) return null
+        return LeanPlaylist(browseId, parsePlaylistTitle(root), tracks)
+    }
+
+    /** `list=` query value from a playlist/album/watch URL, when present. */
+    internal fun parsePlaylistIdFromUrl(url: String): String? =
+        Regex("""[?&]list=([A-Za-z0-9_-]{2,120})""").find(url)?.groupValues?.get(1)
+
+    /** Album/playlist page title from the playlist header renderer, if any. */
+    internal fun parsePlaylistTitle(root: JsonElement): String? {
+        fun walk(element: JsonElement): String? {
+            val obj = element as? JsonObject ?: return null
+            obj.getObject("musicPlaylistHeaderRenderer")?.let { header ->
+                val title = header.getObject("title")?.getArray("runs")
+                    ?.mapNotNull { it.asObject()?.getString("text") }
+                    ?.joinToString("")?.trim()?.takeIf { it.isNotEmpty() }
+                if (title != null) return title
+            }
+            for ((key, child) in obj.entries) {
+                if (key == "musicPlaylistHeaderRenderer") continue
+                runCatching { walk(child) }.getOrNull()?.let { return it }
+                (child as? JsonArray)?.let { arr ->
+                    for (item in arr) walk(item)?.let { return it }
+                }
+            }
+            return null
+        }
+        return walk(root)
+    }
+
     private suspend fun playlistTracks(browseId: String, limit: Int): List<YtmTrack> {
         if (browseId.startsWith("RD")) return radioTracks(browseId, limit)
         val cookie = YoutubeSession.cookie ?: return emptyList()
@@ -1106,13 +1161,19 @@ class YouTubeAccountService(
         if (looksLikeChannelId(trimmed)) return artistPage(trimmed, limit)
         val candidates = searchArtistIds(trimmed)
         if (candidates.isEmpty()) return null
-        // Search can surface same-named topic/user channels first: keep the
-        // first candidate whose page actually has a portrait or songs.
-        for (candidate in candidates.take(3)) {
-            val page = artistPage(candidate, limit)
-            if (page != null && (page.tracks.isNotEmpty() || page.thumbnailUrl != null)) return page
+        // Search can surface same-named topic/user channels first, so up to
+        // three candidates are tried — IN PARALLEL (each trial is its own
+        // multi-browse page fetch; sequentially that was the slow path when
+        // the first candidate was a same-named decoy). The first candidate
+        // in search order that actually has a portrait or songs wins; if
+        // none qualify, the first candidate's page stands (no re-fetch).
+        val pages = coroutineScope {
+            candidates.take(3).map { candidate ->
+                async { artistPage(candidate, limit) }
+            }.map { it.await() }
         }
-        return artistPage(candidates.first(), limit)
+        return pages.firstOrNull { it != null && (it.tracks.isNotEmpty() || it.thumbnailUrl != null) }
+            ?: pages.firstOrNull()
     }
 
     /** Searches YouTube Music for an artist name and returns channel ids, best first. */

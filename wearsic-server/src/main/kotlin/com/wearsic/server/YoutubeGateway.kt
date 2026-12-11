@@ -102,6 +102,12 @@ class YoutubeGateway(
      * is the difference between steady playback and constant rebuffering.
      */
     private val targetBitrateKbps: Int = defaultTargetBitrateKbps(),
+    /**
+     * Lean playlist fetch (one InnerTube browse) tried before the full
+     * NewPipe scrape in [playlistByUrl]; wired in main from the account
+     * service. Null in tests that exercise the extractor path directly.
+     */
+    private val leanPlaylist: (suspend (String) -> PlaylistTracksResponse?)? = null,
 ) : YoutubeMetadataClient {
 
     private val logger = LoggerFactory.getLogger(YoutubeGateway::class.java)
@@ -1152,6 +1158,17 @@ fun orderByDominantArtist(tracks: List<TrackDto>): List<TrackDto> {
     override suspend fun playlistByUrl(url: String): PlaylistTracksResponse? = withContext(Dispatchers.IO) {
         val now = System.currentTimeMillis()
         playlistCache.get(url)?.let { if (it.expiresAt > now) return@withContext it.value }
+        // Lean first: one browse round trip for a public playlist/album
+        // instead of a full NewPipe playlist scrape (seconds of parsing on
+        // the phone CPU — the slow "open album, wait" experience). Any miss
+        // falls through to the extractor below, unchanged.
+        val lean = leanPlaylist?.let { runCatching { it(url) }.getOrNull() }
+            ?.takeIf { it.tracks.isNotEmpty() }
+        if (lean != null) {
+            playlistCache.put(url, Timed(lean, now + PLAYLIST_TTL_MS))
+            healthMeter?.recordSuccess()
+            return@withContext lean
+        }
         val result = runCatching {
             val extractor = ServiceList.YouTube.getPlaylistExtractor(url)
             extractor.fetchPage()
@@ -1902,8 +1919,18 @@ fun orderByDominantArtist(tracks: List<TrackDto>): List<TrackDto> {
             builder.header("X-YouTube-Client-Version", profile.clientVersion)
         }
         // Bot-challenge workaround, same as the extractor path: attach
-        // the session cookie when one is configured.
-        YoutubeSession.cookie?.let { builder.header("Cookie", it) }
+        // the session cookie when one is configured — PLUS the SAPISIDHASH
+        // Authorization proof the account browse sends. Cookie alone reads
+        // as a guest session to the player endpoint (LOGIN_REQUIRED /
+        // ciphered-only answers); the signed proof is what unlocks the
+        // same first-party responses the web client gets, which is what
+        // keeps most videos on the fast lean path instead of the
+        // multi-second extractor fallback.
+        YoutubeSession.cookie?.let { cookie ->
+            builder.header("Cookie", cookie)
+            YouTubeAccountService.sapisidHash(cookie, "https://music.youtube.com", System.currentTimeMillis())
+                ?.let { builder.header("Authorization", it) }
+        }
         val resp = leanHttp.sendAsync(builder.build(), HttpResponse.BodyHandlers.ofString()).await()
         if (resp.statusCode() != 200) return emptyList()
         val root = Json.parseToJsonElement(resp.body()).jsonObject

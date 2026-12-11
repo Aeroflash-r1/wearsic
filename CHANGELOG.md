@@ -3,8 +3,20 @@
 Notable changes, newest first. The format is close to
 [Keep a Changelog](https://keepachangelog.com/).
 
-The current app and server are both **1.0.8** (`app/build.gradle.kts`,
+The current app and server are both **1.0.9** (`app/build.gradle.kts`,
 `ServerVersion.kt`).
+
+## 1.0.9 - 2026-12-11
+
+### Changed
+
+- Playback perf batch 1: first-chunk flush, 12s stall timeout,
+  `expire=`-aware stream TTL, probe/yield cuts for background work.
+- Playback perf batch 2: classified extraction flip, HTTP/2 NewPipe
+  downloader with split foreground/metadata slots, extractor boot warm,
+  `WEARSIC_AUDIO_BITRATE` + `WEARSIC_PASSTHROUGH_OPUS` knobs.
+- Playback perf batch 3: pooled streaming buffers; the watch now
+  prefers its LAN server profile when reachable at home.
 
 ## 1.0.8 - 2026-12-09
 

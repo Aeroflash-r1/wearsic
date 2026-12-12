@@ -26,10 +26,9 @@ import kotlinx.coroutines.launch
 @OptIn(ExperimentalCoroutinesApi::class)
 class PlaybackViewModel(application: Application) : AndroidViewModel(application) {
 
-    private val playbackController = WearsicPlaybackController(
-        application.applicationContext,
-        eagerConnect = true
-    )
+    private val playbackController =
+        ((application as? com.wearsic.app.WearsicApp)?.container ?: AppContainer(application))
+            .playbackController
 
     val uiState: StateFlow<PlaybackUiState> = playbackController.uiState
 
@@ -45,6 +44,8 @@ class PlaybackViewModel(application: Application) : AndroidViewModel(application
                     artist = track.artist,
                     isPlaying = state.isPlaying,
                     hasTrack = track.id.isNotBlank(),
+                    trackId = track.id,
+                    artworkUrl = track.artworkUrl?.takeIf { it.isNotBlank() },
                     progressFraction = if (state.durationMs > 0) {
                         state.currentPositionMs.toFloat() / state.durationMs
                     } else {
@@ -232,7 +233,9 @@ class PlaybackViewModel(application: Application) : AndroidViewModel(application
      * teardown explicitly. Safe to call more than once.
      */
     fun release() {
-        playbackController.release()
+        // The controller is the process-wide AppContainer singleton
+        // (shared with the tile trampoline) — it lives and dies with the
+        // process, so ViewModel teardown must not tear it down.
     }
 
     override fun onCleared() {

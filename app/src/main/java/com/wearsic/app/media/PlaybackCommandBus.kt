@@ -15,4 +15,9 @@ object PlaybackCommandBus {
 
     @Volatile
     var nextHandler: (() -> Unit)? = null
+
+    /** Tile transport taps (toggle/next/prev) — registered by the controller
+     *  so the tile's trampoline activity can execute without opening the UI. */
+    @Volatile
+    var tileActionHandler: ((String) -> Unit)? = null
 }

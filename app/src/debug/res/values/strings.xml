@@ -1,0 +1,6 @@
+<?xml version="1.0" encoding="utf-8"?>
+<resources>
+    <!-- Debug/test builds only: distinct tile label so the test tile
+         doesn't collide with the release app's tile in the picker. -->
+    <string name="tile_label">Wearsic Test</string>
+</resources>

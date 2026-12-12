@@ -173,7 +173,11 @@ fun WearsicApp(
     LaunchedEffect(pendingTileAction) {
         val action = pendingTileAction ?: return@LaunchedEffect
         MainActivity.pendingTileAction.value = null
-        playbackVM.handleTileAction(action)
+        if (action == "queue") {
+            navController.navigate(Screen.Queue.route) { launchSingleTop = true }
+        } else {
+            playbackVM.handleTileAction(action)
+        }
     }
 
     // Pairing deep link: save URL+key, then land on Settings so the fill

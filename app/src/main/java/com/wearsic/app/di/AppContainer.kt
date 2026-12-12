@@ -9,6 +9,7 @@ import com.wearsic.app.data.WearsicPreferencesRepository
 import com.wearsic.app.data.WearsicRecentRepository
 import com.wearsic.app.data.lyrics.LyricsStore
 import com.wearsic.app.network.WearsicApiClient
+import com.wearsic.app.media.WearsicPlaybackController
 import com.wearsic.app.network.WearsicHttpApiClient
 import kotlinx.coroutines.flow.first
 
@@ -34,6 +35,17 @@ class AppContainer(private val context: Context) {
     // Downloads" setting, read before every network fetch so downloaded
     // songs show lyrics with no server in reach.
     val lyricsStore by lazy { LyricsStore(context) }
+
+    /**
+     * The single playback controller for the whole process. Owned here
+     * (not by a ViewModel) so the Wear OS tile's trampoline activity can
+     * drive playback cold — the exact same instance the UI ViewModel
+     * uses, so queue/session/tile state can never split-brain across
+     * two controllers. Lives for the process like the repositories.
+     */
+    val playbackController by lazy {
+        WearsicPlaybackController(context, eagerConnect = true)
+    }
 
     /**
      * In-app APK updater. One instance for the process so a download keeps

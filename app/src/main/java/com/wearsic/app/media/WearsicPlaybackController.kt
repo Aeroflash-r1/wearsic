@@ -28,6 +28,8 @@ import kotlinx.coroutines.flow.update
 import kotlinx.coroutines.isActive
 import kotlinx.coroutines.launch
 import kotlinx.coroutines.withTimeoutOrNull
+import org.json.JSONArray
+import org.json.JSONObject
 
 class WearsicPlaybackController(
     private val context: Context,
@@ -63,6 +65,11 @@ class WearsicPlaybackController(
      * can legally take up to INITIAL_CONNECTION_TIMEOUT_MS.
      */
     private val pendingTileOps = ArrayDeque<String>()
+
+    private val queuePrefs by lazy {
+        context.getSharedPreferences("wearsic_playback_queue", Context.MODE_PRIVATE)
+    }
+    private var lastPersistedQueueKey: String? = null
     private var reconnectAttempts = 0
     private var playbackRetryAttempts = 0
     private var lastPreviousTapTimeMs = 0L
@@ -326,6 +333,7 @@ class WearsicPlaybackController(
         // semantics instead of Media3's raw seekToPreviousMediaItem).
         PlaybackCommandBus.previousHandler = { skipToPrevious() }
         PlaybackCommandBus.nextHandler = { skipToNext() }
+        PlaybackCommandBus.tileActionHandler = { handleTileAction(it) }
         StartupDiagnostics.log(context, "controller-init (eager=$eagerConnect)")
         if (eagerConnect) {
             initializeController()
@@ -393,6 +401,7 @@ class WearsicPlaybackController(
                         controller.addListener(playerListener)
                         updateStateFromPlayer(controller)
                         refreshOutputDevice()
+                        restoreSavedQueueIfEmpty(controller)
                         StartupDiagnostics.log(context, "controller-connected")
                         // Flush any play request that arrived while connecting
                         pendingPlay?.let { (tracks, startIndex) ->
@@ -511,6 +520,109 @@ class WearsicPlaybackController(
             }
             lastStable = Quad(currentIdx, id, currentPos, duration)
         }
+        persistQueueSnapshotIfChanged()
+    }
+
+    /**
+     * Persists the current queue (tracks + index + position) so a cold
+     * process — e.g. a tile tap after the app was cleared from recents —
+     * can restore the session instead of toggling an empty timeline.
+     * Writes only when the structural key (queue ids + index + play
+     * state) changes, so steady-state playback ticks cost nothing;
+     * position rides along on those changes (pause/track change).
+     */
+    private fun persistQueueSnapshotIfChanged() {
+        val state = _uiState.value
+        val playlist = state.playlist
+        val key = playlist.joinToString(",") { it.id } + "|" +
+            state.currentTrackIndex + "|" + state.isPlaying
+        if (key == lastPersistedQueueKey) return
+        lastPersistedQueueKey = key
+        try {
+            val arr = JSONArray()
+            playlist.forEach { t ->
+                arr.put(
+                    JSONObject().apply {
+                        put("id", t.id)
+                        put("title", t.title)
+                        put("artist", t.artist)
+                        put("album", t.album)
+                        put("artworkUrl", t.artworkUrl ?: "")
+                        put("durationMs", t.durationMs)
+                        put("mediaUri", t.mediaUri)
+                        put("artistChannelId", t.artistChannelId ?: "")
+                    }
+                )
+            }
+            queuePrefs.edit()
+                .putString("queue", arr.toString())
+                .putInt("index", state.currentTrackIndex)
+                .putLong("positionMs", state.currentPositionMs)
+                .apply()
+        } catch (_: Exception) {
+            // Best-effort: a failed snapshot just means cold restore skips.
+        }
+    }
+
+    private data class SavedQueue(
+        val tracks: List<Track>,
+        val index: Int,
+        val positionMs: Long,
+    )
+
+    private fun loadSavedQueue(): SavedQueue? = try {
+        val raw = queuePrefs.getString("queue", null) ?: return null
+        val arr = JSONArray(raw)
+        val tracks = (0 until arr.length()).map { i ->
+            val o = arr.getJSONObject(i)
+            Track(
+                id = o.optString("id"),
+                title = o.optString("title"),
+                artist = o.optString("artist"),
+                album = o.optString("album"),
+                artworkUrl = o.optString("artworkUrl").takeIf { it.isNotEmpty() },
+                durationMs = o.optLong("durationMs"),
+                mediaUri = o.optString("mediaUri"),
+                artistChannelId = o.optString("artistChannelId").takeIf { it.isNotEmpty() },
+            )
+        }.filter { it.id.isNotBlank() && it.mediaUri.isNotBlank() }
+        if (tracks.isEmpty()) null
+        else SavedQueue(
+            tracks,
+            queuePrefs.getInt("index", 0),
+            queuePrefs.getLong("positionMs", 0L),
+        )
+    } catch (_: Exception) {
+        null
+    }
+
+    /**
+     * Cold-connect restore: a fresh session starts with an empty
+     * timeline, which makes buffered tile ops (toggle/next/prev)
+     * no-ops. Rebuild the persisted queue PAUSED at the saved position;
+     * buffered ops replay right after this in connect(), so a cold tile
+     * tap then behaves exactly like a warm one.
+     */
+    private fun restoreSavedQueueIfEmpty(controller: MediaController) {
+        if (controller.mediaItemCount > 0) return
+        val saved = loadSavedQueue() ?: return
+        val index = saved.index.coerceIn(0, saved.tracks.lastIndex)
+        val items = WearsicMediaItemFactory.buildMediaItems(saved.tracks)
+        controller.setMediaItems(items, index, saved.positionMs)
+        controller.prepare()
+        lastTrackIndex = index
+        _uiState.update { current ->
+            current.copy(
+                playlist = saved.tracks,
+                currentTrackIndex = index,
+                currentTrack = saved.tracks[index],
+                currentPositionMs = saved.positionMs,
+                durationMs = saved.tracks[index].durationMs,
+                isPlaying = false,
+                isBuffering = false,
+            )
+        }
+        updateStateFromPlayer(controller)
     }
 
     /**

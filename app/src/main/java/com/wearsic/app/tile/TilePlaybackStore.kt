@@ -14,6 +14,8 @@ object TilePlaybackStore {
         val isPlaying: Boolean = false,
         val hasTrack: Boolean = false,
         val progressFraction: Float = 0f,
+        val trackId: String = "",
+        val artworkUrl: String? = null,
     )
 
     @Volatile
@@ -28,6 +30,8 @@ object TilePlaybackStore {
         isPlaying: Boolean,
         hasTrack: Boolean,
         progressFraction: Float = 0f,
+        trackId: String = "",
+        artworkUrl: String? = null,
     ): Boolean {
         val previous = current
         val next = Snapshot(
@@ -36,12 +40,16 @@ object TilePlaybackStore {
             isPlaying = isPlaying,
             hasTrack = hasTrack,
             progressFraction = progressFraction.coerceIn(0f, 1f),
+            trackId = trackId.trim(),
+            artworkUrl = artworkUrl?.trim()?.takeIf { it.isNotEmpty() },
         )
         current = next
         return previous.hasTrack != next.hasTrack ||
             previous.title != next.title ||
             previous.artist != next.artist ||
-            previous.isPlaying != next.isPlaying
+            previous.isPlaying != next.isPlaying ||
+            previous.trackId != next.trackId ||
+            previous.artworkUrl != next.artworkUrl
     }
 
     /** Test hook: back to the idle snapshot. */

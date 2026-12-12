@@ -27,6 +27,7 @@ The current app and server are both **1.0.11** (`app/build.gradle.kts`,
 
 - Album songs opened from an artist page showed no artist. They now
   carry the album's artist, name, and artwork.
+- Wear OS tile now appears in Add tiles (moved to the current tile API).
 
 ## 1.0.10 - 2026-12-11
 

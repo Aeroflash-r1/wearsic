@@ -61,15 +61,32 @@
         <service
             android:name=".tile.WearsicTileService"
             android:exported="true"
+            android:icon="@drawable/tile_preview"
             android:label="@string/tile_label"
-            android:permission="com.google.android.wearable.permission.BIND_TILE_SERVICE">
+            android:permission="com.google.android.wearable.permission.BIND_TILE_PROVIDER">
             <intent-filter>
-                <action android:name="androidx.wear.tiles.action.BIND_TILE_SERVICE" />
+                <action android:name="androidx.wear.tiles.action.BIND_TILE_PROVIDER" />
             </intent-filter>
             <meta-data
                 android:name="android.service.tile_preview"
-                android:resource="@mipmap/ic_launcher" />
+                android:resource="@drawable/tile_preview" />
         </service>
+
+        <!-- Invisible trampoline for tile transport buttons: forwards the
+             command to the playback controller and finishes immediately,
+             so tapping play/next on the tile never opens the app UI. -->
+        <activity
+            android:name=".tile.TileCommandActivity"
+            android:exported="true"
+            android:excludeFromRecents="true"
+            android:launchMode="singleInstance"
+            android:taskAffinity="com.wearsic.app.tile.command"
+            android:theme="@android:style/Theme.NoDisplay" />
+
+        <!-- Executes tile transport commands without UI (see the trampoline). -->
+        <service
+            android:name=".tile.TileCommandService"
+            android:exported="false" />
 
         <activity
             android:name=".MainActivity"

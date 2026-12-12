@@ -1,0 +1,12 @@
+<?xml version="1.0" encoding="UTF-8"?>
+<testsuite name="com.wearsic.app.QueueDragTest" tests="6" skipped="0" failures="0" errors="0" timestamp="2026-12-12T06:20:19.510Z" hostname="runnervm5g69j" time="1.038">
+  <properties/>
+  <testcase name="draggingSongCardDown_shiftsNeighborCleanly_andReordersOnRelease" classname="com.wearsic.app.QueueDragTest" time="0.237"/>
+  <testcase name="compactRoundFace_longPressHitsExactCard" classname="com.wearsic.app.QueueDragTest" time="0.161"/>
+  <testcase name="longPressingUpperHalfOfSongCard_liftsThatExactCard_notPreviousCard" classname="com.wearsic.app.QueueDragTest" time="0.175"/>
+  <testcase name="draggingSongCardUp_reordersUpward" classname="com.wearsic.app.QueueDragTest" time="0.213"/>
+  <testcase name="quickTapOnSongCard_playsWithoutStartingDrag" classname="com.wearsic.app.QueueDragTest" time="0.118"/>
+  <testcase name="holdingNowPlayingCard_doesNotLiftOrMove" classname="com.wearsic.app.QueueDragTest" time="0.129"/>
+  <system-out><![CDATA[]]></system-out>
+  <system-err><![CDATA[]]></system-err>
+</testsuite>

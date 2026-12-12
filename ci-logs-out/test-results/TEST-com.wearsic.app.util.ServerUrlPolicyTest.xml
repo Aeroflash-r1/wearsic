@@ -1,0 +1,12 @@
+<?xml version="1.0" encoding="UTF-8"?>
+<testsuite name="com.wearsic.app.util.ServerUrlPolicyTest" tests="6" skipped="0" failures="0" errors="0" timestamp="2026-12-12T06:20:27.422Z" hostname="runnervm5g69j" time="0.001">
+  <properties/>
+  <testcase name="loopback and rfc1918 ipv4 literals are local" classname="com.wearsic.app.util.ServerUrlPolicyTest" time="0.0"/>
+  <testcase name="numeric ipv4 shorthands are never local hostnames" classname="com.wearsic.app.util.ServerUrlPolicyTest" time="0.0"/>
+  <testcase name="cleartext is only allowed for local hosts" classname="com.wearsic.app.util.ServerUrlPolicyTest" time="0.0"/>
+  <testcase name="ipv6 loopback link-local and ula are local" classname="com.wearsic.app.util.ServerUrlPolicyTest" time="0.0"/>
+  <testcase name="localhost and mDNS names are local" classname="com.wearsic.app.util.ServerUrlPolicyTest" time="0.0"/>
+  <testcase name="public domains and public ips are not local" classname="com.wearsic.app.util.ServerUrlPolicyTest" time="0.0"/>
+  <system-out><![CDATA[]]></system-out>
+  <system-err><![CDATA[]]></system-err>
+</testsuite>

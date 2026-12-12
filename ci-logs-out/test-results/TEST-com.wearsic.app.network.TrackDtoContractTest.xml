@@ -1,0 +1,10 @@
+<?xml version="1.0" encoding="UTF-8"?>
+<testsuite name="com.wearsic.app.network.TrackDtoContractTest" tests="4" skipped="0" failures="0" errors="0" timestamp="2026-12-12T06:20:26.865Z" hostname="runnervm5g69j" time="0.005">
+  <properties/>
+  <testcase name="serializesPostBodyWithServerFieldNames" classname="com.wearsic.app.network.TrackDtoContractTest" time="0.001"/>
+  <testcase name="decodesRealServerSearchResponse" classname="com.wearsic.app.network.TrackDtoContractTest" time="0.0"/>
+  <testcase name="decodesAccountStatusWithThumbnail" classname="com.wearsic.app.network.TrackDtoContractTest" time="0.004"/>
+  <testcase name="decodesArtistChannelIdAndCarriesItToDomain" classname="com.wearsic.app.network.TrackDtoContractTest" time="0.0"/>
+  <system-out><![CDATA[]]></system-out>
+  <system-err><![CDATA[]]></system-err>
+</testsuite>

@@ -1,0 +1,15 @@
+<?xml version="1.0" encoding="UTF-8"?>
+<testsuite name="com.wearsic.app.data.HistoryEventTrackerTest" tests="9" skipped="0" failures="0" errors="0" timestamp="2026-12-12T06:20:26.032Z" hostname="runnervm5g69j" time="0.027">
+  <properties/>
+  <testcase name="completion ends the song once and does not restart on the end snapshot" classname="com.wearsic.app.data.HistoryEventTrackerTest" time="0.001"/>
+  <testcase name="queue is capped" classname="com.wearsic.app.data.HistoryEventTrackerTest" time="0.017"/>
+  <testcase name="queue persists events in order and retries the head only" classname="com.wearsic.app.data.HistoryEventTrackerTest" time="0.008"/>
+  <testcase name="pause emits once and playback resumes without a new start" classname="com.wearsic.app.data.HistoryEventTrackerTest" time="0.0"/>
+  <testcase name="blank track stops the session" classname="com.wearsic.app.data.HistoryEventTrackerTest" time="0.001"/>
+  <testcase name="seek emits immediately and is not mistaken for played time" classname="com.wearsic.app.data.HistoryEventTrackerTest" time="0.0"/>
+  <testcase name="seek back emits immediately too" classname="com.wearsic.app.data.HistoryEventTrackerTest" time="0.0"/>
+  <testcase name="new track starts once and periodic progress follows the interval" classname="com.wearsic.app.data.HistoryEventTrackerTest" time="0.0"/>
+  <testcase name="track change ends the previous song as skipped and starts the next" classname="com.wearsic.app.data.HistoryEventTrackerTest" time="0.0"/>
+  <system-out><![CDATA[]]></system-out>
+  <system-err><![CDATA[]]></system-err>
+</testsuite>

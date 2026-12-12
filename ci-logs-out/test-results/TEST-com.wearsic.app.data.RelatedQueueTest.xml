@@ -1,0 +1,11 @@
+<?xml version="1.0" encoding="UTF-8"?>
+<testsuite name="com.wearsic.app.data.RelatedQueueTest" tests="5" skipped="0" failures="0" errors="0" timestamp="2026-12-12T06:20:26.060Z" hostname="runnervm5g69j" time="0.004">
+  <properties/>
+  <testcase name="distinct titles survive in order and the limit is respected" classname="com.wearsic.app.data.RelatedQueueTest" time="0.001"/>
+  <testcase name="same title from another artist or uploader is dropped" classname="com.wearsic.app.data.RelatedQueueTest" time="0.001"/>
+  <testcase name="removes the seed and repeats of the same id" classname="com.wearsic.app.data.RelatedQueueTest" time="0.0"/>
+  <testcase name="blank ids are skipped" classname="com.wearsic.app.data.RelatedQueueTest" time="0.001"/>
+  <testcase name="variant suffixes normalize to the same song" classname="com.wearsic.app.data.RelatedQueueTest" time="0.0"/>
+  <system-out><![CDATA[]]></system-out>
+  <system-err><![CDATA[]]></system-err>
+</testsuite>

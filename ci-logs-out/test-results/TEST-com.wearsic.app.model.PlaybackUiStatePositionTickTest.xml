@@ -1,0 +1,14 @@
+<?xml version="1.0" encoding="UTF-8"?>
+<testsuite name="com.wearsic.app.model.PlaybackUiStatePositionTickTest" tests="8" skipped="0" failures="0" errors="0" timestamp="2026-12-12T06:20:26.806Z" hostname="runnervm5g69j" time="0.0">
+  <properties/>
+  <testcase name="a queue edit is a real change" classname="com.wearsic.app.model.PlaybackUiStatePositionTickTest" time="0.0"/>
+  <testcase name="buffering is a real change" classname="com.wearsic.app.model.PlaybackUiStatePositionTickTest" time="0.0"/>
+  <testcase name="play-pause is a real change" classname="com.wearsic.app.model.PlaybackUiStatePositionTickTest" time="0.0"/>
+  <testcase name="a duration or error change is a real change" classname="com.wearsic.app.model.PlaybackUiStatePositionTickTest" time="0.0"/>
+  <testcase name="identical states are equivalent" classname="com.wearsic.app.model.PlaybackUiStatePositionTickTest" time="0.0"/>
+  <testcase name="a new track is a real change" classname="com.wearsic.app.model.PlaybackUiStatePositionTickTest" time="0.0"/>
+  <testcase name="shuffle and repeat are real changes" classname="com.wearsic.app.model.PlaybackUiStatePositionTickTest" time="0.0"/>
+  <testcase name="a position-only change is an equivalent state" classname="com.wearsic.app.model.PlaybackUiStatePositionTickTest" time="0.0"/>
+  <system-out><![CDATA[]]></system-out>
+  <system-err><![CDATA[]]></system-err>
+</testsuite>

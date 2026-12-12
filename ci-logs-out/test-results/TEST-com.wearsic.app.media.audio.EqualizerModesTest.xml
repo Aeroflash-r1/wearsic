@@ -1,0 +1,12 @@
+<?xml version="1.0" encoding="UTF-8"?>
+<testsuite name="com.wearsic.app.media.audio.EqualizerModesTest" tests="6" skipped="0" failures="0" errors="0" timestamp="2026-12-12T06:20:26.718Z" hostname="runnervm5g69j" time="0.003">
+  <properties/>
+  <testcase name="unknown stored modes fall back to off" classname="com.wearsic.app.media.audio.EqualizerModesTest" time="0.001"/>
+  <testcase name="gains clamp to the device band range" classname="com.wearsic.app.media.audio.EqualizerModesTest" time="0.001"/>
+  <testcase name="interpolation is smooth between control points" classname="com.wearsic.app.media.audio.EqualizerModesTest" time="0.0"/>
+  <testcase name="frequencies outside the curve saturate at the end points" classname="com.wearsic.app.media.audio.EqualizerModesTest" time="0.0"/>
+  <testcase name="curves hit their control points exactly" classname="com.wearsic.app.media.audio.EqualizerModesTest" time="0.0"/>
+  <testcase name="off is perfectly flat at every frequency" classname="com.wearsic.app.media.audio.EqualizerModesTest" time="0.001"/>
+  <system-out><![CDATA[]]></system-out>
+  <system-err><![CDATA[]]></system-err>
+</testsuite>

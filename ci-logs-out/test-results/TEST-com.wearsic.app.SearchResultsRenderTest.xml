@@ -1,0 +1,9 @@
+<?xml version="1.0" encoding="UTF-8"?>
+<testsuite name="com.wearsic.app.SearchResultsRenderTest" tests="3" skipped="0" failures="0" errors="0" timestamp="2026-12-12T06:20:25.579Z" hostname="runnervm5g69j" time="0.445">
+  <properties/>
+  <testcase name="searchResults_showEmptyMessage_whenNoResults" classname="com.wearsic.app.SearchResultsRenderTest" time="0.086"/>
+  <testcase name="searchRow_longPressOpensActions_withoutPlaying" classname="com.wearsic.app.SearchResultsRenderTest" time="0.188"/>
+  <testcase name="searchResults_render_rows_when_listHasResults" classname="com.wearsic.app.SearchResultsRenderTest" time="0.168"/>
+  <system-out><![CDATA[]]></system-out>
+  <system-err><![CDATA[]]></system-err>
+</testsuite>

@@ -1,0 +1,11 @@
+<?xml version="1.0" encoding="UTF-8"?>
+<testsuite name="com.wearsic.app.update.AppUpdateManagerTest" tests="5" skipped="0" failures="0" errors="0" timestamp="2026-12-12T06:20:27.375Z" hostname="runnervm5g69j" time="0.03">
+  <properties/>
+  <testcase name="missing advertised checksum fails closed even when a header is present" classname="com.wearsic.app.update.AppUpdateManagerTest" time="0.001"/>
+  <testcase name="checksum header may confirm but never override the advertised sha" classname="com.wearsic.app.update.AppUpdateManagerTest" time="0.0"/>
+  <testcase name="streaming refuses a body past the cap" classname="com.wearsic.app.update.AppUpdateManagerTest" time="0.027"/>
+  <testcase name="streaming enforces the size cap and hashes what it writes" classname="com.wearsic.app.update.AppUpdateManagerTest" time="0.001"/>
+  <testcase name="resume prefix counts toward the cap" classname="com.wearsic.app.update.AppUpdateManagerTest" time="0.001"/>
+  <system-out><![CDATA[]]></system-out>
+  <system-err><![CDATA[]]></system-err>
+</testsuite>

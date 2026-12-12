@@ -1,0 +1,12 @@
+<?xml version="1.0" encoding="UTF-8"?>
+<testsuite name="com.wearsic.app.ui.viewmodel.StatsCalculatorTest" tests="6" skipped="0" failures="0" errors="0" timestamp="2026-12-12T06:20:27.363Z" hostname="runnervm5g69j" time="0.011">
+  <properties/>
+  <testcase name="formatMinutes renders digest-friendly values" classname="com.wearsic.app.ui.viewmodel.StatsCalculatorTest" time="0.003"/>
+  <testcase name="weekly digest splits this week from last week" classname="com.wearsic.app.ui.viewmodel.StatsCalculatorTest" time="0.005"/>
+  <testcase name="streak counts consecutive days ending today or yesterday" classname="com.wearsic.app.ui.viewmodel.StatsCalculatorTest" time="0.001"/>
+  <testcase name="top song artwork and id come from its latest event" classname="com.wearsic.app.ui.viewmodel.StatsCalculatorTest" time="0.0"/>
+  <testcase name="total override wins over the capped recent window" classname="com.wearsic.app.ui.viewmodel.StatsCalculatorTest" time="0.001"/>
+  <testcase name="empty history yields the empty state" classname="com.wearsic.app.ui.viewmodel.StatsCalculatorTest" time="0.0"/>
+  <system-out><![CDATA[]]></system-out>
+  <system-err><![CDATA[]]></system-err>
+</testsuite>

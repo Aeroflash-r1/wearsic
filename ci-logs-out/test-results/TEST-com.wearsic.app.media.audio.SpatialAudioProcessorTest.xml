@@ -1,0 +1,10 @@
+<?xml version="1.0" encoding="UTF-8"?>
+<testsuite name="com.wearsic.app.media.audio.SpatialAudioProcessorTest" tests="4" skipped="0" failures="0" errors="0" timestamp="2026-12-12T06:20:26.721Z" hostname="runnervm5g69j" time="0.014">
+  <properties/>
+  <testcase name="non 16 bit input is rejected" classname="com.wearsic.app.media.audio.SpatialAudioProcessorTest" time="0.008"/>
+  <testcase name="enabled rotates the stereo image" classname="com.wearsic.app.media.audio.SpatialAudioProcessorTest" time="0.005"/>
+  <testcase name="mono output is rejected so the processor stays inactive" classname="com.wearsic.app.media.audio.SpatialAudioProcessorTest" time="0.0"/>
+  <testcase name="disabled is a pure passthrough" classname="com.wearsic.app.media.audio.SpatialAudioProcessorTest" time="0.0"/>
+  <system-out><![CDATA[]]></system-out>
+  <system-err><![CDATA[]]></system-err>
+</testsuite>

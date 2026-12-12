@@ -1,0 +1,10 @@
+<?xml version="1.0" encoding="UTF-8"?>
+<testsuite name="com.wearsic.app.network.WearsicHttpCleartextTest" tests="4" skipped="0" failures="0" errors="0" timestamp="2026-12-12T06:20:26.872Z" hostname="runnervm5g69j" time="0.379">
+  <properties/>
+  <testcase name="image client never sends the api key while the api client does" classname="com.wearsic.app.network.WearsicHttpCleartextTest" time="0.075"/>
+  <testcase name="image client refuses public cleartext too" classname="com.wearsic.app.network.WearsicHttpCleartextTest" time="0.001"/>
+  <testcase name="public cleartext request is rejected before connecting" classname="com.wearsic.app.network.WearsicHttpCleartextTest" time="0.001"/>
+  <testcase name="lan cleartext passes the guard" classname="com.wearsic.app.network.WearsicHttpCleartextTest" time="0.302"/>
+  <system-out><![CDATA[]]></system-out>
+  <system-err><![CDATA[]]></system-err>
+</testsuite>

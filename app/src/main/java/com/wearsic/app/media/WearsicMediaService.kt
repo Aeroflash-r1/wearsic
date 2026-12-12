@@ -26,6 +26,7 @@ import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.SupervisorJob
 import kotlinx.coroutines.cancel
+import kotlinx.coroutines.flow.first
 import kotlinx.coroutines.launch
 
 class WearsicMediaService : MediaSessionService() {
@@ -179,7 +180,15 @@ class WearsicMediaService : MediaSessionService() {
         override fun onAudioDevicesAdded(addedDevices: Array<out AudioDeviceInfo>) {
             if (addedDevices.any { it.isHeadphoneLike() }) {
                 serviceScope.launch {
-                    WearsicPreferencesRepository(this@WearsicMediaService).setSpatialEnabled(true)
+                    val repository = WearsicPreferencesRepository(this@WearsicMediaService)
+                    // Auto-enable is a first-connect courtesy only: once the
+                    // user has explicitly toggled spatial (on OR off), their
+                    // choice wins forever — previously every headphone
+                    // connect (and the initial Added burst at service start)
+                    // silently flipped a user's OFF back to ON.
+                    if (!repository.spatialUserSetFlow.first()) {
+                        repository.setSpatialEnabled(true)
+                    }
                 }
             }
         }

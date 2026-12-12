@@ -162,7 +162,7 @@ class SettingsViewModel(application: Application) : AndroidViewModel(application
 
     fun setSpatialEnabled(enabled: Boolean) {
         com.wearsic.app.media.audio.SpatialEffectSettings.enabled = enabled
-        viewModelScope.launch { preferencesRepository.setSpatialEnabled(enabled) }
+        viewModelScope.launch { preferencesRepository.setSpatialEnabledByUser(enabled) }
     }
 
     fun setSpatialRotationMs(ms: Int) {

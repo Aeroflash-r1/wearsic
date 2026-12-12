@@ -66,6 +66,13 @@ class WearsicPreferencesRepository(private val context: Context) {
          * "eightd_enabled" name so existing installs keep their setting.)
          */
         val KEY_SPATIAL_ENABLED = booleanPreferencesKey("eightd_enabled")
+        /**
+         * True once the user has explicitly toggled spatial themselves.
+         * The headphone-connect auto-enable must never override an
+         * explicit choice (a persisted value alone also counts, which
+         * migrates installs that toggled before this key existed).
+         */
+        val KEY_SPATIAL_USER_SET = booleanPreferencesKey("eightd_user_set")
         /** Equalizer sound mode ([com.wearsic.app.media.audio.EqualizerMode] name). */
         val KEY_EQUALIZER_MODE = stringPreferencesKey("equalizer_mode")
         /**
@@ -336,6 +343,21 @@ class WearsicPreferencesRepository(private val context: Context) {
 
     suspend fun setSpatialEnabled(enabled: Boolean) {
         editPreferences { preferences -> preferences[KEY_SPATIAL_ENABLED] = enabled }
+    }
+
+    /** True once the user has explicitly chosen a spatial state themselves. */
+    val spatialUserSetFlow: Flow<Boolean> = context.dataStore.data
+        .catch { emit(emptyPreferences()) }
+        .map { preferences ->
+            preferences[KEY_SPATIAL_USER_SET] ?: (preferences[KEY_SPATIAL_ENABLED] != null)
+        }
+
+    /** Settings-toggle path: marks the choice explicit so auto-enable stops. */
+    suspend fun setSpatialEnabledByUser(enabled: Boolean) {
+        editPreferences { preferences ->
+            preferences[KEY_SPATIAL_ENABLED] = enabled
+            preferences[KEY_SPATIAL_USER_SET] = true
+        }
     }
 
     val spatialRotationMsFlow: Flow<Int> = context.dataStore.data

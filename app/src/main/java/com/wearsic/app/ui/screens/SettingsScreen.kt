@@ -192,6 +192,9 @@ fun SettingsScreen(
     /** Liquid-glass material on dialogs/sheets/pills (on by default). */
     liquidGlassEnabled: Boolean = true,
     onLiquidGlassToggled: (Boolean) -> Unit = {},
+    /** Opt-in: plain HTTP to public hosts (own port-forwarded server). */
+    allowPublicHttp: Boolean = false,
+    onAllowPublicHttpToggled: (Boolean) -> Unit = {},
     /** Spatial effect: rotate the stereo field (headphones only). */
     spatialEnabled: Boolean = false,
     onSpatialToggled: (Boolean) -> Unit = {},
@@ -705,6 +708,19 @@ fun SettingsScreen(
                         }
                     }
                 }
+            }
+
+            // Opt-in: plain HTTP to public hosts (own port-forwarded server).
+            // OFF by default — when ON the API key travels unencrypted.
+            item {
+                SettingsPillItem(
+                    title = "Allow public HTTP",
+                    subtitle = if (allowPublicHttp) "On · insecure, unencrypted" else "Off · HTTPS required publicly",
+                    icon = Icons.Rounded.Warning,
+                    iconTint = if (allowPublicHttp) WearsicError else LocalFlagshipColors.current.textMuted,
+                    onClick = { onAllowPublicHttpToggled(!allowPublicHttp) },
+                    testTag = "settings_allow_public_http"
+                )
             }
 
             // Storage Stats Pill

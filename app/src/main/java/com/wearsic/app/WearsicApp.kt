@@ -81,5 +81,11 @@ class WearsicApp : Application(), ImageLoaderFactory {
                 com.wearsic.app.network.WearsicHttp.client
             }
         }
+        // Drive the cleartext-policy opt-in process-wide (Settings toggle).
+        appScope.launch {
+            container.preferencesRepository.allowPublicHttpFlow.collect { enabled ->
+                com.wearsic.app.util.ServerUrlPolicy.allowPublicHttp = enabled
+            }
+        }
     }
 }

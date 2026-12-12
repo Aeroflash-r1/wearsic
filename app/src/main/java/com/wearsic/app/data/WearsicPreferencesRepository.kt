@@ -96,6 +96,7 @@ class WearsicPreferencesRepository(private val context: Context) {
          * in any card background), white text/hairlines, white accent.
          */
         val KEY_MONO_BW = booleanPreferencesKey("mono_black_white")
+        val KEY_ALLOW_PUBLIC_HTTP = booleanPreferencesKey("allow_public_http")
         /**
          * Liquid-glass material on dialogs/sheets/pills (translucent sheen
          * over the existing UI). On by default; off renders the flat look.
@@ -371,6 +372,15 @@ class WearsicPreferencesRepository(private val context: Context) {
 
     suspend fun setMonoBw(enabled: Boolean) {
         editPreferences { preferences -> preferences[KEY_MONO_BW] = enabled }
+    }
+
+    /** Opt-in: plain HTTP to public hosts (own port-forwarded server). */
+    val allowPublicHttpFlow: Flow<Boolean> = context.dataStore.data
+        .catch { emit(emptyPreferences()) }
+        .map { preferences -> preferences[KEY_ALLOW_PUBLIC_HTTP] ?: false }
+
+    suspend fun setAllowPublicHttp(enabled: Boolean) {
+        editPreferences { preferences -> preferences[KEY_ALLOW_PUBLIC_HTTP] = enabled }
     }
 
     val liquidGlassFlow: Flow<Boolean> = context.dataStore.data

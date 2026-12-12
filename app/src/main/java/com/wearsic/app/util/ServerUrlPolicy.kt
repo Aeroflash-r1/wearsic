@@ -23,6 +23,15 @@ package com.wearsic.app.util
  */
 object ServerUrlPolicy {
 
+    /**
+     * User opt-in (Settings): allow plain http:// to public hosts, e.g. a
+     * self-hosted server behind the user's own port forwarding. OFF by
+     * default — when on, the API key travels unencrypted. Driven from
+     * the preferences flow in WearsicApp.
+     */
+    @Volatile
+    var allowPublicHttp: Boolean = false
+
     /** True when [host] denotes a local/private network target. */
     fun isLocalNetworkHost(host: String): Boolean {
         val h = host.trim().lowercase().removeSurrounding("[", "]").removeSuffix(".")
@@ -80,7 +89,8 @@ object ServerUrlPolicy {
         }
     }
 
-    /** True when [scheme] + [host] may be used (http only for local hosts). */
+    /** True when [scheme] + [host] may be used (http only for local hosts,
+     *  unless the user opted in to public HTTP in Settings). */
     fun isCleartextAllowed(scheme: String, host: String): Boolean =
-        !scheme.equals("http", ignoreCase = true) || isLocalNetworkHost(host)
+        !scheme.equals("http", ignoreCase = true) || allowPublicHttp || isLocalNetworkHost(host)
 }

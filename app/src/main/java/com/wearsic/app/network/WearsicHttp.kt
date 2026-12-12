@@ -106,7 +106,7 @@ object WearsicHttp {
      */
     private val cleartextGuardInterceptor = Interceptor { chain ->
         val url = chain.request().url
-        if (url.scheme == "http" && !ServerUrlPolicy.isLocalNetworkHost(url.host)) {
+        if (url.scheme == "http" && !ServerUrlPolicy.isCleartextAllowed(url.scheme, url.host)) {
             throw IOException(
                 "Refusing cleartext http:// to ${url.host}: use https:// for non-local servers"
             )
@@ -125,7 +125,7 @@ object WearsicHttp {
     private val redirectGuardInterceptor = Interceptor { chain ->
         val request = chain.request()
         val url = request.url
-        if (url.scheme == "http" && !ServerUrlPolicy.isLocalNetworkHost(url.host)) {
+        if (url.scheme == "http" && !ServerUrlPolicy.isCleartextAllowed(url.scheme, url.host)) {
             throw IOException(
                 "Refusing cleartext http:// to ${url.host}: use https:// for non-local servers"
             )

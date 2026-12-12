@@ -152,6 +152,14 @@ class SettingsViewModel(application: Application) : AndroidViewModel(application
         viewModelScope.launch { preferencesRepository.setLiquidGlass(enabled) }
     }
 
+    /** Opt-in: plain HTTP to public hosts (own port-forwarded server). */
+    val allowPublicHttp: StateFlow<Boolean> = preferencesRepository.allowPublicHttpFlow
+        .stateIn(viewModelScope, SharingStarted.WhileSubscribed(5000), false)
+
+    fun setAllowPublicHttp(enabled: Boolean) {
+        viewModelScope.launch { preferencesRepository.setAllowPublicHttp(enabled) }
+    }
+
     fun setSpatialEnabled(enabled: Boolean) {
         com.wearsic.app.media.audio.SpatialEffectSettings.enabled = enabled
         viewModelScope.launch { preferencesRepository.setSpatialEnabled(enabled) }

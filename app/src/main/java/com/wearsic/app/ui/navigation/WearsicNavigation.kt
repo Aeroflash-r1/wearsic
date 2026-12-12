@@ -111,6 +111,7 @@ fun WearsicApp(
     val glossyGrey by settingsVM.glossyGrey.collectAsStateWithLifecycle()
     val monoBw by settingsVM.monoBw.collectAsStateWithLifecycle()
     val liquidGlassEnabled by settingsVM.liquidGlass.collectAsStateWithLifecycle()
+    val allowPublicHttp by settingsVM.allowPublicHttp.collectAsStateWithLifecycle()
 
     val rotaryDirectionInverted by settingsVM.rotaryDirectionInverted.collectAsStateWithLifecycle()
 
@@ -784,6 +785,8 @@ fun WearsicApp(
                                     onMonoToggled = { settingsVM.setMonoBw(it) },
                                     liquidGlassEnabled = liquidGlassEnabled,
                                     onLiquidGlassToggled = { settingsVM.setLiquidGlass(it) },
+                                    allowPublicHttp = allowPublicHttp,
+                                    onAllowPublicHttpToggled = { settingsVM.setAllowPublicHttp(it) },
                                     onShareListeningToggled = { settingsVM.setShareListening(it) },
                                     spatialEnabled = spatialEnabled,
                                     onSpatialToggled = { settingsVM.setSpatialEnabled(it) },

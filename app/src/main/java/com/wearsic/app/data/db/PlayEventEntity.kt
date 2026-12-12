@@ -20,4 +20,6 @@ data class PlayEventEntity(
     val artist: String,
     val durationMs: Long,
     val playedAt: Long,
+    /** Artwork URL at play time (v10+; older rows carry ""). */
+    val artworkUrl: String = "",
 )

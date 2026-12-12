@@ -1,12 +1,15 @@
 package com.wearsic.app.ui.components
+import com.wearsic.app.ui.theme.liquidPanelBrush
 import com.wearsic.app.ui.theme.LocalFlagshipColors
 import com.wearsic.app.ui.theme.FlagshipDisplayFont
 import com.wearsic.app.ui.theme.FlagshipBodyFont
+import com.wearsic.app.ui.theme.liquidGlass
 
 import androidx.compose.foundation.background
 import androidx.compose.foundation.border
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
+import androidx.compose.foundation.layout.BoxWithConstraints
 import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.Spacer
@@ -37,6 +40,7 @@ import androidx.compose.material.icons.rounded.FavoriteBorder
 import androidx.compose.material.icons.rounded.PlayArrow
 import androidx.compose.material.icons.automirrored.rounded.QueueMusic
 import androidx.compose.runtime.Composable
+import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
@@ -44,6 +48,7 @@ import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
+import androidx.compose.ui.draw.clipToBounds
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.graphics.SolidColor
 import androidx.compose.ui.platform.testTag
@@ -84,6 +89,11 @@ fun WearsicTrackActionSheet(
 ) {
     var mode by remember { mutableStateOf("menu") } // menu | pick | create
     var newName by remember { mutableStateOf("") }
+    // One scroll state for the body, RESET on every mode switch: sharing
+    // the offset across modes pushed pick/create's first row half-off the
+    // top of the viewport whenever the menu had been scrolled.
+    val sheetScroll = rememberScrollState()
+    LaunchedEffect(mode) { sheetScroll.scrollTo(0) }
 
     // FULL-SCREEN Wear OS page: no floating card. The whole face is the
     // screen, with a proper header, scrollable rows and a round-safe column
@@ -91,7 +101,7 @@ fun WearsicTrackActionSheet(
     WearsicRoundColumn(
         modifier = modifier
             .fillMaxSize()
-            .background(Color.Black)
+            .background(liquidPanelBrush())
             .testTag("track_action_sheet")
             .wearsicEntrance(riseDp = 8f)
     ) {
@@ -146,18 +156,27 @@ fun WearsicTrackActionSheet(
 
         // Body: scrollable, one full-width action per row, centred when it
         // is shorter than the viewport.
-        Box(
+        BoxWithConstraints(
             modifier = Modifier
                 .weight(1f)
-                .fillMaxWidth(),
-            contentAlignment = Alignment.Center,
+                .fillMaxWidth()
+                // Clip scroll overflow to the body viewport (same fix as
+                // WearsicDialogPanel: rows must never draw over the header).
+                .clipToBounds(),
         ) {
+            // Top-aligned scroll body (see WearsicDialogPanel): first row
+            // always fully visible, tall sheets scroll — never clipped.
+            val viewportHeight = maxHeight
             Column(
                 modifier = Modifier
                     .fillMaxWidth()
-                    .verticalScroll(rememberScrollState())
+                    .verticalScroll(sheetScroll)
+                    .heightIn(min = viewportHeight)
                     .padding(vertical = 8.dp),
                 verticalArrangement = Arrangement.spacedBy(6.dp),
+                // Centre wrap-content children (the 70% divider) on the
+                // sheet's centreline; full-width rows are unaffected.
+                horizontalAlignment = Alignment.CenterHorizontally,
             ) {
 
             when (mode) {
@@ -169,7 +188,9 @@ fun WearsicTrackActionSheet(
                     if (onToggleFavorite != null) {
                         SheetAction(
                             if (isFavorite) Icons.Rounded.Favorite else Icons.Rounded.FavoriteBorder,
-                            if (isFavorite) "Remove favorite" else "Add favorite"
+                            // Short toggle labels (match the player Actions
+                            // wording): "Remove favorite" truncated in-row.
+                            if (isFavorite) "Favorited" else "Favorite"
                         ) { onDismiss(); onToggleFavorite() }
                     }
                     if (onRemove != null) {
@@ -214,6 +235,19 @@ fun WearsicTrackActionSheet(
                                 fontSize = 12.sp
                             ),
                             cursorBrush = SolidColor(LocalWearsicAccent.current),
+                            // Placeholder, matching the Playlists create field —
+                            // an empty field used to render as a blank pill.
+                            decorationBox = { innerTextField ->
+                                if (newName.isEmpty()) {
+                                    Text(
+                                        "Playlist name...",
+                                        color = LocalFlagshipColors.current.textMuted,
+                                        fontFamily = FlagshipBodyFont,
+                                        fontSize = 12.sp,
+                                    )
+                                }
+                                innerTextField()
+                            },
                             keyboardOptions = KeyboardOptions(imeAction = ImeAction.Done),
                             keyboardActions = KeyboardActions(
                                 onDone = {
@@ -228,7 +262,7 @@ fun WearsicTrackActionSheet(
                         )
                     }
                     Spacer(modifier = Modifier.size(6.dp))
-                    SheetAction(Icons.Rounded.Add, "Create & add song") {
+                    SheetAction(Icons.Rounded.Add, "Create & add") {
                         val n = newName.trim()
                         if (n.isNotBlank()) {
                             onDismiss()
@@ -257,8 +291,9 @@ private fun SheetAction(
             .heightIn(min = 44.dp)
             .clip(RoundedCornerShape(18.dp))
             .wearsicClickable(pressedScale = 0.97f, onClick = onClick)
-            .background(LocalFlagshipColors.current.surface)
-            .border(1.dp, LocalFlagshipColors.current.hairline, RoundedCornerShape(18.dp))
+            .background(LocalFlagshipColors.current.surface.copy(alpha = 0.66f))
+            // Liquid glass over the translucent surface: sheen + specular rim.
+            .liquidGlass(RoundedCornerShape(18.dp))
             .padding(horizontal = 9.dp, vertical = 2.dp),
         verticalAlignment = Alignment.CenterVertically
     ) {

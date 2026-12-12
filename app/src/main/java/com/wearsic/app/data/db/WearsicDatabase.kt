@@ -15,7 +15,7 @@ import androidx.sqlite.db.SupportSQLiteDatabase
         WearsicLyricsEntity::class,
         PlayEventEntity::class,
     ],
-    version = 9,
+    version = 10,
     exportSchema = true,
 )
 abstract class WearsicDatabase : RoomDatabase() {
@@ -138,6 +138,14 @@ abstract class WearsicDatabase : RoomDatabase() {
             }
         }
 
+        // v10: play_events.artworkUrl so Statistics can show the actual
+        // song photo on the most-played card. Older rows default to "".
+        internal val MIGRATION_9_10 = object : Migration(9, 10) {
+            override fun migrate(db: SupportSQLiteDatabase) {
+                db.execSQL("ALTER TABLE play_events ADD COLUMN artworkUrl TEXT NOT NULL DEFAULT ''")
+            }
+        }
+
         fun getInstance(context: Context): WearsicDatabase {
             return INSTANCE ?: synchronized(this) {
                 INSTANCE ?: Room.databaseBuilder(
@@ -154,6 +162,7 @@ abstract class WearsicDatabase : RoomDatabase() {
                         MIGRATION_6_7,
                         MIGRATION_7_8,
                         MIGRATION_8_9,
+                        MIGRATION_9_10,
                     )
                     // Safety net: a future schema change that ships without a
                     // migration (or a DB created by a package-rename build)

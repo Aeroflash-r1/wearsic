@@ -1,5 +1,6 @@
 package com.wearsic.app.ui.screens
 import com.wearsic.app.ui.theme.wearsicHeroCardBrush
+import com.wearsic.app.ui.theme.liquidGlass
 import com.wearsic.app.ui.theme.LocalFlagshipColors
 import com.wearsic.app.ui.theme.FlagshipColors
 
@@ -478,9 +479,10 @@ fun HomeScreen(
                 )
             }
 
-            // Extra tail room so the LAST item can always be scrolled into the
-            // readable centre of the round face (the bezel otherwise hides it).
-            item { Spacer(modifier = Modifier.height(72.dp)) }
+            // Modest tail room only: enough that Settings clears the bottom
+            // bezel at max scroll — the old 72dp (+ padding) left half a
+            // black screen of dead scroll below it.
+            item { Spacer(modifier = Modifier.height(20.dp)) }
         }
     }
 
@@ -601,7 +603,8 @@ private fun WearsicActionCard(
             .fillMaxWidth()
             .clip(RoundedCornerShape(radius))
             .background(LocalFlagshipColors.current.surfaceHigh)
-            .border(1.dp, LocalFlagshipColors.current.glassBorder.copy(alpha = 0.5f), RoundedCornerShape(radius))
+            // Liquid glass sheen + specular rim over the fill.
+            .liquidGlass(RoundedCornerShape(radius))
             .wearsicClickable(pressedScale = 0.97f, onClick = onClick)
             .padding(horizontal = watchScaled(14.dp), vertical = watchScaled(12.dp))
             .then(if (testTag != null) Modifier.testTag(testTag) else Modifier),
@@ -776,7 +779,7 @@ private fun WearsicSongPickerSheet(
                         onClick = onDismiss
                     )
                 }
-                item { Spacer(Modifier.height(40.dp)) }
+                item { Spacer(Modifier.height(16.dp)) }
             }
         }
     }

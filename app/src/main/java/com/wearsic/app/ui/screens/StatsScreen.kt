@@ -22,7 +22,6 @@ import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.rounded.GraphicEq
-import androidx.compose.material.icons.rounded.LocalFireDepartment
 import androidx.compose.material.icons.rounded.MusicNote
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.LaunchedEffect
@@ -33,10 +32,13 @@ import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
+import androidx.compose.ui.layout.ContentScale
+import coil.compose.SubcomposeAsyncImage
 import androidx.compose.ui.graphics.Brush
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.platform.testTag
 import androidx.compose.ui.text.font.FontWeight
+import androidx.compose.ui.text.style.TextAlign
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
@@ -46,6 +48,7 @@ import androidx.wear.compose.material3.Icon
 import androidx.wear.compose.material3.ScreenScaffold
 import androidx.wear.compose.material3.Text
 import com.wearsic.app.ui.components.WearsicScreenHeader
+import com.wearsic.app.ui.components.WearsicSectionTitle
 import com.wearsic.app.ui.theme.LocalFlagshipColors
 import com.wearsic.app.ui.theme.LocalWearsicAccent
 import com.wearsic.app.ui.theme.WearsicAppBackground
@@ -57,7 +60,14 @@ import com.wearsic.app.ui.util.wearsicEntrance
 import com.wearsic.app.ui.util.wearsicRotaryScroll
 import com.wearsic.app.ui.viewmodel.StatsCalculator
 import com.wearsic.app.ui.viewmodel.StatsUiState
+import java.util.Locale
 import kotlin.math.roundToInt
+
+/** "12,345" — locale-stable grouping (never the device default digits). */
+private fun statsCount(value: Long): String = String.format(Locale.US, "%,d", value)
+
+/** Correct singular/plural for stat captions ("1 play", "2 plays"). */
+private fun playsWord(count: Long): String = if (count == 1L) "play" else "plays"
 
 /**
  * Statistics: plays, top artists, and the weekly digest — hero count-up,
@@ -93,7 +103,7 @@ internal fun StatsScreen(
                 WearsicScreenHeader(
                     title = "Statistics",
                     subtitle = if (stats.hasAnyPlays) {
-                        "${stats.totalPlays} plays all time"
+                        "${statsCount(stats.totalPlays)} ${playsWord(stats.totalPlays)} all time"
                     } else {
                         "Your week in music"
                     },
@@ -115,14 +125,9 @@ internal fun StatsScreen(
 
                 // ── Top artists ─────────────────────────────────────────
                 item {
-                    Text(
-                        text = "TOP ARTISTS",
-                        color = accent,
-                        fontFamily = WearsicDisplayFont,
-                        fontSize = 10.sp,
-                        fontWeight = FontWeight.Bold,
-                        letterSpacing = 0.8.sp,
-                        modifier = Modifier.padding(top = 6.dp),
+                    WearsicSectionTitle(
+                        label = "Top artists",
+                        modifier = Modifier.padding(horizontal = 6.dp),
                     )
                 }
                 items(stats.topArtists.size.coerceAtMost(5), key = { index -> "stats_artist_$index" }) { index ->
@@ -165,6 +170,9 @@ private fun WeeklyDigestHero(stats: StatsUiState, accent: Color) {
         }
     }
     val cardShape = RoundedCornerShape(WearsicDimens.CardRadius)
+    // Palette text (not hardcoded white): honors the user's text-colour
+    // tint and stays legible if the accent gradient runs light.
+    val colors = LocalFlagshipColors.current
     Column(
         modifier = Modifier
             .fillMaxWidth()
@@ -189,64 +197,86 @@ private fun WeeklyDigestHero(stats: StatsUiState, accent: Color) {
         )
         Row(verticalAlignment = Alignment.Bottom) {
             Text(
-                text = animatedPlays.toString(),
-                color = Color.White,
+                text = statsCount(animatedPlays.toLong()),
+                color = colors.textPrimary,
                 fontFamily = WearsicDisplayFont,
                 fontSize = 34.sp,
                 fontWeight = FontWeight.ExtraBold,
+                maxLines = 1,
+                softWrap = false,
                 modifier = Modifier.testTag("stats_week_plays"),
             )
             Spacer(modifier = Modifier.width(6.dp))
             Text(
-                text = "plays",
-                color = Color.White.copy(alpha = 0.75f),
-                fontFamily = WearsicDisplayFont,
-                fontSize = 12.sp,
-                fontWeight = FontWeight.SemiBold,
-                modifier = Modifier.padding(bottom = 5.dp),
-            )
-            Spacer(modifier = Modifier.weight(1f))
-            if (stats.playsLastWeek > 0) {
-                val delta = stats.weekDelta
-                val chipColor = when {
-                    delta > 0 -> Color(0xFF6EE7A8)
-                    delta < 0 -> Color(0xFFFF8F9C)
-                    else -> Color.White.copy(alpha = 0.6f)
-                }
-                Text(
-                    text = when {
-                        delta > 0 -> "▲ $delta vs last week"
-                        delta < 0 -> "▼ ${-delta} vs last week"
-                        else -> "Same as last week"
-                    },
-                    color = chipColor,
-                    fontFamily = WearsicDisplayFont,
-                    fontSize = 10.sp,
-                    fontWeight = FontWeight.Bold,
-                    modifier = Modifier.padding(bottom = 5.dp),
-                )
-            }
-        }
-        Spacer(modifier = Modifier.height(4.dp))
-        if (stats.topArtistThisWeek != null) {
-            Text(
-                text = "Top artist: ${stats.topArtistThisWeek}",
-                color = Color.White.copy(alpha = 0.92f),
+                text = "${playsWord(animatedPlays.toLong())} this week",
+                color = colors.textSecondary,
                 fontFamily = WearsicDisplayFont,
                 fontSize = 12.sp,
                 fontWeight = FontWeight.SemiBold,
                 maxLines = 1,
+                softWrap = false,
+                modifier = Modifier.padding(bottom = 5.dp),
+            )
+        }
+        // Week-over-week change on its OWN line — full wording, never
+        // squeezed beside the big number where it wrapped or clipped.
+        if (stats.playsLastWeek > 0) {
+            val delta = stats.weekDelta
+            val deltaColor = when {
+                delta > 0 -> Color(0xFF6EE7A8)
+                delta < 0 -> Color(0xFFFF8F9C)
+                else -> colors.textSecondary
+            }
+            Text(
+                text = when {
+                    delta > 0 -> "+$delta vs last week"
+                    delta < 0 -> "${-delta} fewer than last week"
+                    else -> "Same as last week"
+                },
+                color = deltaColor,
+                fontFamily = WearsicDisplayFont,
+                fontSize = 10.5.sp,
+                fontWeight = FontWeight.SemiBold,
+                maxLines = 1,
+                softWrap = false,
+                overflow = TextOverflow.Ellipsis,
+                modifier = Modifier.padding(top = 2.dp),
+            )
+        }
+        Spacer(modifier = Modifier.height(6.dp))
+        if (stats.topArtistThisWeek != null) {
+            // Stacked eyebrow + name: the old single line ("Top artist —
+            // Sai Abhyankkar") ellipsized the name mid-word at card width.
+            Text(
+                text = "TOP ARTIST",
+                color = colors.textMuted,
+                fontFamily = WearsicDisplayFont,
+                fontSize = 8.5.sp,
+                fontWeight = FontWeight.Bold,
+                letterSpacing = 0.8.sp,
+                maxLines = 1,
+                softWrap = false,
+            )
+            Text(
+                text = stats.topArtistThisWeek,
+                color = colors.textPrimary,
+                fontFamily = WearsicDisplayFont,
+                fontSize = 12.5.sp,
+                fontWeight = FontWeight.SemiBold,
+                maxLines = 1,
+                softWrap = false,
                 overflow = TextOverflow.Ellipsis,
                 modifier = Modifier.testTag("stats_top_artist_week"),
             )
         }
         Text(
-            text = "≈ ${StatsCalculator.formatMinutes(stats.minutesThisWeek)} of music",
-            color = Color.White.copy(alpha = 0.65f),
+            text = "${StatsCalculator.formatMinutes(stats.minutesThisWeek)} of listening",
+            color = colors.textMuted,
             fontFamily = WearsicDisplayFont,
             fontSize = 11.sp,
             fontWeight = FontWeight.Medium,
             maxLines = 1,
+            softWrap = false,
             overflow = TextOverflow.Ellipsis,
         )
     }
@@ -276,47 +306,68 @@ private fun WeekChartCard(stats: StatsUiState, accent: Color) {
             letterSpacing = 1.2.sp,
         )
         Spacer(modifier = Modifier.height(10.dp))
-        Row(
-            modifier = Modifier.fillMaxWidth().height(64.dp),
-            horizontalArrangement = Arrangement.SpaceBetween,
-            verticalAlignment = Alignment.Bottom,
-        ) {
+        // One equal column per day: bar AND label share the column, so the
+        // label sits exactly under its bar at any width. Labels are the
+        // narrow day letters — the old layout substituted the full word
+        // "Today" into a 22dp slot, which wrapped onto a second line and
+        // broke the chart's baseline. Today is marked with the accent bar
+        // plus a dot under its letter instead.
+        Row(modifier = Modifier.fillMaxWidth()) {
             stats.last7Days.forEachIndexed { index, day ->
-                val fraction = day.plays.toFloat() / maxPlays
+                val fraction = if (day.plays > 0) day.plays.toFloat() / maxPlays else 0f
                 val barHeight by animateDpAsState(
-                    targetValue = (10 + fraction * 44).dp,
+                    targetValue = (fraction * 46).dp,
                     animationSpec = tween(durationMillis = 550, delayMillis = index * 60, easing = FastOutSlowInEasing),
                     label = "statsBar$index",
                 )
-                Column(horizontalAlignment = Alignment.CenterHorizontally) {
+                Column(
+                    modifier = Modifier.weight(1f),
+                    horizontalAlignment = Alignment.CenterHorizontally,
+                ) {
+                    // Bar track: the quiet full-height slot a zero-play day
+                    // leaves empty, so zeroes read as "nothing" instead of
+                    // a stub bar that looks like a small value.
                     Box(
                         modifier = Modifier
-                            .width(16.dp)
-                            .height(barHeight)
-                            .clip(RoundedCornerShape(topStart = 5.dp, topEnd = 5.dp, bottomStart = 2.dp, bottomEnd = 2.dp))
-                            .background(
-                                if (day.isToday) accent
-                                else if (day.plays > 0) Color.White.copy(alpha = 0.38f)
-                                else Color.White.copy(alpha = 0.10f)
-                            ),
+                            .width(13.dp)
+                            .height(56.dp)
+                            .clip(RoundedCornerShape(topStart = 5.dp, topEnd = 5.dp, bottomStart = 3.dp, bottomEnd = 3.dp))
+                            .background(Color.White.copy(alpha = 0.07f)),
+                        contentAlignment = Alignment.BottomCenter,
+                    ) {
+                        if (day.plays > 0) {
+                            Box(
+                                modifier = Modifier
+                                    .fillMaxWidth()
+                                    .height(barHeight)
+                                    .clip(RoundedCornerShape(topStart = 5.dp, topEnd = 5.dp, bottomStart = 3.dp, bottomEnd = 3.dp))
+                                    .background(if (day.isToday) accent else Color.White.copy(alpha = 0.42f)),
+                            )
+                        }
+                    }
+                    Spacer(modifier = Modifier.height(5.dp))
+                    Text(
+                        text = day.label,
+                        color = if (day.isToday) accent else wearsicSecondaryText(),
+                        fontFamily = WearsicDisplayFont,
+                        fontSize = 9.5.sp,
+                        fontWeight = FontWeight.Bold,
+                        textAlign = TextAlign.Center,
+                        maxLines = 1,
+                        softWrap = false,
+                        overflow = TextOverflow.Ellipsis,
+                        modifier = Modifier.fillMaxWidth(),
+                    )
+                    // Today marker in a fixed-height slot (present for every
+                    // day) so all labels stay on one baseline.
+                    Box(
+                        modifier = Modifier
+                            .padding(top = 2.dp)
+                            .size(3.dp)
+                            .clip(CircleShape)
+                            .background(if (day.isToday) accent else Color.Transparent),
                     )
                 }
-            }
-        }
-        Spacer(modifier = Modifier.height(6.dp))
-        Row(
-            modifier = Modifier.fillMaxWidth(),
-            horizontalArrangement = Arrangement.SpaceBetween,
-        ) {
-            stats.last7Days.forEach { day ->
-                Text(
-                    text = if (day.isToday) "Today" else day.label,
-                    color = if (day.isToday) accent else wearsicSecondaryText(),
-                    fontFamily = WearsicDisplayFont,
-                    fontSize = 9.sp,
-                    fontWeight = FontWeight.Bold,
-                    modifier = Modifier.width(22.dp),
-                )
             }
         }
     }
@@ -344,53 +395,73 @@ private fun TopArtistRow(
             .clip(RoundedCornerShape(WearsicDimens.CardRadius))
             .background(colors.surfaceRaised)
             .border(1.dp, colors.hairline, RoundedCornerShape(WearsicDimens.CardRadius))
-            .padding(horizontal = 12.dp, vertical = 9.dp)
+            .padding(horizontal = 10.dp, vertical = 9.dp)
             .testTag(testTag),
         verticalAlignment = Alignment.CenterVertically,
     ) {
-        Text(
-            text = rank.toString(),
-            color = accent,
-            fontFamily = WearsicDisplayFont,
-            fontSize = 13.sp,
-            fontWeight = FontWeight.ExtraBold,
-            modifier = Modifier.width(18.dp),
-        )
+        // Circled rank: the leader gets the accent fill, the rest sit in a
+        // quiet medallion — a clear, compact hierarchy at a glance.
+        Box(
+            modifier = Modifier
+                .size(22.dp)
+                .clip(CircleShape)
+                .background(if (rank == 1) accent else Color.White.copy(alpha = 0.08f)),
+            contentAlignment = Alignment.Center,
+        ) {
+            Text(
+                text = rank.toString(),
+                color = if (rank == 1) Color.Black else wearsicSecondaryText(),
+                fontFamily = WearsicDisplayFont,
+                fontSize = 11.sp,
+                fontWeight = FontWeight.ExtraBold,
+                maxLines = 1,
+                softWrap = false,
+            )
+        }
+        Spacer(modifier = Modifier.width(8.dp))
+        // Name gets the FULL text width on its own line (the old layout
+        // squeezed it beside a stacked count column and ellipsized long
+        // names mid-word); the count sits at the end of the bar line.
         Column(modifier = Modifier.weight(1f)) {
             Text(
                 text = artist,
                 color = colors.textPrimary,
                 fontFamily = WearsicDisplayFont,
-                fontSize = 13.sp,
+                fontSize = 12.5.sp,
                 fontWeight = FontWeight.Bold,
                 maxLines = 1,
+                softWrap = false,
                 overflow = TextOverflow.Ellipsis,
             )
             Spacer(modifier = Modifier.height(5.dp))
-            Box(
-                modifier = Modifier
-                    .fillMaxWidth()
-                    .height(5.dp)
-                    .clip(RoundedCornerShape(50))
-                    .background(Color.White.copy(alpha = 0.08f)),
-            ) {
+            Row(verticalAlignment = Alignment.CenterVertically) {
                 Box(
                     modifier = Modifier
-                        .fillMaxWidth(widthFraction)
+                        .weight(1f)
                         .height(5.dp)
                         .clip(RoundedCornerShape(50))
-                        .background(accent),
+                        .background(Color.White.copy(alpha = 0.08f)),
+                ) {
+                    Box(
+                        modifier = Modifier
+                            .fillMaxWidth(widthFraction)
+                            .height(5.dp)
+                            .clip(RoundedCornerShape(50))
+                            .background(accent),
+                    )
+                }
+                Spacer(modifier = Modifier.width(8.dp))
+                Text(
+                    text = "${statsCount(plays.toLong())} ${playsWord(plays.toLong())}",
+                    color = wearsicSecondaryText(),
+                    fontFamily = WearsicDisplayFont,
+                    fontSize = 9.5.sp,
+                    fontWeight = FontWeight.SemiBold,
+                    maxLines = 1,
+                    softWrap = false,
                 )
             }
         }
-        Spacer(modifier = Modifier.width(10.dp))
-        Text(
-            text = "$plays",
-            color = colors.textPrimary,
-            fontFamily = WearsicDisplayFont,
-            fontSize = 13.sp,
-            fontWeight = FontWeight.ExtraBold,
-        )
     }
 }
 
@@ -409,22 +480,36 @@ private fun MostPlayedRow(stats: StatsUiState, accent: Color) {
             .testTag("stats_top_song"),
         verticalAlignment = Alignment.CenterVertically,
     ) {
-        Box(
-            modifier = Modifier
-                .size(28.dp)
-                .clip(CircleShape)
-                .background(accent.copy(alpha = 0.18f)),
-            contentAlignment = Alignment.Center,
-        ) {
-            Icon(
-                imageVector = Icons.Rounded.MusicNote,
+        // The song's actual photo when we have it; the note medallion
+        // while it loads, on error, or for pre-artwork history rows.
+        if (stats.topSongArtworkUrl.isNotBlank()) {
+            val artShape = RoundedCornerShape(WearsicDimens.ArtRadius)
+            SubcomposeAsyncImage(
+                model = stats.topSongArtworkUrl,
                 contentDescription = null,
-                tint = accent,
-                modifier = Modifier.size(16.dp),
+                contentScale = ContentScale.Crop,
+                loading = { TopSongArtworkFallback(accent) },
+                error = { TopSongArtworkFallback(accent) },
+                modifier = Modifier
+                    .size(40.dp)
+                    .clip(artShape)
+                    .border(1.dp, colors.hairline, artShape),
             )
+        } else {
+            TopSongArtworkFallback(accent)
         }
         Spacer(modifier = Modifier.width(10.dp))
         Column(modifier = Modifier.weight(1f)) {
+            Text(
+                text = "MOST PLAYED",
+                color = wearsicSecondaryText(),
+                fontFamily = WearsicDisplayFont,
+                fontSize = 8.sp,
+                fontWeight = FontWeight.Bold,
+                letterSpacing = 0.8.sp,
+                maxLines = 1,
+                softWrap = false,
+            )
             Text(
                 text = stats.topSongTitle ?: "",
                 color = colors.textPrimary,
@@ -432,34 +517,54 @@ private fun MostPlayedRow(stats: StatsUiState, accent: Color) {
                 fontSize = 13.sp,
                 fontWeight = FontWeight.Bold,
                 maxLines = 1,
+                softWrap = false,
                 overflow = TextOverflow.Ellipsis,
             )
             Text(
-                text = "Most played · ${stats.topSongPlays}×",
+                // Artist · plays · streak (streak last, first to ellipsize
+                // on narrow faces). The old trailing streak pill starved
+                // this column to ~30dp, crushing title/subtitle to single
+                // characters; the "Most played" prefix moved to the
+                // eyebrow above so the count stays visible.
+                text = buildString {
+                    val artist = stats.topSongArtist?.trim().orEmpty()
+                    if (artist.isNotEmpty()) append(artist).append(" · ")
+                    append(statsCount(stats.topSongPlays.toLong()))
+                    append(' ')
+                    append(playsWord(stats.topSongPlays.toLong()))
+                    if (stats.streakDays > 1) {
+                        append(" · ")
+                        append(stats.streakDays)
+                        append("-day streak")
+                    }
+                },
                 color = wearsicSecondaryText(),
                 fontFamily = WearsicDisplayFont,
                 fontSize = 10.sp,
                 fontWeight = FontWeight.Medium,
                 maxLines = 1,
+                softWrap = false,
                 overflow = TextOverflow.Ellipsis,
             )
         }
-        if (stats.streakDays > 1) {
-            Icon(
-                imageVector = Icons.Rounded.LocalFireDepartment,
-                contentDescription = null,
-                tint = accent,
-                modifier = Modifier.size(15.dp),
-            )
-            Spacer(modifier = Modifier.width(3.dp))
-            Text(
-                text = "${stats.streakDays}d",
-                color = accent,
-                fontFamily = WearsicDisplayFont,
-                fontSize = 11.sp,
-                fontWeight = FontWeight.ExtraBold,
-            )
-        }
+    }
+}
+
+@Composable
+private fun TopSongArtworkFallback(accent: Color) {
+    Box(
+        modifier = Modifier
+            .size(40.dp)
+            .clip(CircleShape)
+            .background(accent.copy(alpha = 0.18f)),
+        contentAlignment = Alignment.Center,
+    ) {
+        Icon(
+            imageVector = Icons.Rounded.MusicNote,
+            contentDescription = null,
+            tint = accent,
+            modifier = Modifier.size(20.dp),
+        )
     }
 }
 
@@ -472,18 +577,19 @@ private fun LifetimeStrip(stats: StatsUiState, accent: Color) {
         horizontalArrangement = Arrangement.spacedBy(8.dp),
     ) {
         LifetimeChip(
-            value = stats.totalPlays.toString(),
-            label = "plays",
+            value = statsCount(stats.totalPlays),
+            label = "Plays",
             modifier = Modifier.weight(1f),
         )
         LifetimeChip(
             value = StatsCalculator.formatMinutes(stats.minutesAllTime),
-            label = "listening",
+            label = "Listening",
             modifier = Modifier.weight(1f),
         )
         LifetimeChip(
             value = "${stats.activeDaysThisWeek}/7",
-            label = "active days",
+            // "Days" (was "Active days"): the long label ellipsized in-chip.
+            label = "Days",
             modifier = Modifier.weight(1f),
         )
     }
@@ -498,7 +604,7 @@ private fun LifetimeChip(value: String, label: String, modifier: Modifier = Modi
             .clip(shape)
             .background(colors.surfaceRaised)
             .border(1.dp, colors.hairline, shape)
-            .padding(vertical = 9.dp),
+            .padding(horizontal = 3.dp, vertical = 9.dp),
         horizontalAlignment = Alignment.CenterHorizontally,
     ) {
         Text(
@@ -507,15 +613,23 @@ private fun LifetimeChip(value: String, label: String, modifier: Modifier = Modi
             fontFamily = WearsicDisplayFont,
             fontSize = 14.sp,
             fontWeight = FontWeight.ExtraBold,
+            textAlign = TextAlign.Center,
             maxLines = 1,
+            softWrap = false,
+            overflow = TextOverflow.Ellipsis,
+            modifier = Modifier.fillMaxWidth(),
         )
         Text(
             text = label,
             color = wearsicSecondaryText(),
             fontFamily = WearsicDisplayFont,
-            fontSize = 9.sp,
+            fontSize = 8.5.sp,
             fontWeight = FontWeight.SemiBold,
+            textAlign = TextAlign.Center,
             maxLines = 1,
+            softWrap = false,
+            overflow = TextOverflow.Ellipsis,
+            modifier = Modifier.fillMaxWidth(),
         )
     }
 }
@@ -547,7 +661,7 @@ private fun StatsEmptyState() {
         Spacer(modifier = Modifier.height(12.dp))
         Text(
             text = "Nothing here yet",
-            color = Color.White,
+            color = LocalFlagshipColors.current.textPrimary,
             fontFamily = WearsicDisplayFont,
             fontSize = 16.sp,
             fontWeight = FontWeight.ExtraBold,
@@ -559,6 +673,7 @@ private fun StatsEmptyState() {
             fontFamily = WearsicDisplayFont,
             fontSize = 11.sp,
             fontWeight = FontWeight.Medium,
+            textAlign = TextAlign.Center,
             modifier = Modifier.padding(horizontal = 24.dp),
         )
     }

@@ -4,6 +4,8 @@ import kotlinx.serialization.json.Json
 import kotlinx.serialization.json.jsonArray
 import kotlinx.serialization.json.jsonObject
 import kotlinx.serialization.json.jsonPrimitive
+import org.slf4j.LoggerFactory
+import java.io.IOException
 import java.net.URI
 import java.net.URLEncoder
 import java.net.http.HttpClient
@@ -37,6 +39,8 @@ class LyricsTranslator(
                 googleTranslate(text, source, target)
             } catch (e: Exception) {
                 if (e is kotlinx.coroutines.CancellationException) throw e
+                // Failure shape only (status/IO error) — never the lyric text.
+                log.warn("Google lyrics translation failed ({} -> {}): {}", source, target, e.message)
                 myMemoryTranslate(text, source, target)
             }
         },
@@ -100,12 +104,37 @@ class LyricsTranslator(
         source: String,
         target: String,
     ): List<String> {
+        // Already-English chunks (auto → en) pass through untouched: no
+        // provider call, so an English song can never surface as a
+        // translation FAILURE (429/414) — the watch shows its green
+        // "already English" state instead.
+        if (source == "auto" && target == "en" && looksLikeEnglish(chunk.joinToString("\n"))) {
+            return chunk
+        }
         val joined = chunk.joinToString("\n")
-        val translated = fetchTranslation(joined, source, target)
-        val split = translated.trimEnd('\n').split("\n")
-        if (split.size == chunk.size) return split
-        // Provider merged/split lines: per-line fallback keeps alignment.
-        return chunk.map { fetchTranslation(it, source, target).trimEnd('\n') }
+        val translated = try {
+            fetchTranslation(joined, source, target)
+        } catch (e: IOException) {
+            // The provider rejected the chunk as a whole — the classic case
+            // is MyMemory's HTTP 414 on long chunks (multi-byte scripts
+            // percent-encode to ~9 chars per character, so a 1200-char
+            // Tamil chunk becomes a ~10k URL). Shrink and retry below.
+            null
+        }
+        if (translated != null) {
+            val split = translated.trimEnd('\n').split("\n")
+            if (split.size == chunk.size) return split
+            // Provider merged/split lines: shrink and retry to keep alignment.
+        }
+        // Retry ladder: groups of 8 lines (short enough for URL-capped
+        // providers, few enough calls to stay quick), then per-line. A
+        // genuinely down provider still fails honestly at the last rung.
+        if (chunk.size <= FALLBACK_GROUP_LINES) {
+            return chunk.map { fetchTranslation(it, source, target).trimEnd('\n') }
+        }
+        return chunk.chunked(FALLBACK_GROUP_LINES).flatMap { group ->
+            translateChunk(group, source, target)
+        }
     }
 
     private fun normalizeLang(raw: String): String? {
@@ -115,10 +144,13 @@ class LyricsTranslator(
     }
 
     companion object {
+        private val log = LoggerFactory.getLogger(LyricsTranslator::class.java)
+
         private const val MAX_LINES = 200
         private const val MAX_LINE_CHARS = 1000
         private const val CHUNK_CHARS = 1200
         private const val CHUNK_LINES = 40
+        private const val FALLBACK_GROUP_LINES = 8
         private val LANG_REGEX = Regex("^[a-z]{2,3}(-[a-z0-9]{2,8})?$")
 
         private val http: HttpClient by lazy {
@@ -155,9 +187,94 @@ class LyricsTranslator(
             }
         }
 
+        /**
+         * Best-effort source-language guess from the dominant non-Latin
+         * script in [text] (Devanagari → "hi", Tamil → "ta", …). MyMemory
+         * needs a concrete source — it rejects "auto" — while Google (the
+         * primary) auto-detects including mixed-language chunks. Latin-only
+         * text (Spanish, French, Portuguese…) yields null: no honest guess.
+         */
+        internal fun detectScriptLanguage(text: String): String? {
+            val counts = mutableMapOf<String, Int>()
+            for (ch in text) {
+                val lang = when (ch.code) {
+                    in 0x0900..0x097F -> "hi"
+                    in 0x0980..0x09FF -> "bn"
+                    in 0x0A00..0x0A7F -> "pa"
+                    in 0x0A80..0x0AFF -> "gu"
+                    in 0x0B80..0x0BFF -> "ta"
+                    in 0x0C00..0x0C7F -> "te"
+                    in 0x0C80..0x0CFF -> "kn"
+                    in 0x0D00..0x0D7F -> "ml"
+                    in 0x0600..0x06FF, in 0x0750..0x077F,
+                    in 0xFB50..0xFDFF, in 0xFE70..0xFEFF -> "ar"
+                    in 0x0590..0x05FF -> "he"
+                    in 0x0370..0x03FF -> "el"
+                    in 0x0400..0x04FF -> "ru"
+                    in 0x3040..0x30FF -> "ja"
+                    in 0xAC00..0xD7AF -> "ko"
+                    in 0x4E00..0x9FFF -> "zh"
+                    in 0x0E00..0x0E7F -> "th"
+                    else -> null
+                } ?: continue
+                counts[lang] = (counts[lang] ?: 0) + 1
+            }
+            return counts.entries.maxByOrNull { it.value }
+                ?.takeIf { it.value >= 2 }?.key
+        }
+
+        private val ENGLISH_STOPWORDS = setOf(
+            "i", "you", "he", "she", "it", "we", "they", "me", "him", "her", "us", "them",
+            "my", "your", "his", "its", "our", "their", "the", "a", "an", "and", "or", "but",
+            "if", "then", "that", "this", "these", "those", "is", "am", "are", "was", "were",
+            "be", "been", "have", "has", "had", "do", "does", "did", "will", "would", "can",
+            "could", "should", "to", "of", "in", "on", "at", "for", "with", "without",
+            "about", "into", "over", "after", "when", "where", "why", "how", "what", "who",
+            "all", "just", "against", "from", "by", "as", "so", "now", "then", "there",
+        )
+
+        /**
+         * Conservative "this text is already English" check for the auto→en
+         * path: mostly Latin letters AND a solid density of English function
+         * words. Mixed chunks fail the Latin-share test (their foreign lines
+         * still go to the provider), and other Latin languages (Spanish,
+         * Portuguese…) fail the stopword-density test.
+         */
+        internal fun looksLikeEnglish(text: String): Boolean {
+            var letters = 0
+            var latinLetters = 0
+            for (ch in text) {
+                if (!ch.isLetter()) continue
+                letters++
+                if (ch.code in 0x0061..0x007A || ch.code in 0x0041..0x005A ||
+                    ch.code in 0x00C0..0x024F
+                ) {
+                    latinLetters++
+                }
+            }
+            if (letters < 12 || latinLetters * 4 < letters * 3) return false
+            val words = LatinWordRegex.findAll(text.lowercase()).map { it.value }.toList()
+            if (words.size < 6) return false
+            val hits = words.count { it in ENGLISH_STOPWORDS }
+            return hits >= 4 && hits * 100 >= words.size * 12
+        }
+
+        private val LatinWordRegex = Regex("[a-z']+")
+
         /** MyMemory fallback round trip (`langpair=en|hi`). */
         internal suspend fun myMemoryTranslate(text: String, sourceLang: String, targetLang: String): String {
-            val langpair = "${URLEncoder.encode(sourceLang, StandardCharsets.UTF_8)}|${URLEncoder.encode(targetLang, StandardCharsets.UTF_8)}"
+            // MyMemory rejects "auto" as a source language: resolve it from
+            // the text's dominant script, or fail honestly (502 at the
+            // route, originals stay on the watch) instead of guessing.
+            val effectiveSource = if (sourceLang.equals("auto", ignoreCase = true)) {
+                detectScriptLanguage(text)
+                    ?: throw java.io.IOException("Translation fallback cannot detect the source language")
+            } else {
+                sourceLang
+            }
+            // The whole "src|dst" pair encoded as one value — a raw '|'
+            // is illegal in a URI and used to blow up this fallback.
+            val langpair = URLEncoder.encode("$effectiveSource|$targetLang", StandardCharsets.UTF_8)
             val query = "q=${URLEncoder.encode(text, StandardCharsets.UTF_8)}&langpair=$langpair"
             val request = HttpRequest.newBuilder(URI.create("https://api.mymemory.translated.net/get?$query"))
                 .timeout(Duration.ofSeconds(15))

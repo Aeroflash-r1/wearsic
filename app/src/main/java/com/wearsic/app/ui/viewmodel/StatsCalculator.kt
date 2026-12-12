@@ -22,6 +22,7 @@ data class PlayEventInput(
     val artist: String,
     val durationMs: Long,
     val playedAtMillis: Long,
+    val artworkUrl: String = "",
 )
 
 data class DayPlayCount(
@@ -50,6 +51,9 @@ data class StatsUiState(
     val topSongTitle: String? = null,
     val topSongArtist: String? = null,
     val topSongPlays: Int = 0,
+    val topSongTrackId: String? = null,
+    /** Artwork for the most-played card (latest matching event; may be ""). */
+    val topSongArtworkUrl: String = "",
     val last7Days: List<DayPlayCount> = emptyList(),
     /** Distinct days with ≥1 play in the current Mon–today week. */
     val activeDaysThisWeek: Int = 0,
@@ -85,6 +89,11 @@ object StatsCalculator {
         val byArtistWeek = thisWeek.groupingBy { it.artist.trim() }.eachCount()
         val bySong = events.groupingBy { it.title.trim() to it.artist.trim() }.eachCount()
         val topSong = bySong.maxByOrNull { it.value }
+        // Latest event for the top song supplies its id + artwork for the card.
+        val topEvent = topSong?.let { (key, _) ->
+            events.filter { it.title.trim() == key.first && it.artist.trim() == key.second }
+                .maxByOrNull { it.playedAtMillis }
+        }
 
         val days = (6 downTo 0).map { daysAgo ->
             val date = today.minusDays(daysAgo.toLong())
@@ -127,6 +136,8 @@ object StatsCalculator {
             topSongTitle = topSong?.key?.first,
             topSongArtist = topSong?.key?.second,
             topSongPlays = topSong?.value ?: 0,
+            topSongTrackId = topEvent?.trackId,
+            topSongArtworkUrl = topEvent?.artworkUrl.orEmpty(),
             last7Days = days,
             activeDaysThisWeek = activeDays,
             streakDays = streak,

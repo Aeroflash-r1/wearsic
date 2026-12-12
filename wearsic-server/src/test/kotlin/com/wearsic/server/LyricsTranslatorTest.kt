@@ -9,10 +9,18 @@ import kotlin.test.assertFailsWith
 class LyricsTranslatorTest {
 
     /** Deterministic fake provider: prefixes every line with the target. */
-    private fun fakeTranslator(calls: AtomicInteger, corruptChunks: Boolean = false) =
+    private fun fakeTranslator(
+        calls: AtomicInteger,
+        corruptChunks: Boolean = false,
+        failChunks: Boolean = false,
+    ) =
         LyricsTranslator { text, _, target ->
             calls.incrementAndGet()
-            if (corruptChunks && text.contains("\n")) {
+            if (failChunks && text.contains("\n")) {
+                // Provider rejects multi-line chunks wholesale (the real
+                // MyMemory HTTP 414 on long percent-encoded requests).
+                throw java.io.IOException("HTTP 414")
+            } else if (corruptChunks && text.contains("\n")) {
                 // Provider merges lines into one: line count changes.
                 text.replace("\n", " ")
             } else {
@@ -40,6 +48,30 @@ class LyricsTranslatorTest {
         // (Per-line fakes don't corrupt: single-line text has no newline.)
         assertEquals(listOf("[es]One", "[es]Two", "[es]Three"), translator.translate(lines, "en", "es"))
         assertEquals(4, calls.get())
+    }
+
+    @Test
+    fun `chunk-level provider failure falls back to per-line translation`() = runBlocking {
+        val calls = AtomicInteger()
+        val translator = fakeTranslator(calls, failChunks = true)
+        // The rejected chunk costs 1 call, then 3 short per-line calls —
+        // each small enough for providers that cap request URL length.
+        assertEquals(
+            listOf("[en]Line one", "[en]Line two", "[en]Line three"),
+            translator.translate(listOf("Line one", "Line two", "Line three"), "auto", "en"),
+        )
+        assertEquals(4, calls.get())
+    }
+
+    @Test
+    fun `large rejected chunks retry in groups before per-line calls`() = runBlocking {
+        val calls = AtomicInteger()
+        val translator = fakeTranslator(calls, failChunks = true)
+        val lines = (1..20).map { "Line $it" }
+        val translated = translator.translate(lines, "auto", "en")
+        assertEquals(lines.map { "[en]$it" }, translated)
+        // 1 whole-chunk attempt + 3 group attempts (8/8/4) + 20 per-line.
+        assertEquals(24, calls.get())
     }
 
     @Test
@@ -79,6 +111,62 @@ class LyricsTranslatorTest {
         assertEquals("नमस्ते दुनिया", LyricsTranslator.parseMyMemoryResponse(ok))
         val quota = """{"responseData":{"translatedText":"MYMEMORY WARNING: YOU USED ALL AVAILABLE FREE TRANSLATIONS","match":1},"responseStatus":429}"""
         assertEquals(null, LyricsTranslator.parseMyMemoryResponse(quota))
+    }
+
+    @Test
+    fun `english detection accepts english and rejects other latin scripts`() {
+        assertEquals(
+            true,
+            LyricsTranslator.looksLikeEnglish(
+                "Mama, just killed a man, put a gun against his head, pulled my trigger, now he's dead"
+            ),
+        )
+        // Spanish: Latin script, but almost no English function words.
+        assertEquals(
+            false,
+            LyricsTranslator.looksLikeEnglish(
+                "Yo te amo con todo mi corazón, tú eres mi vida y mi razón de estar aquí, siempre junto a ti"
+            ),
+        )
+        // Tanglish (Tamil in Latin script): Latin letters, no English grammar.
+        assertEquals(
+            false,
+            LyricsTranslator.looksLikeEnglish(
+                "Veral bata hundred thought'u, Ava Vacha vayavetu, poi solla theriyathu enakku oru paattu"
+            ),
+        )
+        // Mixed English + Hindi: foreign-script share keeps it translatable.
+        assertEquals(
+            false,
+            LyricsTranslator.looksLikeEnglish("I love you forever\nमुझे तुमसे प्यार है मेरी जान"),
+        )
+    }
+
+    @Test
+    fun `already-english lyrics short-circuit without provider calls`() = runBlocking {
+        val calls = AtomicInteger()
+        val translator = fakeTranslator(calls)
+        val lines = listOf(
+            "Mama, just killed a man",
+            "Put a gun against his head",
+            "Pulled my trigger, now he's dead",
+        )
+        // auto → en on English text: returned untouched, provider never called
+        // (so provider throttling can never make English lyrics "fail").
+        assertEquals(lines, translator.translate(lines, "auto", "en"))
+        assertEquals(0, calls.get())
+    }
+
+    @Test
+    fun `script detection resolves auto source for the fallback`() {
+        // Mixed English + Hindi: dominant non-Latin script wins.
+        assertEquals("hi", LyricsTranslator.detectScriptLanguage("Mama, just killed a man\nमुझे तुमसे प्यार है"))
+        assertEquals("ta", LyricsTranslator.detectScriptLanguage("வணக்கம் உலகம்"))
+        assertEquals("ja", LyricsTranslator.detectScriptLanguage("こんにちは世界"))
+        // Latin-only text has no honest script guess (MyMemory rejects
+        // "auto", so the fallback must decline rather than guess).
+        assertEquals(null, LyricsTranslator.detectScriptLanguage("Hola mundo, esto es una prueba"))
+        assertEquals(null, LyricsTranslator.detectScriptLanguage("Just English lyrics here"))
     }
 
     @Test

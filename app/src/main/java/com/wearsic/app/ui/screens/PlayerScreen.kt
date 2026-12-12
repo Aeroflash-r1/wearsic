@@ -20,6 +20,9 @@ import kotlin.math.abs
 import kotlin.math.cos
 import kotlin.math.roundToInt
 import kotlin.math.sin
+import androidx.compose.animation.AnimatedVisibility
+import androidx.compose.animation.fadeIn
+import androidx.compose.animation.fadeOut
 import androidx.compose.animation.core.Animatable
 import androidx.compose.animation.core.LinearEasing
 import androidx.compose.animation.core.FastOutSlowInEasing
@@ -39,7 +42,6 @@ import androidx.compose.foundation.border
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.material.icons.rounded.GraphicEq
 import androidx.compose.material.icons.rounded.Language
-import androidx.compose.ui.platform.LocalConfiguration
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.BoxWithConstraints
 import androidx.compose.foundation.layout.Column
@@ -120,6 +122,7 @@ import androidx.compose.ui.platform.testTag
 import androidx.compose.ui.semantics.contentDescription
 import androidx.compose.ui.semantics.semantics
 import androidx.compose.ui.text.TextStyle
+import androidx.compose.ui.text.font.FontStyle
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.style.TextAlign
 import androidx.compose.ui.text.style.TextOverflow
@@ -235,8 +238,8 @@ fun PlayerScreen(
     onRequestLyrics: () -> Unit = {},
     /** Retry after a failed load / unavailable state. */
     onRetryLyrics: () -> Unit = {},
-    /** Translate-toggle for the lyrics sheet (target language code). */
-    onTranslateLyrics: (String) -> Unit = {},
+    /** English-translation toggle for the lyrics sheet. */
+    onTranslateLyrics: () -> Unit = {},
     /** Opens the Equalizer & loudness screen from the Actions page. */
     onOpenEqualizer: () -> Unit = {},
     /** Current EQ mode (highlights the Actions entry when not Off). */
@@ -542,9 +545,16 @@ fun PlayerScreen(
         )
         // Touch-only visibility: shown while the screen is touched (swipe,
         // tap), hidden the rest of the time so the artwork stays clean.
+        // Asymmetric on purpose: IN fast (it must track the finger/page
+        // flip), OUT slow — a gentle ~800ms dissolve after release instead
+        // of an instant vanish at the moment the swipe ends.
         val indicatorTouchAlpha by animateFloatAsState(
             targetValue = if (playerTouching) 1f else 0f,
-            animationSpec = tween(durationMillis = 160, easing = FastOutSlowInEasing),
+            animationSpec = if (playerTouching) {
+                tween(durationMillis = 160, easing = FastOutSlowInEasing)
+            } else {
+                tween(durationMillis = 800, easing = FastOutSlowInEasing)
+            },
             label = "playerIndicatorTouch"
         )
         if (!lyricsMode) {
@@ -1049,8 +1059,8 @@ internal fun LyricsFullscreen(
     onRetry: () -> Unit,
     /** Seek to a lyric line's timestamp when the user taps it. */
     onSeekTo: (Long) -> Unit = {},
-    /** Translate-toggle (target language code); default keeps old callers working. */
-    onTranslate: (String) -> Unit = {},
+    /** English-translation toggle; default keeps old callers working. */
+    onTranslate: () -> Unit = {},
 ) {
     val backdrop = if (colors.fromArtwork) {
         lerp(colors.backdrop, colors.accentStrong, 0.12f)
@@ -1066,23 +1076,31 @@ internal fun LyricsFullscreen(
         lyricsState.lines.isNotEmpty()
     val density = LocalDensity.current
 
-    // ── Translate toggle ───────────────────────────────────────────────
-    // Tap translates the visible lines (timestamps untouched, so sync and
-    // tap-to-seek keep working); tap again restores originals. Long-press
-    // cycles the target language (device language first, then presets).
+    // ── English toggle ─────────────────────────────────────────────────
+    // One target only: English. Tap shows each line's English translation
+    // UNDER the original (timestamps untouched, so sync and tap-to-seek
+    // keep working); tap again hides them.
+    //
+    // The pill itself is TRANSIENT: hidden by default so it never blocks
+    // the lyrics. Tapping the "Lyrics" HEADING at the top — and only the
+    // heading — flashes it for two seconds (long enough to tap it).
+    // Tapping any lyric line (first, front, back, or the active headline
+    // line) just seeks, exactly as before, with nothing appearing.
+    // Tapping the pill re-flashes the timer so its Translating/failed state
+    // stays readable. It renders as a floating overlay — zero layout
+    // impact on the body or centering.
     val hasLyricsLines = lyricsState.lines.isNotEmpty() &&
         lyricsState.mode != com.wearsic.app.model.LyricsMode.Unavailable
-    val configuration = LocalConfiguration.current
-    val deviceLanguage = remember(configuration) {
-        configuration.locales.get(0)?.language?.lowercase() ?: "en"
+    val translationActive = lyricsState.translationTarget != null
+    var translatePillVisible by remember { mutableStateOf(false) }
+    var translatePillFlashEpoch by remember { mutableIntStateOf(0) }
+    LaunchedEffect(translatePillFlashEpoch) {
+        if (translatePillFlashEpoch > 0) {
+            translatePillVisible = true
+            delay(2_000)
+            translatePillVisible = false
+        }
     }
-    val translatePresets = remember(deviceLanguage) {
-        (listOf(if (deviceLanguage == "en") "es" else deviceLanguage, "es", "hi", "ta", "te", "fr", "de", "pt", "ja", "ko", "ar", "en"))
-            .distinct()
-    }
-    var selectedTranslateLang by remember { mutableStateOf(translatePresets.first()) }
-    val activeTranslateTarget = lyricsState.translationTarget
-    val shownTranslateLang = activeTranslateTarget ?: selectedTranslateLang
 
     // Framework rotary owns the crown while the lyrics are open: the notch
     // scrolls this body (framework routing, short per-step haptics) exactly
@@ -1125,56 +1143,6 @@ internal fun LyricsFullscreen(
                     .padding(top = 8.dp),
                 contentAlignment = Alignment.Center,
             ) {
-                if (hasLyricsLines) {
-                    val translateActive = activeTranslateTarget != null
-                    Row(
-                        modifier = Modifier
-                            .align(Alignment.CenterStart)
-                            .clip(RoundedCornerShape(50))
-                            .background(
-                                if (translateActive) colors.accent else Color.White.copy(alpha = 0.10f)
-                            )
-                            .wearsicClickable(
-                                onLongClick = {
-                                    val idx = translatePresets.indexOf(selectedTranslateLang)
-                                    selectedTranslateLang =
-                                        translatePresets[(idx + 1).mod(translatePresets.size)]
-                                    if (translateActive) onTranslate(selectedTranslateLang)
-                                },
-                                onClick = { onTranslate(shownTranslateLang) },
-                            )
-                            .padding(horizontal = 10.dp, vertical = 6.dp)
-                            .testTag("lyrics_translate_button"),
-                        verticalAlignment = Alignment.CenterVertically,
-                        horizontalArrangement = Arrangement.spacedBy(4.dp),
-                    ) {
-                        val pillContent = when {
-                            translateActive -> Color.Black
-                            lyricsState.translationFailed -> Color(0xFFFF8FA3)
-                            else -> Color.White.copy(alpha = 0.85f)
-                        }
-                        Icon(
-                            imageVector = Icons.Rounded.Language,
-                            contentDescription = "Translate lyrics",
-                            tint = pillContent,
-                            modifier = Modifier.size(13.dp),
-                        )
-                        Text(
-                            text = when {
-                                lyricsState.isTranslating -> "···"
-                                lyricsState.translationFailed && !translateActive ->
-                                    shownTranslateLang.uppercase() + "!"
-                                else -> shownTranslateLang.uppercase()
-                            },
-                            color = pillContent,
-                            fontFamily = WearsicDisplayFont,
-                            fontSize = 10.sp,
-                            fontWeight = FontWeight.ExtraBold,
-                            letterSpacing = 0.4.sp,
-                            maxLines = 1,
-                        )
-                    }
-                }
                 Text(
                     text = "Lyrics",
                     color = if (colors.fromArtwork) colors.accent else Color.White.copy(alpha = 0.9f),
@@ -1183,6 +1151,16 @@ internal fun LyricsFullscreen(
                     fontWeight = FontWeight.ExtraBold,
                     letterSpacing = 0.6.sp,
                     maxLines = 1,
+                    // The ONE tap target that flashes the English pill:
+                    // the heading itself. Generous padding inside the
+                    // clickable so a fingertip on the word always lands.
+                    modifier = Modifier
+                        .wearsicClickable(
+                            pressedScale = 0.96f,
+                            onClick = { translatePillFlashEpoch++ },
+                        )
+                        .padding(horizontal = 14.dp, vertical = 10.dp)
+                        .testTag("lyrics_heading"),
                 )
                 Box(
                     modifier = Modifier
@@ -1238,6 +1216,9 @@ internal fun LyricsFullscreen(
                     synced,
                     track.id,
                     lyricsState.lines.size,
+                    // Toggling English changes row heights; re-center so the
+                    // active line (now two lines tall) stays dead-center.
+                    lyricsState.translationLines,
                     topSpacerPx.roundToInt(),
                 ) {
                     if (!synced || activeIndex < 0) {
@@ -1355,7 +1336,11 @@ internal fun LyricsFullscreen(
                             }
                             lyricsState.mode == com.wearsic.app.model.LyricsMode.Plain -> {
                                 Spacer(modifier = Modifier.height(12.dp))
-                                lyricsState.lines.forEach { line ->
+                                lyricsState.lines.forEachIndexed { index, line ->
+                                    val english = distinctEnglishTranslation(
+                                        line.text,
+                                        lyricsState.translationLines?.getOrNull(index),
+                                    )
                                     Text(
                                         text = line.text,
                                         color = Color.White.copy(alpha = 0.80f),
@@ -1365,8 +1350,22 @@ internal fun LyricsFullscreen(
                                         textAlign = TextAlign.Center,
                                         modifier = Modifier
                                             .fillMaxWidth()
-                                            .padding(bottom = 8.dp),
+                                            .padding(bottom = if (english != null) 1.dp else 8.dp),
                                     )
+                                    if (english != null) {
+                                        Text(
+                                            text = english,
+                                            color = Color.White.copy(alpha = 0.48f),
+                                            fontFamily = WearsicBodyFont,
+                                            fontStyle = FontStyle.Italic,
+                                            fontSize = 11.sp,
+                                            lineHeight = 14.sp,
+                                            textAlign = TextAlign.Center,
+                                            modifier = Modifier
+                                                .fillMaxWidth()
+                                                .padding(bottom = 8.dp),
+                                        )
+                                    }
                                 }
                                 Spacer(modifier = Modifier.height(48.dp))
                             }
@@ -1385,6 +1384,7 @@ internal fun LyricsFullscreen(
                                         onClick = { timeMs ->
                                             onSeekTo(timeMs)
                                         },
+                                        translationText = lyricsState.translationLines?.getOrNull(index),
                                         modifier = if (index == activeIndex) {
                                             Modifier.onGloballyPositioned { c ->
                                                 val h = c.size.height.toFloat()
@@ -1408,7 +1408,101 @@ internal fun LyricsFullscreen(
                 }
             }
         }
+
+        // Transient English pill: floating overlay under the header, shown
+        // only for 2 seconds after a tap on the "Lyrics" heading. Not part
+        // of the layout — the lyrics underneath never shift, re-center, or
+        // lose a line to it.
+        if (hasLyricsLines) {
+            AnimatedVisibility(
+                visible = translatePillVisible,
+                enter = fadeIn(tween(160)),
+                exit = fadeOut(tween(160)),
+                modifier = Modifier
+                    .align(Alignment.TopCenter)
+                    .padding(top = 58.dp),
+            ) {
+                val pillContent = when {
+                    translationActive -> Color.Black
+                    lyricsState.translationFailed -> Color(0xFFFF8FA3)
+                    else -> Color.White.copy(alpha = 0.88f)
+                }
+                // Green = already English (nothing to translate); accent =
+                // translations on screen; translucent = off.
+                val pillFill = when {
+                    lyricsState.translationAlreadyEnglish -> Color(0xFF62D68C)
+                    translationActive -> colors.accent
+                    else -> Color.White.copy(alpha = 0.10f)
+                }
+                Row(
+                    modifier = Modifier
+                        .clip(RoundedCornerShape(50))
+                        .background(pillFill)
+                        .border(
+                            1.dp,
+                            if (lyricsState.translationAlreadyEnglish) pillFill
+                            else if (translationActive) colors.accent
+                            else Color.White.copy(alpha = 0.16f),
+                            RoundedCornerShape(50),
+                        )
+                        .wearsicClickable(
+                            enabled = !lyricsState.isTranslating,
+                            pressedScale = 0.96f,
+                            onClick = {
+                                onTranslate()
+                                // Re-flash: keep the pill up 2 more seconds so
+                                // the Translating…/failed state stays readable.
+                                translatePillFlashEpoch++
+                            },
+                        )
+                        .padding(horizontal = 12.dp, vertical = 6.dp)
+                        .testTag("lyrics_translate_button"),
+                    verticalAlignment = Alignment.CenterVertically,
+                    horizontalArrangement = Arrangement.spacedBy(5.dp),
+                ) {
+                    Icon(
+                        imageVector = Icons.Rounded.Language,
+                        contentDescription = "Show English translation",
+                        tint = pillContent,
+                        modifier = Modifier.size(13.dp),
+                    )
+                    Text(
+                        text = when {
+                            lyricsState.isTranslating -> "Translating…"
+                            lyricsState.translationFailed && !translationActive ->
+                                "Translation failed"
+                            else -> "English"
+                        },
+                        color = pillContent,
+                        fontFamily = WearsicDisplayFont,
+                        fontSize = 10.5.sp,
+                        fontWeight = FontWeight.ExtraBold,
+                        letterSpacing = 0.3.sp,
+                        maxLines = 1,
+                        softWrap = false,
+                    )
+                }
+            }
+        }
     }
+}
+
+private val lyricWhitespace = Regex("\\s+")
+
+/**
+ * The English line to show under [original], or null when there is nothing
+ * new to show: blank, or a pass-through (English lines come back from the
+ * translator unchanged apart from casing/punctuation — repeating them
+ * under themselves would just be noise on mixed-language songs).
+ */
+private fun distinctEnglishTranslation(original: String, translation: String?): String? {
+    val english = translation?.trim().takeIf { !it.isNullOrEmpty() } ?: return null
+    fun normalized(value: String): String = value
+        .trim()
+        .lowercase()
+        .replace(lyricWhitespace, " ")
+        .trimEnd('.', ',', '!', '?', ';', ':', '…', '"', '\'', '”', ')')
+    return if (normalized(english) == normalized(original)) null else english
 }
 
 @Composable
@@ -1418,6 +1512,7 @@ private fun SyncedLyricLine(
     activeColor: Color,
     timeMs: Long? = null,
     onClick: ((Long) -> Unit)? = null,
+    translationText: String? = null,
     modifier: Modifier = Modifier,
 ) {
     // NATURAL heights: the old fixed 32dp row assumed a uniform pitch
@@ -1426,6 +1521,10 @@ private fun SyncedLyricLine(
     // text sizes the row. Static colours — no per-line animators, so a
     // line change never animates the whole column frame-by-frame.
     val haptic = LocalHapticFeedback.current
+    // Always-latest seek handler (rememberUpdatedState), so a tap always
+    // seeks with this line's current callback. Lyric-line taps ONLY seek —
+    // the English pill flashes solely from the "Lyrics" heading.
+    val latestOnClick by rememberUpdatedState(onClick)
     Box(
         modifier = modifier
             .fillMaxWidth()
@@ -1434,25 +1533,46 @@ private fun SyncedLyricLine(
                 enabled = timeMs != null && onClick != null,
                 pressedScale = 0.98f,
             ) {
-                if (timeMs != null && onClick != null) {
+                if (timeMs != null && latestOnClick != null) {
                     haptic.performHapticFeedback(HapticFeedbackType.TextHandleMove)
-                    onClick(timeMs)
+                    latestOnClick?.invoke(timeMs)
                 }
             }
             .then(if (active) Modifier.testTag("lyrics_active_line") else Modifier),
         contentAlignment = Alignment.Center,
     ) {
-        Text(
-            text = text,
-            color = if (active) activeColor else Color.White.copy(alpha = 0.55f),
-            fontFamily = if (active) WearsicDisplayFont else WearsicBodyFont,
-            fontSize = (if (active) 16 else 13).sp,
-            fontWeight = if (active) FontWeight.ExtraBold else FontWeight.Normal,
-            lineHeight = if (active) 19.sp else 15.5.sp,
-            maxLines = if (active) 3 else 2,
-            overflow = TextOverflow.Ellipsis,
-            textAlign = TextAlign.Center,
-        )
+        Column(horizontalAlignment = Alignment.CenterHorizontally) {
+            Text(
+                text = text,
+                color = if (active) activeColor else Color.White.copy(alpha = 0.55f),
+                fontFamily = if (active) WearsicDisplayFont else WearsicBodyFont,
+                fontSize = (if (active) 16 else 13).sp,
+                fontWeight = if (active) FontWeight.ExtraBold else FontWeight.Normal,
+                lineHeight = if (active) 19.sp else 15.5.sp,
+                maxLines = if (active) 3 else 2,
+                overflow = TextOverflow.Ellipsis,
+                textAlign = TextAlign.Center,
+            )
+            // English translation directly under its original line — smaller
+            // and quieter, so the original stays the focus and sync keeps
+            // following the original timestamps.
+            distinctEnglishTranslation(text, translationText)?.let { english ->
+                Spacer(modifier = Modifier.height(2.dp))
+                Text(
+                    text = english,
+                    color = if (active) activeColor.copy(alpha = 0.78f)
+                    else Color.White.copy(alpha = 0.42f),
+                    fontFamily = WearsicBodyFont,
+                    fontStyle = FontStyle.Italic,
+                    fontSize = (if (active) 11.5 else 10.5).sp,
+                    fontWeight = FontWeight.Normal,
+                    lineHeight = if (active) 14.sp else 13.sp,
+                    maxLines = if (active) 3 else 2,
+                    overflow = TextOverflow.Ellipsis,
+                    textAlign = TextAlign.Center,
+                )
+            }
+        }
     }
 }
 
@@ -1659,9 +1779,11 @@ private fun ActionsPage(
                     isDownloaded -> Icons.Rounded.CheckCircle
                     else -> Icons.Rounded.Download
                 },
+                // Short labels only: the row truncates anything past ~13
+                // chars ("Downloaded Offline" rendered as "Downloade…").
                 label = when {
-                    isDownloading -> "Downloading… $downloadProgress%"
-                    isDownloaded -> "Downloaded Offline"
+                    isDownloading -> "Downloading $downloadProgress%"
+                    isDownloaded -> "Downloaded"
                     else -> "Download"
                 },
                 enabled = hasTrack && !isDownloaded && !isDownloading,
@@ -1691,10 +1813,12 @@ private fun ActionsPage(
         item {
             ActionRow(
                 icon = Icons.Rounded.GraphicEq,
+                // Mode name alone when active ("Bass Boost") — the full
+                // "Equalizer · Bass Boost" overflowed the row and truncated.
                 label = if (equalizerMode == com.wearsic.app.media.audio.EqualizerMode.OFF) {
                     "Equalizer"
                 } else {
-                    "Equalizer · ${equalizerMode.title}"
+                    equalizerMode.title
                 },
                 enabled = true,
                 highlighted = equalizerMode != com.wearsic.app.media.audio.EqualizerMode.OFF,
@@ -1968,7 +2092,7 @@ private fun ActionRow(
     ) {
         Box(
             modifier = Modifier
-                .size(28.dp)
+                .size(26.dp)
                 .clip(CircleShape)
                 .background(if (highlighted) accent.copy(alpha = 0.18f) else Color.White.copy(alpha = 0.07f)),
             contentAlignment = Alignment.Center
@@ -1981,20 +2105,21 @@ private fun ActionRow(
                     enabled -> Color.White.copy(alpha = 0.92f)
                     else -> WearsicTextMuted
                 },
-                modifier = Modifier.size(16.dp)
+                modifier = Modifier.size(15.dp)
             )
         }
-        Spacer(modifier = Modifier.width(10.dp))
+        Spacer(modifier = Modifier.width(8.dp))
         Text(
             text = label,
             color = if (enabled || highlighted) Color.White.copy(alpha = 0.94f) else WearsicTextMuted,
             style = TextStyle(
                 fontFamily = WearsicBodyFont,
-                fontSize = 14.sp,
+                fontSize = 13.sp,
                 fontWeight = FontWeight.Medium,
                 fontFeatureSettings = "tnum"
             ),
             maxLines = 1,
+            softWrap = false,
             overflow = TextOverflow.Ellipsis
         )
     }

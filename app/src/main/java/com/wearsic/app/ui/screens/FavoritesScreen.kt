@@ -180,7 +180,7 @@ fun FavoritesScreen(
                 onAddToPlaylist = { pid -> onAddToPlaylist(pid, t) },
                 onCreatePlaylistAndAdd = { name -> onCreatePlaylistAndAdd(name, t) },
                 onRemove = { onRemoveFavorite(t.id) },
-                removeLabel = "Remove favorite"
+                removeLabel = "Remove song"
             )
         }
     }

@@ -166,17 +166,21 @@ fun PlaylistsScreen(
                 }
             }
 
-            // Playlist rows
+            // Playlist rows (local Wearsic + YouTube Music account, merged)
             items(playlistsState.playlists, key = { it.id }) { playlist ->
                 PlaylistRow(
                     playlist = playlist,
                     onClick = { onOpenPlaylist(playlist) },
-                    onLongPress = { hideCandidate = playlist }
+                    // Long-press remove is local-only: account playlists
+                    // belong to YouTube Music and can't be deleted here.
+                    onLongPress = {
+                        if (!playlist.id.startsWith("account-")) hideCandidate = playlist
+                    }
                 )
             }
 
             item {
-                Spacer(modifier = Modifier.height(56.dp))
+                Spacer(modifier = Modifier.height(20.dp)) // modest tail: last item clears the bezel without a long dead scroll
             }
         }
 
@@ -189,6 +193,9 @@ fun PlaylistsScreen(
                     WearsicDialogButton(
                         label = "Create",
                         filled = true,
+                        // Full-width primary action, matching the name field
+                        // above it (was a small wrap-content pill).
+                        modifier = Modifier.fillMaxWidth(),
                         enabled = newPlaylistName.isNotBlank(),
                         onClick = {
                             val name = newPlaylistName.trim()
@@ -201,17 +208,13 @@ fun PlaylistsScreen(
                     )
                 },
             ) {
-                Text(
-                    text = "Give it a name",
-                    color = wearsicSecondaryText(),
-                    fontSize = 10.sp,
-                    textAlign = TextAlign.Center,
-                )
-                Spacer(modifier = Modifier.height(8.dp))
+                // No separate label: the field's placeholder carries the
+                // prompt, and the saved vertical space lets the whole
+                // field + button fit the body viewport on small faces.
                 Box(
                     modifier = Modifier
                         .fillMaxWidth()
-                        .heightIn(min = 44.dp)
+                        .heightIn(min = 40.dp)
                         .clip(CircleShape)
                         .background(Color.Black.copy(alpha = 0.35f))
                         .border(1.dp, LocalWearsicAccent.current.copy(alpha = 0.4f), CircleShape)
@@ -295,7 +298,7 @@ private fun PlaylistRow(
 ) {
     WearsicSongRow(
         title = playlist.name,
-        artist = "${playlist.trackCount} tracks",
+        artist = playlist.subtitle?.takeIf { it.isNotBlank() } ?: "${playlist.trackCount} tracks",
         artworkUrl = playlist.thumbnailUrl,
         onClick = onClick,
         // The row already provides press physics + haptics via its own

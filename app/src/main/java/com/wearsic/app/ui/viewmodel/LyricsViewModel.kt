@@ -40,10 +40,20 @@ class LyricsViewModel(application: Application) : AndroidViewModel(application) 
         val errorMessage: String? = null,
         /** True when the last failure was connectivity, not a missing lyric. */
         val isOffline: Boolean = false,
-        /** Original lines while [lines] shows a translation; null = showing originals. */
-        val untranslatedLines: List<LyricLine>? = null,
-        /** Active translation target ("hi", …), null when showing originals. */
+        /**
+         * English translations parallel to [lines] (same order/count), or
+         * null when showing originals only. Rendered UNDER each original
+         * line, so sync/highlight keeps using the original timestamps.
+         */
+        val translationLines: List<String>? = null,
+        /** Active translation target ("en"), null when showing originals only. */
         val translationTarget: String? = null,
+        /**
+         * True when the lyrics were already English (translation came back
+         * identical): the pill shows green instead of the active accent —
+         * there was nothing to translate, and it must never read as a failure.
+         */
+        val translationAlreadyEnglish: Boolean = false,
         val isTranslating: Boolean = false,
         /** Last translation attempt failed (offline/provider); originals stayed up. */
         val translationFailed: Boolean = false,
@@ -111,42 +121,48 @@ class LyricsViewModel(application: Application) : AndroidViewModel(application) 
     }
 
     /**
-     * Translate-toggle: translates the current lines into [targetLang]
-     * (timestamps preserved, only text swaps). Tapping again with the same
-     * target restores the originals; a different target re-translates from
-     * the originals. Any failure keeps the current lines on screen.
+     * English-toggle: translates the current lines INTO ENGLISH (the
+     * feature's one target — mixed/foreign lyrics become readable, English
+     * lines pass through) and shows each translation UNDER its original
+     * line. Tapping again hides the translations. Any failure keeps the
+     * originals on screen untouched.
      */
-    fun translateLyrics(targetLang: String) {
-        val target = targetLang.trim().lowercase()
-        if (target.isBlank()) return
+    fun toggleEnglishTranslation() {
         val state = _state.value
         if (state.isTranslating) return
-        val originals = state.untranslatedLines
-        if (originals != null && state.translationTarget == target) {
+        if (state.translationLines != null) {
             _state.value = state.copy(
-                lines = originals,
-                untranslatedLines = null,
+                translationLines = null,
                 translationTarget = null,
+                translationAlreadyEnglish = false,
                 translationFailed = false,
             )
             return
         }
-        val sourceLines = originals ?: state.lines
+        val sourceLines = state.lines
         if (sourceLines.isEmpty()) return
         val forTrack = state.trackId
-        _state.value = state.copy(isTranslating = true, translationFailed = false)
+        _state.value = state.copy(
+            isTranslating = true,
+            translationFailed = false,
+            translationAlreadyEnglish = false,
+        )
         translateJob?.cancel()
         translateJob = viewModelScope.launch {
-            musicRepository.translateLyrics(sourceLines.map { it.text }, target)
+            musicRepository.translateLyrics(sourceLines.map { it.text }, "en")
                 .onSuccess { translated ->
                     if (_state.value.trackId != forTrack) return@onSuccess
                     _state.value = if (translated.size == sourceLines.size) {
+                        // Identical back = the lyrics were already English
+                        // (server short-circuits those chunks): green pill,
+                        // no duplicate lines under the originals.
+                        val alreadyEnglish = translated.indices.all { i ->
+                            translated[i].trim().equals(sourceLines[i].text.trim(), ignoreCase = true)
+                        }
                         _state.value.copy(
-                            lines = sourceLines.mapIndexed { index, line ->
-                                line.copy(text = translated[index])
-                            },
-                            untranslatedLines = sourceLines,
-                            translationTarget = target,
+                            translationLines = translated,
+                            translationTarget = "en",
+                            translationAlreadyEnglish = alreadyEnglish,
                             isTranslating = false,
                         )
                     } else {

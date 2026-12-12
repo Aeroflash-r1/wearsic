@@ -109,6 +109,8 @@ fun WearsicApp(
     val userAccent by settingsVM.userAccent.collectAsStateWithLifecycle()
     val textColor by settingsVM.textColor.collectAsStateWithLifecycle()
     val glossyGrey by settingsVM.glossyGrey.collectAsStateWithLifecycle()
+    val monoBw by settingsVM.monoBw.collectAsStateWithLifecycle()
+    val liquidGlassEnabled by settingsVM.liquidGlass.collectAsStateWithLifecycle()
 
     val rotaryDirectionInverted by settingsVM.rotaryDirectionInverted.collectAsStateWithLifecycle()
 
@@ -196,6 +198,7 @@ fun WearsicApp(
     CompositionLocalProvider(
         LocalWearsicAccent provides effectiveAccent,
         LocalWearsicDynamicAccent provides dynamicColorEnabled,
+        com.wearsic.app.ui.theme.LocalLiquidGlassEnabled provides liquidGlassEnabled,
         LocalRotaryDirectionInverted provides rotaryDirectionInverted
     ) {
         WearsicTheme(accent = effectiveAccent, dynamic = dynamicColorEnabled) {
@@ -218,6 +221,7 @@ fun WearsicApp(
                     com.wearsic.app.ui.theme.FlagshipTheme(
                         light = false,
                         grey = glossyGrey,
+                        mono = monoBw,
                         textColor = textColor?.let { Color(it) },
                     ) {
                     SwipeDismissableNavHost(
@@ -617,8 +621,8 @@ fun WearsicApp(
                                     onRetryLyrics = {
                                         playerViewModel.lyricsViewModel.retry(livePlaybackState.currentTrack)
                                     },
-                                    onTranslateLyrics = { language ->
-                                        playerViewModel.lyricsViewModel.translateLyrics(language)
+                                    onTranslateLyrics = {
+                                        playerViewModel.lyricsViewModel.toggleEnglishTranslation()
                                     }
                                 )
                                 }
@@ -772,6 +776,10 @@ fun WearsicApp(
                                     onShowNewForYouToggled = { settingsVM.setShowNewForYou(it) },
                                     glossyGreySurfaces = glossyGrey,
                                     onGlossyGreyToggled = { settingsVM.setGlossyGrey(it) },
+                                    monoBw = monoBw,
+                                    onMonoToggled = { settingsVM.setMonoBw(it) },
+                                    liquidGlassEnabled = liquidGlassEnabled,
+                                    onLiquidGlassToggled = { settingsVM.setLiquidGlass(it) },
                                     onShareListeningToggled = { settingsVM.setShareListening(it) },
                                     spatialEnabled = spatialEnabled,
                                     onSpatialToggled = { settingsVM.setSpatialEnabled(it) },
@@ -999,7 +1007,7 @@ fun WearsicApp(
                                     },
                                     favoriteTrackIds = favoriteTrackIds,
                                     onRemoveTrack = { id, trackId ->
-                                        if (id.startsWith("account:")) {
+                                        if (id.startsWith("account:") || id.startsWith("account-")) {
                                             // Two-way: removing from an account
                                             // playlist writes back to YouTube.
                                             playerViewModel.accountViewModel.editPlaylist(

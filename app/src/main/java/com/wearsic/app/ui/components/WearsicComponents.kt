@@ -77,6 +77,7 @@ import androidx.wear.compose.material3.Text
 import com.wearsic.app.ui.components.FlagshipGlowHeader
 import com.wearsic.app.ui.components.FlagshipSectionTitle
 import com.wearsic.app.ui.theme.LocalWearsicAccent
+import com.wearsic.app.ui.theme.liquidGlass
 import com.wearsic.app.ui.theme.WearsicMonoFont
 import com.wearsic.app.ui.util.WearsicMotion
 import com.wearsic.app.ui.util.wearsicClickable
@@ -290,7 +291,8 @@ fun WearsicSecondaryPillButton(
             }
             .clip(cardShape)
             .background(Brush.verticalGradient(listOf(LocalFlagshipColors.current.surfaceRaised, LocalFlagshipColors.current.surface)))
-            .border(1.dp, LocalFlagshipColors.current.hairline, cardShape)
+            // Liquid glass sheen + specular rim over the gradient fill.
+            .liquidGlass(cardShape)
             .clickable(interactionSource = interaction, indication = null) {
                 haptic.performHapticFeedback(HapticFeedbackType.TextHandleMove)
                 onClick()
@@ -456,7 +458,9 @@ fun WearsicGlassPanel(
         modifier = modifier
             .clip(shape)
             .background(LocalFlagshipColors.current.glassFill)
-            .border(1.dp, LocalFlagshipColors.current.glassBorder, shape),
+            // Liquid-glass sheen + specular rim over the frosted fill
+            // (draw-only simulation — no backdrop blur, zero frame cost).
+            .liquidGlass(shape),
         contentAlignment = Alignment.Center,
         content = content
     )

@@ -136,6 +136,22 @@ class SettingsViewModel(application: Application) : AndroidViewModel(application
         viewModelScope.launch { preferencesRepository.setGlossyGrey(enabled) }
     }
 
+    /** Complete black & white: pure-black surfaces, white text/accents. */
+    val monoBw: StateFlow<Boolean> = preferencesRepository.monoBwFlow
+        .stateIn(viewModelScope, SharingStarted.WhileSubscribed(5000), false)
+
+    fun setMonoBw(enabled: Boolean) {
+        viewModelScope.launch { preferencesRepository.setMonoBw(enabled) }
+    }
+
+    /** Liquid-glass material on dialogs/sheets/pills (on by default). */
+    val liquidGlass: StateFlow<Boolean> = preferencesRepository.liquidGlassFlow
+        .stateIn(viewModelScope, SharingStarted.WhileSubscribed(5000), true)
+
+    fun setLiquidGlass(enabled: Boolean) {
+        viewModelScope.launch { preferencesRepository.setLiquidGlass(enabled) }
+    }
+
     fun setSpatialEnabled(enabled: Boolean) {
         com.wearsic.app.media.audio.SpatialEffectSettings.enabled = enabled
         viewModelScope.launch { preferencesRepository.setSpatialEnabled(enabled) }

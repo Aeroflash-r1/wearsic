@@ -17,6 +17,7 @@ import kotlinx.coroutines.launch
 class StatsViewModel(application: Application) : AndroidViewModel(application) {
 
     private val playEventDao = WearsicDatabase.getInstance(application).playEventDao()
+    private val recentTrackDao = WearsicDatabase.getInstance(application).recentTrackDao()
 
     private val _state = MutableStateFlow(StatsUiState())
     val state: StateFlow<StatsUiState> = _state.asStateFlow()
@@ -33,6 +34,7 @@ class StatsViewModel(application: Application) : AndroidViewModel(application) {
                         artist = event.artist,
                         durationMs = event.durationMs,
                         playedAtMillis = event.playedAt,
+                        artworkUrl = event.artworkUrl,
                     )
                 }
                 recompute()
@@ -49,11 +51,24 @@ class StatsViewModel(application: Application) : AndroidViewModel(application) {
         viewModelScope.launch {
             val total = runCatching { playEventDao.countAll() }.getOrNull()
                 ?: lastEvents.size.toLong()
-            _state.value = StatsCalculator.compute(
+            var computed = StatsCalculator.compute(
                 events = lastEvents,
                 nowMillis = System.currentTimeMillis(),
                 totalPlaysOverride = total,
             )
+            // Backfill: plays recorded before artwork was stored on events
+            // carry "", but the recents row for the same track has the photo.
+            if (computed.topSongArtworkUrl.isBlank()) {
+                val trackId = computed.topSongTrackId
+                if (!trackId.isNullOrBlank()) {
+                    val artwork = runCatching { recentTrackDao.getByTrackId(trackId)?.artworkUrl }
+                        .getOrNull().orEmpty()
+                    if (artwork.isNotBlank()) {
+                        computed = computed.copy(topSongArtworkUrl = artwork)
+                    }
+                }
+            }
+            _state.value = computed
         }
     }
 }

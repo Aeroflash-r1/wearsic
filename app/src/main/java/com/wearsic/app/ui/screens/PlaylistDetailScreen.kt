@@ -267,7 +267,7 @@ fun PlaylistDetailScreen(
                 } else {
                     { onRemoveTrack(playlistId, t.id) }
                 },
-                removeLabel = "Remove from playlist",
+                removeLabel = "Remove song",
                 onToggleFavorite = { onToggleFavorite(t) },
                 isFavorite = t.id in favoriteTrackIds
             )

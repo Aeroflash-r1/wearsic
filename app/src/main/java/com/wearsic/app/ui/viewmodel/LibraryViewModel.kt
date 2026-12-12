@@ -314,9 +314,29 @@ class LibraryViewModel(application: Application) : AndroidViewModel(application)
             reportServerResult(playlistsResult)
 
             var errorMessage: String? = null
-            val playlists = playlistsResult.getOrNull()
-            if (playlists == null) {
+            val localPlaylists = playlistsResult.getOrNull()
+            if (localPlaylists == null) {
                 errorMessage = playlistsResult.exceptionOrNull()?.displayMessage("Could not load playlists")
+            }
+            // Merge YouTube Music account playlists into the same rows as
+            // local Wearsic playlists (best-effort: no cookie / offline
+            // simply adds none). Account rows carry the server-resolved
+            // "account-playlist:<id>" ref and open through the same detail
+            // screen; long-press delete stays local-only (see Playlists).
+            val accountPlaylists = if (localPlaylists != null) {
+                musicRepository.getAccountPlaylists(limit = 25).getOrNull().orEmpty()
+            } else {
+                emptyList()
+            }
+            val playlists = localPlaylists?.let { local ->
+                (local + accountPlaylists.map { account ->
+                    Playlist(
+                        id = "account-playlist:${account.id}",
+                        name = account.title,
+                        thumbnailUrl = account.thumbnailUrl,
+                        subtitle = account.subtitle,
+                    )
+                }).distinctBy { it.id }
             }
 
             _playlistsState.update {
@@ -1071,6 +1091,35 @@ class LibraryViewModel(application: Application) : AndroidViewModel(application)
 
     private var radioJob: Job? = null
 
+    /** Ids served by recent radio builds (bounded FIFO) so repeat taps keep
+     *  surfacing NEW songs instead of re-slicing the same deterministic
+     *  related pool. */
+    private val recentRadioIds = linkedSetOf<String>()
+
+    private fun rememberRadioIds(ids: Collection<String>) {
+        recentRadioIds.addAll(ids)
+        while (recentRadioIds.size > 80) {
+            recentRadioIds.remove(recentRadioIds.first())
+        }
+    }
+
+    /**
+     * Pick a radio list from [gathered]: same-artist tracks first (coherence),
+     * shuffled within each group so every tap surfaces a different selection,
+     * with [excludeIds] (queue + recently served radio) fully honored.
+     */
+    private fun pickRadioTracks(
+        gathered: List<Track>,
+        seedArtist: String,
+        excludeIds: Set<String>,
+        targetCount: Int,
+    ): List<Track> {
+        val pool = gathered.filter { it.id !in excludeIds }.distinctBy { it.id }
+        val sameArtist = pool.filter { it.artist.trim().lowercase() == seedArtist }.shuffled()
+        val rest = pool.filter { it.artist.trim().lowercase() != seedArtist }.shuffled()
+        return (sameArtist + rest).take(targetCount)
+    }
+
     /**
      * Build a REAL mood mix (server /api/mood): the server combines a mood's
      * genre catalog with the user's recent-listening taste profile and
@@ -1103,28 +1152,38 @@ class LibraryViewModel(application: Application) : AndroidViewModel(application)
                 addAll(recents.filter { it.id != current.id }.take(2))
             }.distinctBy { it.id }.take(3)
 
+            // Gather from ALL seeds (the old early break at targetCount meant
+            // only the first seed's related top-10 was ever used — the same
+            // list on every tap). Exclusions apply at pick time below.
             val gathered = mutableListOf<Track>()
             for (seed in seeds) {
-                if (gathered.size >= targetCount) break
                 val related = repo.getRelated(
                     seed.id,
                     artist = seed.artist.takeIf { it.isNotBlank() },
                     title = seed.title.takeIf { it.isNotBlank() },
                 ).getOrDefault(emptyList())
                 gathered += related.filter { candidate ->
-                    candidate.id !in existingIds &&
-                        candidate.id !in gathered.map { it.id } &&
+                    candidate.id !in gathered.map { it.id } &&
                         (candidate.durationMs == 0L || candidate.durationMs in 30_000..900_000)
                 }
             }
             val seedArtist = current.artist.trim().lowercase()
-            val sameArtist = gathered.filter { it.artist.trim().lowercase() == seedArtist }
-            val rest = gathered.filter { it.artist.trim().lowercase() != seedArtist }
-            val fresh = (sameArtist + rest).distinctBy { it.id }.take(targetCount)
+            // Every tap must feel new: exclude the queue AND ids served by
+            // recent radio builds, shuffled within artist groups. The related
+            // pools are deterministic (server-cached), so without this the
+            // same top-10 resurfaced on every tap.
+            var fresh = pickRadioTracks(gathered, seedArtist, existingIds + recentRadioIds, targetCount)
+            if (fresh.isEmpty()) {
+                // Pool exhausted by exclusions: forget served ids and rebuild
+                // from whatever is left outside the queue, not a dead end.
+                recentRadioIds.clear()
+                fresh = pickRadioTracks(gathered, seedArtist, existingIds, targetCount)
+            }
             if (fresh.isEmpty()) {
                 _radioState.value = RadioState.Error("Couldn't build a radio mix — try again")
                 return@launch
             }
+            rememberRadioIds(fresh.map { it.id })
             _radioState.value = RadioState.Ready(fresh)
             // Append the radio mix to the queue — the currently playing song
             // (and whatever is already queued) stays untouched. Radio should
@@ -1191,30 +1250,34 @@ class LibraryViewModel(application: Application) : AndroidViewModel(application)
                 return@launch
             }
 
+            // Gather from ALL seeds (see startRadioAndPlay — the old early
+            // break meant only the first seed's top-10 was ever used).
             val gathered = mutableListOf<Track>()
             for (seed in seeds) {
-                if (gathered.size >= targetCount) break
                 val related = repo.getRelated(seed.id).getOrDefault(emptyList())
                 gathered += related.filter { candidate ->
-                    candidate.id !in existingIds &&
-                        candidate.id !in gathered.map { it.id } &&
+                    candidate.id !in gathered.map { it.id } &&
                         (candidate.durationMs == 0L || candidate.durationMs in 30_000..900_000)
                 }
             }
 
-            // Prioritise tracks by the same artist as what is playing — that
-            // is what makes a radio feel coherent instead of scattered.
+            // Same-artist first for coherence, shuffled within groups, and
+            // excluding the queue + recently served radio ids — repeat taps
+            // keep surfacing new songs instead of the same list.
             val seedArtist = current.artist.trim().lowercase()
-            val sameArtist = gathered.filter { it.artist.trim().lowercase() == seedArtist }
-            val rest = gathered.filter { it.artist.trim().lowercase() != seedArtist }
-            val fresh = (sameArtist + rest).distinctBy { it.id }.take(targetCount)
+            var fresh = pickRadioTracks(gathered, seedArtist, existingIds + recentRadioIds, targetCount)
+            if (fresh.isEmpty()) {
+                recentRadioIds.clear()
+                fresh = pickRadioTracks(gathered, seedArtist, existingIds, targetCount)
+            }
 
             val final = if (fresh.size < 3) {
                 // Fallback: pad from favorites so radio never returns a
-                // nearly-empty set on sparse related data.
+                // nearly-empty set on sparse related data (shuffled, and
+                // honoring the same exclusions, so padding varies too).
                 val favs = _favoritesState.value.tracks.filter { f ->
-                    f.id !in existingIds && f.id !in fresh.map { it.id }
-                }
+                    f.id !in existingIds && f.id !in recentRadioIds && f.id !in fresh.map { it.id }
+                }.shuffled()
                 (fresh + favs).take(targetCount)
             } else {
                 fresh
@@ -1224,6 +1287,7 @@ class LibraryViewModel(application: Application) : AndroidViewModel(application)
                 _radioState.value = RadioState.Error("Couldn't build a radio mix — try again")
                 return@launch
             }
+            rememberRadioIds(final.map { it.id })
             // Show the generated list on the Mix tab FIRST — the radio card
             // previously added it straight to the queue and returned to Idle,
             // so the user never saw what it was about to play.

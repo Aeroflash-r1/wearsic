@@ -653,6 +653,37 @@ class YouTubeAccountServiceTest {
     }
 
     @Test
+    fun `parseHeaderArtist reads the channel-linked strapline run`() {
+        val service = YouTubeAccountService()
+        val root = kotlinx.serialization.json.Json.parseToJsonElement(
+            """{"header":{"musicResponsiveHeaderRenderer":{
+                "title":{"runs":[{"text":"FAST DREAMS"}]},
+                "strapline":{"runs":[
+                    {"text":"Arizona Zervas","navigationEndpoint":{"browseEndpoint":{"browseId":"UCwIGSN0zDOAIcyoh1Rg-GSw"}}},
+                    {"text":" • "},{"text":"Album"},{"text":" • "},{"text":"2024"}
+                ]}}}}""",
+        )
+        assertEquals("Arizona Zervas", service.parseHeaderArtist(root))
+    }
+
+    @Test
+    fun `parseHeaderArtist reads playlist owner and rejects type-only straplines`() {
+        val service = YouTubeAccountService()
+        val playlist = kotlinx.serialization.json.Json.parseToJsonElement(
+            """{"header":{"musicPlaylistHeaderRenderer":{
+                "owner":{"runs":[{"text":"Queen","navigationEndpoint":{"browseEndpoint":{"browseId":"UCabc123"}}}]}}}}""",
+        )
+        assertEquals("Queen", service.parseHeaderArtist(playlist))
+        val typeOnly = kotlinx.serialization.json.Json.parseToJsonElement(
+            """{"header":{"musicResponsiveHeaderRenderer":{
+                "strapline":{"runs":[{"text":"Album"},{"text":" • "},{"text":"2024"}]}}}}""",
+        )
+        assertNull(service.parseHeaderArtist(typeOnly))
+        val none = kotlinx.serialization.json.Json.parseToJsonElement("""{"contents":[]}""")
+        assertNull(service.parseHeaderArtist(none))
+    }
+
+    @Test
     fun `parseLikedPage finds duration in a later flex column`() {
         val service = YouTubeAccountService()
         val body = """

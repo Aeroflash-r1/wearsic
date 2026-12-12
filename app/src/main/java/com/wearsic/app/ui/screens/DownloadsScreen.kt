@@ -265,7 +265,7 @@ fun DownloadsScreen(
 
             // Bottom Spacing
             item {
-                Spacer(modifier = Modifier.height(56.dp))
+                Spacer(modifier = Modifier.height(20.dp)) // modest tail: last item clears the bezel without a long dead scroll
             }
         }
 

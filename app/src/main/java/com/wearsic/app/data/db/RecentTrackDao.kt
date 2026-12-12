@@ -76,6 +76,10 @@ interface RecentTrackDao {
     @Query("DELETE FROM recent_tracks WHERE trackId = :trackId")
     suspend fun deleteByTrackId(trackId: String)
 
+    /** One recents row by stable track id (artwork backfill for stats). */
+    @Query("SELECT * FROM recent_tracks WHERE trackId = :trackId LIMIT 1")
+    suspend fun getByTrackId(trackId: String): WearsicRecentTrackEntity?
+
     /** Total stored rows (per-recording). Used by tests to verify identity is
      *  preserved under the display-level grouping. */
     @Query("SELECT COUNT(*) FROM recent_tracks")

@@ -2,6 +2,7 @@ package com.wearsic.app.ui.components
 
 import androidx.compose.foundation.background
 import androidx.compose.foundation.border
+import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.BoxWithConstraints
 import androidx.compose.foundation.layout.Column
@@ -25,6 +26,7 @@ import androidx.compose.runtime.Composable
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
+import androidx.compose.ui.draw.clipToBounds
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.platform.testTag
 import androidx.compose.ui.text.font.FontWeight
@@ -34,8 +36,10 @@ import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
 import androidx.wear.compose.material3.Icon
 import androidx.wear.compose.material3.Text
+import com.wearsic.app.ui.theme.liquidPanelBrush
 import com.wearsic.app.ui.theme.LocalFlagshipColors
 import com.wearsic.app.ui.theme.LocalWearsicAccent
+import com.wearsic.app.ui.theme.liquidGlass
 import com.wearsic.app.ui.theme.WearsicError
 import com.wearsic.app.ui.util.wearsicClickable
 import com.wearsic.app.ui.util.wearsicEntrance
@@ -67,7 +71,16 @@ fun WearsicRoundColumn(
             modifier = Modifier
                 .width(safeWidth)
                 .fillMaxHeight()
-                .padding(vertical = 34.dp),
+                // 30dp (was 34): still inside the chord at header/footer
+                // glyph heights on every face size, and reclaims 8dp of
+                // body height so dialog content fits without spilling.
+                .padding(vertical = 30.dp),
+            // Centered by default: wrap-content children (single footer
+            // buttons, dividers) sit on the column's centreline instead of
+            // hugging the left edge — the misalignment that made every
+            // dialog/sheet sub-page look disjointed. Full-width children
+            // (headers, rows, fields) are unaffected.
+            horizontalAlignment = Alignment.CenterHorizontally,
             content = content,
         )
     }
@@ -90,19 +103,21 @@ fun WearsicDialogPanel(
     WearsicRoundColumn(
         modifier = Modifier
             .fillMaxSize()
-            .background(Color.Black)
+            // Liquid-glass backdrop: charcoal sheen dissolving to black
+            // (draw-only gradient, no backdrop blur — see LiquidGlass.kt).
+            .background(liquidPanelBrush())
             .wearsicEntrance(riseDp = 8f),
     ) {
         Row(
             modifier = Modifier
                 .fillMaxWidth()
-                .heightIn(min = 40.dp),
+                .heightIn(min = 36.dp),
             verticalAlignment = Alignment.CenterVertically,
         ) {
             Text(
                 text = title,
                 color = LocalFlagshipColors.current.textPrimary,
-                fontSize = 14.sp,
+                fontSize = 13.sp,
                 fontWeight = FontWeight.Bold,
                 maxLines = 1,
                 overflow = TextOverflow.Ellipsis,
@@ -110,7 +125,7 @@ fun WearsicDialogPanel(
             )
             Box(
                 modifier = Modifier
-                    .size(40.dp)
+                    .size(34.dp)
                     .clip(CircleShape)
                     .wearsicClickable(pressedScale = 0.86f, onClick = onDismiss)
                     .testTag("dialog_close"),
@@ -133,17 +148,27 @@ fun WearsicDialogPanel(
                 .background(LocalFlagshipColors.current.glassBorder)
         )
 
-        Box(
+        BoxWithConstraints(
             modifier = Modifier
                 .weight(1f)
-                .fillMaxWidth(),
-            contentAlignment = Alignment.Center,
+                .fillMaxWidth()
+                // HARD clip to the body viewport: tall content scrolls
+                // inside the body instead of drawing over the header/footer
+                // (the create-dialog field used to spill onto its button).
+                .clipToBounds(),
         ) {
+            // Top-aligned scroll body: the first row is ALWAYS fully
+            // visible at scroll 0 and tall content scrolls up into view.
+            // (Centred arrangements in a scroll column clip tall content's
+            // top half-off and make it unreachable — verified on-device.)
+            val viewportHeight = maxHeight
             Column(
                 modifier = Modifier
                     .fillMaxWidth()
                     .verticalScroll(rememberScrollState())
-                    .padding(vertical = 10.dp),
+                    .heightIn(min = viewportHeight)
+                    .padding(vertical = 4.dp),
+                verticalArrangement = Arrangement.Top,
                 horizontalAlignment = Alignment.CenterHorizontally,
             ) {
                 content()
@@ -152,7 +177,15 @@ fun WearsicDialogPanel(
 
         if (footer != null) {
             Spacer(modifier = Modifier.height(6.dp))
-            footer()
+            // Full-width, centred footer slot: single primary buttons centre
+            // instead of hugging the left edge; multi-button rows already
+            // fill the width and pass through unchanged.
+            Box(
+                modifier = Modifier.fillMaxWidth(),
+                contentAlignment = Alignment.Center,
+            ) {
+                footer()
+            }
         }
     }
 }
@@ -177,10 +210,14 @@ fun WearsicDialogButton(
         filled -> accent.copy(alpha = if (enabled) 1f else 0.35f)
         else -> colors.glassFill
     }
-    val borderColor = when {
+    val glassTint = when {
         destructive -> WearsicError
-        filled -> Color.Transparent
-        else -> colors.glassBorder
+        else -> Color.White
+    }
+    val glassBorderAlpha = when {
+        destructive -> 0.55f
+        filled -> 0.25f
+        else -> 0.20f
     }
     val textColor = when {
         destructive -> WearsicError
@@ -192,7 +229,9 @@ fun WearsicDialogButton(
             .heightIn(min = 44.dp)
             .clip(CircleShape)
             .background(background)
-            .border(1.dp, borderColor, CircleShape)
+            // Liquid sheen + specular rim over the fill (draw-only; the
+            // press spring above remains the only motion).
+            .liquidGlass(CircleShape, tint = glassTint, borderAlpha = glassBorderAlpha)
             .wearsicClickable(enabled = enabled, pressedScale = 0.94f, onClick = onClick)
             .padding(horizontal = 10.dp, vertical = 4.dp),
         contentAlignment = Alignment.Center,

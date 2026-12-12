@@ -92,6 +92,16 @@ class WearsicPreferencesRepository(private val context: Context) {
          */
         val KEY_GLOSSY_GREY = booleanPreferencesKey("glossy_grey_surfaces")
         /**
+         * Complete black & white: pure-black surfaces (no grey/violet tint
+         * in any card background), white text/hairlines, white accent.
+         */
+        val KEY_MONO_BW = booleanPreferencesKey("mono_black_white")
+        /**
+         * Liquid-glass material on dialogs/sheets/pills (translucent sheen
+         * over the existing UI). On by default; off renders the flat look.
+         */
+        val KEY_LIQUID_GLASS = booleanPreferencesKey("liquid_glass")
+        /**
          * Whether the player's album-art disc rotates slowly with the song.
          * The motion is free (drawn in the layer phase), but some users find
          * any motion distracting, so it is a setting.
@@ -353,6 +363,22 @@ class WearsicPreferencesRepository(private val context: Context) {
 
     suspend fun setGlossyGrey(enabled: Boolean) {
         editPreferences { preferences -> preferences[KEY_GLOSSY_GREY] = enabled }
+    }
+
+    val monoBwFlow: Flow<Boolean> = context.dataStore.data
+        .catch { emit(emptyPreferences()) }
+        .map { preferences -> preferences[KEY_MONO_BW] ?: false }
+
+    suspend fun setMonoBw(enabled: Boolean) {
+        editPreferences { preferences -> preferences[KEY_MONO_BW] = enabled }
+    }
+
+    val liquidGlassFlow: Flow<Boolean> = context.dataStore.data
+        .catch { emit(emptyPreferences()) }
+        .map { preferences -> preferences[KEY_LIQUID_GLASS] ?: true }
+
+    suspend fun setLiquidGlass(enabled: Boolean) {
+        editPreferences { preferences -> preferences[KEY_LIQUID_GLASS] = enabled }
     }
 
     suspend fun setSpatialRotationMs(ms: Int) {

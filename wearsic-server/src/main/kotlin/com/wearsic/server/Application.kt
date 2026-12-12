@@ -1554,6 +1554,12 @@ fun Application.module(
                     call.respond(HttpStatusCode.BadRequest, ErrorResponse(e.message ?: "Invalid translation request"))
                     return@post
                 } catch (e: java.io.IOException) {
+                    // Log the failure shape (never the lyric text itself) so
+                    // provider breakage is diagnosable from the server log.
+                    call.application.log.warn(
+                        "Lyrics translation failed ({} -> {}, {} lines): {}",
+                        req.sourceLang, req.targetLang, req.lines.size, e.message,
+                    )
                     call.respond(HttpStatusCode.BadGateway, ErrorResponse("Translation unavailable"))
                     return@post
                 }

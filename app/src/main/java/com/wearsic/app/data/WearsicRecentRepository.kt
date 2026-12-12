@@ -42,6 +42,7 @@ class WearsicRecentRepository(
                     artist = track.artist,
                     durationMs = track.durationMs,
                     playedAt = playedAt,
+                    artworkUrl = track.artworkUrl.orEmpty(),
                 )
             )
             playEventDao.pruneOlderThan(playedAt - PLAY_EVENT_RETENTION_MS)

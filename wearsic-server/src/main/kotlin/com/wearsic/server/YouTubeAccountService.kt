@@ -682,14 +682,19 @@ class YouTubeAccountService(
         val body = runCatching { browse(browseId, null, YoutubeSession.cookie) }.getOrNull() ?: return null
         val root = runCatching { json.parseToJsonElement(body) }.getOrNull() ?: return null
         val pageArt = runCatching { headerThumbnail(root) }.getOrNull()
-        val tracks = parseLikedPage(root, limit).map { track ->
-            if (track.thumbnailUrl == null && pageArt != null) track.copy(thumbnailUrl = pageArt) else track
-        }
-        if (tracks.isEmpty()) return null
         // Guest browse responses carry no header renderer at all; the rows'
         // own album column is the title then.
-        val name = parsePlaylistTitle(root) ?: tracks.firstOrNull()?.album
-        return LeanPlaylist(browseId, name, tracks)
+        val name = parsePlaylistTitle(root)
+        val pageArtist = runCatching { parseHeaderArtist(root) }.getOrNull()
+        val tracks = parseLikedPage(root, limit).map { track ->
+            var filled = track
+            if (filled.thumbnailUrl == null && pageArt != null) filled = filled.copy(thumbnailUrl = pageArt)
+            if (filled.artist.isNullOrBlank() && pageArtist != null) filled = filled.copy(artist = pageArtist)
+            if (filled.album.isNullOrBlank() && name != null) filled = filled.copy(album = name)
+            filled
+        }
+        if (tracks.isEmpty()) return null
+        return LeanPlaylist(browseId, name ?: tracks.firstOrNull()?.album, tracks)
     }
 
     /** `list=` query value from a playlist/album/watch URL, when present. */
@@ -731,6 +736,68 @@ class YouTubeAccountService(
         return walk(root)
     }
 
+    /**
+     * Artist name from an album/playlist page header. Album track rows
+     * carry NO artist column (the artist lives only in the header:
+     * strapline/owner/subtitle runs) — without this, album songs reach the
+     * watch with a blank artist and render as "Unknown Artist".
+     */
+    internal fun parseHeaderArtist(root: JsonElement): String? {
+        fun runsOf(header: JsonObject, key: String): List<JsonObject> =
+            header.getObject(key)?.getArray("runs")?.mapNotNull { it.asObject() }.orEmpty()
+
+        fun artistFromRuns(runs: List<JsonObject>): String? {
+            // Prefer the run that links to a channel (UC… browse id): that
+            // run's text IS the artist name on album/playlist headers.
+            for (run in runs) {
+                val browseId = run.getObject("navigationEndpoint")
+                    ?.getObject("browseEndpoint")?.getString("browseId")
+                if (browseId != null && browseId.startsWith("UC")) {
+                    run.getString("text")?.trim()?.takeIf { it.isNotEmpty() }?.let { return it }
+                }
+            }
+            // Fallback: first segment of the joined runs before " • "
+            // ("Arizona Zervas • Album • 2024"), skipping type words.
+            val joined = runs.mapNotNull { it.getString("text") }.joinToString("").trim()
+            val first = joined.split("•").firstOrNull()?.trim().orEmpty()
+            return first.takeIf {
+                it.isNotEmpty() && it.lowercase() !in setOf("album", "single", "ep", "playlist", "song") &&
+                    it.any { ch -> ch.isLetter() }
+            }
+        }
+
+        fun walk(element: JsonElement): String? {
+            val obj = element as? JsonObject ?: return null
+            for (rendererKey in listOf(
+                "musicResponsiveHeaderRenderer",
+                "musicPlaylistHeaderRenderer",
+                "musicImmersiveHeaderRenderer",
+            )) {
+                obj.getObject(rendererKey)?.let { header ->
+                    // Responsive album headers carry the artist in
+                    // "straplineTextOne" (verified live); playlists use
+                    // "strapline"/"owner"; subtitle is the last resort.
+                    for (key in listOf("straplineTextOne", "strapline", "owner", "subtitle")) {
+                        artistFromRuns(runsOf(header, key))?.let { return it }
+                    }
+                }
+            }
+            for ((key, child) in obj.entries) {
+                if (key == "musicResponsiveHeaderRenderer" || key == "musicPlaylistHeaderRenderer" ||
+                    key == "musicImmersiveHeaderRenderer"
+                ) {
+                    continue
+                }
+                runCatching { walk(child) }.getOrNull()?.let { return it }
+                (child as? JsonArray)?.let { arr ->
+                    for (item in arr) walk(item)?.let { return it }
+                }
+            }
+            return null
+        }
+        return walk(root)
+    }
+
     private suspend fun playlistTracks(browseId: String, limit: Int): List<YtmTrack> {
         if (browseId.startsWith("RD")) return radioTracks(browseId, limit)
         val cookie = YoutubeSession.cookie ?: return emptyList()
@@ -741,13 +808,20 @@ class YouTubeAccountService(
         while (out.size < limit && pages < MAX_PAGES) {
             pages++
             val body = browse(browseId, continuation, cookie)
-            // Album/playlist track rows often carry no artwork of their own
-            // (the cover lives in the page header), so every row inherits the
-            // header art instead of showing an empty square.
-            val pageArt = runCatching { headerThumbnail(json.parseToJsonElement(body)) }.getOrNull()
+            // Album/playlist track rows often carry no artwork, artist, or
+            // album of their own (all three live in the page header), so
+            // every row inherits them instead of showing blanks.
+            val root = runCatching { json.parseToJsonElement(body) }.getOrNull()
+            val pageArt = root?.let { runCatching { headerThumbnail(it) }.getOrNull() }
+            val pageArtist = root?.let { runCatching { parseHeaderArtist(it) }.getOrNull() }
+            val pageAlbum = root?.let { runCatching { parsePlaylistTitle(it) }.getOrNull() }
             for (track in parseLikedPage(body, limit - out.size)) {
                 if (seen.add(track.videoId)) {
-                    out.add(if (track.thumbnailUrl == null && pageArt != null) track.copy(thumbnailUrl = pageArt) else track)
+                    var filled = track
+                    if (filled.thumbnailUrl == null && pageArt != null) filled = filled.copy(thumbnailUrl = pageArt)
+                    if (filled.artist.isNullOrBlank() && pageArtist != null) filled = filled.copy(artist = pageArtist)
+                    if (filled.album.isNullOrBlank() && pageAlbum != null) filled = filled.copy(album = pageAlbum)
+                    out.add(filled)
                 }
             }
             continuation = findContinuationToken(json.parseToJsonElement(body)) ?: break

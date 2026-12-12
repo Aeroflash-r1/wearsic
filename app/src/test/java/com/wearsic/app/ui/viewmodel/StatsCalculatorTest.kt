@@ -13,13 +13,20 @@ class StatsCalculatorTest {
 
     private fun ms(iso: String): Long = Instant.parse(iso).toEpochMilli()
 
-    private fun event(title: String, artist: String, atIso: String, durationMs: Long = 200_000L) =
+    private fun event(
+        title: String,
+        artist: String,
+        atIso: String,
+        durationMs: Long = 200_000L,
+        artworkUrl: String = "",
+    ) =
         PlayEventInput(
             trackId = "id-$title-$atIso",
             title = title,
             artist = artist,
             durationMs = durationMs,
             playedAtMillis = ms(atIso),
+            artworkUrl = artworkUrl,
         )
 
     // 2026-12-11 is a Friday. Week = Mon 2026-12-07 .. Sun 2026-12-13.
@@ -77,6 +84,20 @@ class StatsCalculatorTest {
         val stats = StatsCalculator.compute(events, now, zone, totalPlaysOverride = 12_345L)
         assertEquals(12_345L, stats.totalPlays)
         assertEquals(1, stats.playsThisWeek)
+    }
+
+    @Test
+    fun `top song artwork and id come from its latest event`() {
+        val events = listOf(
+            event("A", "Queen", "2026-12-09T10:00:00Z", artworkUrl = "http://img/old.jpg"),
+            event("B", "ABBA", "2026-12-10T10:00:00Z", artworkUrl = "http://img/b.jpg"),
+            event("A", "Queen", "2026-12-11T10:00:00Z", artworkUrl = "http://img/new.jpg"),
+        )
+        val stats = StatsCalculator.compute(events, now, zone)
+        assertEquals("A", stats.topSongTitle)
+        assertEquals(2, stats.topSongPlays)
+        assertEquals("http://img/new.jpg", stats.topSongArtworkUrl)
+        assertEquals("id-A-2026-12-11T10:00:00Z", stats.topSongTrackId)
     }
 
     @Test

@@ -400,6 +400,31 @@ private fun greyFlagshipPalette() = FlagshipPalette(
     error = FlagshipGreyColors.Error,
 )
 
+/**
+ * Complete black & white: every surface is pure black (no grey or violet
+ * tint in any card background), text/hairlines are white, accents forced
+ * white by [FlagshipTheme]. Only the functional error red survives.
+ */
+private fun monoFlagshipPalette() = FlagshipPalette(
+    canvas = Color.Black,
+    surfaceLow = Color.Black,
+    surface = Color.Black,
+    surfaceHigh = Color.Black,
+    surfaceRaised = Color.Black,
+    textPrimary = Color.White,
+    textSecondary = Color.White.copy(alpha = 0.78f),
+    textMuted = Color.White.copy(alpha = 0.55f),
+    textOnAccent = Color.Black,
+    hairline = Color.White.copy(alpha = 0.22f),
+    glassFill = Color.White.copy(alpha = 0.08f),
+    glassBorder = Color.White.copy(alpha = 0.20f),
+    orchid = Color.White,
+    lime = Color.White,
+    amber = Color.White,
+    rose = Color.White,
+    error = Color(0xFFFF6B7A),
+)
+
 /** Provided by [FlagshipTheme]; defaults to the dark palette. */
 val LocalFlagshipColors = staticCompositionLocalOf { darkFlagshipPalette() }
 
@@ -412,6 +437,7 @@ val WearsicDefaultTextColor: Color = Color(0xFFB494FF) // Orchid
  */
 val WearsicTextColorChoices: List<Pair<String, Color>> = listOf(
     "Default" to WearsicDefaultTextColor,
+    "White" to Color(0xFFFFFFFF),
     "Lavender" to Color(0xFFC4B5FD),
     "Mint" to Color(0xFF9BE7C4),
     "Sky" to Color(0xFF9CC7FF),
@@ -436,6 +462,8 @@ fun FlagshipTheme(
     light: Boolean = false,
     /** Black canvas + glossy grey cards; overrides the violet obsidian shell. */
     grey: Boolean = false,
+    /** Complete black & white (pure-black surfaces, white accent); wins over [grey]/[light]. */
+    mono: Boolean = false,
     textColor: Color? = null,
     content: @Composable () -> Unit
 ) {
@@ -443,16 +471,20 @@ fun FlagshipTheme(
     // Artwork-driven accents stay a Now Playing feature, so a playing album
     // can never turn whole screens amber.
     val accent = LocalWearsicAccent.current
-    val scheme = remember(accent, light, grey) {
-        flagshipColorScheme(accent, light = light, grey = grey)
+    val schemeAccent = if (mono) Color.White else accent
+    val scheme = remember(accent, light, grey, mono) {
+        flagshipColorScheme(schemeAccent, light = light, grey = grey)
     }
-    val palette = remember(light, grey, textColor) {
+    val palette = remember(light, grey, mono, textColor) {
         val base = when {
+            mono -> monoFlagshipPalette()
             light -> lightFlagshipPalette()
             grey -> greyFlagshipPalette()
             else -> darkFlagshipPalette()
         }
-        val tint = textColor ?: WearsicDefaultTextColor
+        // Mono with no explicit pick stays pure white text (not the orchid
+        // default) — complete black & white means white text too.
+        val tint = textColor ?: if (mono) Color.White else WearsicDefaultTextColor
         base.copy(
             textPrimary = tint,
             textSecondary = tint.copy(alpha = 0.78f),
@@ -461,6 +493,9 @@ fun FlagshipTheme(
     }
     androidx.compose.runtime.CompositionLocalProvider(
         LocalFlagshipColors provides palette,
+        // Complete black & white also forces the accent white, overriding
+        // the app-colour/dynamic pick for every surface in this tree.
+        LocalWearsicAccent provides if (mono) Color.White else accent,
     ) {
         MaterialTheme(colorScheme = scheme, typography = FlagshipTypography) {
             content()

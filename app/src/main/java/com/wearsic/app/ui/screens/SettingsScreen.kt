@@ -1,6 +1,7 @@
 package com.wearsic.app.ui.screens
 import com.wearsic.app.ui.theme.LocalFlagshipColors
 import com.wearsic.app.ui.theme.WearsicTextColorChoices
+import com.wearsic.app.ui.theme.liquidGlass
 import com.wearsic.app.ui.theme.FlagshipColors
 import com.wearsic.app.ui.theme.FlagshipDisplayFont
 import com.wearsic.app.ui.theme.FlagshipBodyFont
@@ -30,7 +31,9 @@ import androidx.compose.foundation.text.KeyboardOptions
 import androidx.compose.material.icons.rounded.Add
 import androidx.compose.material.icons.rounded.CheckCircle
 import androidx.compose.material.icons.rounded.Close
+import androidx.compose.material.icons.rounded.Contrast
 import androidx.compose.material.icons.rounded.DarkMode
+import androidx.compose.material.icons.rounded.WaterDrop
 import androidx.compose.material.icons.rounded.Delete
 import androidx.compose.material.icons.rounded.AutoAwesome
 import androidx.compose.material.icons.rounded.Dns
@@ -183,6 +186,12 @@ fun SettingsScreen(
     /** Black canvas + glossy grey cards instead of violet obsidian. */
     glossyGreySurfaces: Boolean = false,
     onGlossyGreyToggled: (Boolean) -> Unit = {},
+    /** Complete black & white: pure-black surfaces, white text/accent. */
+    monoBw: Boolean = false,
+    onMonoToggled: (Boolean) -> Unit = {},
+    /** Liquid-glass material on dialogs/sheets/pills (on by default). */
+    liquidGlassEnabled: Boolean = true,
+    onLiquidGlassToggled: (Boolean) -> Unit = {},
     /** Spatial effect: rotate the stereo field (headphones only). */
     spatialEnabled: Boolean = false,
     onSpatialToggled: (Boolean) -> Unit = {},
@@ -772,11 +781,36 @@ fun SettingsScreen(
             item {
                 SettingsPillItem(
                     title = "Grey surfaces",
-                    subtitle = if (glossyGreySurfaces) "On · black + glossy grey" else "Off · violet obsidian",
+                    subtitle = if (glossyGreySurfaces) "On · glossy grey" else "Off · violet obsidian",
                     icon = Icons.Rounded.DarkMode,
                     iconTint = if (glossyGreySurfaces) LocalWearsicAccent.current else LocalFlagshipColors.current.textMuted,
                     onClick = { onGlossyGreyToggled(!glossyGreySurfaces) },
                     testTag = "settings_glossy_grey"
+                )
+            }
+
+            // Complete black & white: every card pure black, text white —
+            // no grey or violet tint anywhere.
+            item {
+                SettingsPillItem(
+                    title = "Black & white",
+                    subtitle = if (monoBw) "On · black & white" else "Off · tinted surfaces",
+                    icon = Icons.Rounded.Contrast,
+                    iconTint = if (monoBw) LocalWearsicAccent.current else LocalFlagshipColors.current.textMuted,
+                    onClick = { onMonoToggled(!monoBw) },
+                    testTag = "settings_mono_bw"
+                )
+            }
+
+            // Liquid glass material on dialogs, sheets and pills.
+            item {
+                SettingsPillItem(
+                    title = "Liquid glass",
+                    subtitle = if (liquidGlassEnabled) "On · frosted glass" else "Off · flat surfaces",
+                    icon = Icons.Rounded.WaterDrop,
+                    iconTint = if (liquidGlassEnabled) LocalWearsicAccent.current else LocalFlagshipColors.current.textMuted,
+                    onClick = { onLiquidGlassToggled(!liquidGlassEnabled) },
+                    testTag = "settings_liquid_glass"
                 )
             }
 
@@ -872,7 +906,9 @@ fun SettingsScreen(
                             .padding(horizontal = 8.dp, vertical = 10.dp),
                         horizontalAlignment = Alignment.CenterHorizontally,
                     ) {
-                        WearsicTextColorChoices.chunked(4).forEach { rowColors ->
+                        // 9 choices (incl. White): a clean 3×3 grid — chunked(4)
+                        // would strand a lone swatch on the last row.
+                        WearsicTextColorChoices.chunked(3).forEach { rowColors ->
                             Row(
                                 modifier = Modifier.fillMaxWidth(),
                                 horizontalArrangement = Arrangement.SpaceEvenly
@@ -1306,152 +1342,105 @@ fun SettingsScreen(
         }
 
         // ── New profile dialog ──────────────────────────────────────────
+        // Shared WearsicDialogPanel (was a bespoke oval card: wrap-content
+        // buttons hugging the centre, no liquid glass, off-system).
         if (showNewProfileDialog) {
-            Box(
-                modifier = Modifier
-                    .fillMaxSize()
-                    .background(Color.Black.copy(alpha = 0.65f))
-                    .clickable { showNewProfileDialog = false },
-                contentAlignment = Alignment.Center
-            ) {
-                Column(
-                    horizontalAlignment = Alignment.CenterHorizontally,
-                    modifier = Modifier
-                        .padding(horizontal = 16.dp)
-                        .clip(CircleShape)
-                        .background(LocalFlagshipColors.current.surface)
-                        .border(1.dp, LocalWearsicAccent.current.copy(alpha = 0.5f), CircleShape)
-                        .padding(horizontal = 16.dp, vertical = 14.dp)
-                ) {
-                    Text(
-                        text = "Save Server Profile",
-                        color = LocalFlagshipColors.current.textPrimary,
-                        fontSize = 14.sp,
-                        fontWeight = FontWeight.Bold
-                    )
-                    Spacer(modifier = Modifier.height(8.dp))
-                    Box(
-                        modifier = Modifier
-                            .fillMaxWidth()
-                            .heightIn(min = WearsicDimens.TouchTarget)
-                            .clip(CircleShape)
-                            .background(Color.Black.copy(alpha = 0.35f))
-                            .border(1.dp, LocalWearsicAccent.current.copy(alpha = 0.4f), CircleShape)
-                            .padding(horizontal = 12.dp, vertical = 6.dp)
+            com.wearsic.app.ui.components.WearsicDialogPanel(
+                onDismiss = { showNewProfileDialog = false; newProfileName = "" },
+                title = "Save profile",
+                footer = {
+                    Row(
+                        modifier = Modifier.fillMaxWidth(),
+                        horizontalArrangement = Arrangement.spacedBy(8.dp),
                     ) {
-                        androidx.compose.foundation.text.BasicTextField(
-                            value = newProfileName,
-                            onValueChange = { newProfileName = it },
-                            singleLine = true,
-                            textStyle = androidx.compose.ui.text.TextStyle(
-                                color = LocalFlagshipColors.current.textPrimary,
-                                fontSize = 12.sp
-                            ),
-                            cursorBrush = SolidColor(LocalWearsicAccent.current),
-                            modifier = Modifier.fillMaxWidth(),
-                            decorationBox = { innerTextField ->
-                                if (newProfileName.isEmpty()) {
-                                    Text("Profile name...", color = LocalFlagshipColors.current.textMuted, fontSize = 12.sp)
+                        com.wearsic.app.ui.components.WearsicDialogButton(
+                            label = "Cancel",
+                            modifier = Modifier.weight(1f),
+                            onClick = { showNewProfileDialog = false; newProfileName = "" },
+                        )
+                        com.wearsic.app.ui.components.WearsicDialogButton(
+                            label = "Save",
+                            filled = true,
+                            enabled = newProfileName.isNotBlank(),
+                            modifier = Modifier.weight(1f),
+                            onClick = {
+                                val name = newProfileName.trim()
+                                if (name.isNotBlank()) {
+                                    onSaveProfile(name)
+                                    newProfileName = ""
+                                    showNewProfileDialog = false
                                 }
-                                innerTextField()
-                            }
+                            },
                         )
                     }
-                    Spacer(modifier = Modifier.height(10.dp))
-                    Row(horizontalArrangement = Arrangement.spacedBy(10.dp)) {
-                        Box(
-                            modifier = Modifier
-                                .heightIn(min = WearsicDimens.TouchTarget)
-                                .clip(CircleShape)
-                                .background(LocalWearsicAccent.current)
-                                .wearsicClickable {
-                                    val name = newProfileName.trim()
-                                    if (name.isNotBlank()) {
-                                        onSaveProfile(name)
-                                        newProfileName = ""
-                                        showNewProfileDialog = false
-                                    }
-                                }
-                                .padding(horizontal = 14.dp, vertical = 6.dp),
-                            contentAlignment = Alignment.Center
-                        ) {
-                            Text("Save", color = LocalFlagshipColors.current.textOnAccent, fontSize = 12.sp, fontWeight = FontWeight.Bold)
+                },
+            ) {
+                Box(
+                    modifier = Modifier
+                        .fillMaxWidth()
+                        .heightIn(min = WearsicDimens.TouchTarget)
+                        .clip(CircleShape)
+                        .background(Color.Black.copy(alpha = 0.35f))
+                        .liquidGlass(CircleShape, tint = LocalWearsicAccent.current, borderAlpha = 0.5f)
+                        .padding(horizontal = 12.dp, vertical = 6.dp)
+                ) {
+                    androidx.compose.foundation.text.BasicTextField(
+                        value = newProfileName,
+                        onValueChange = { newProfileName = it },
+                        singleLine = true,
+                        textStyle = androidx.compose.ui.text.TextStyle(
+                            color = LocalFlagshipColors.current.textPrimary,
+                            fontSize = 12.sp
+                        ),
+                        cursorBrush = SolidColor(LocalWearsicAccent.current),
+                        modifier = Modifier.fillMaxWidth(),
+                        decorationBox = { innerTextField ->
+                            if (newProfileName.isEmpty()) {
+                                Text("Profile name...", color = LocalFlagshipColors.current.textMuted, fontSize = 12.sp)
+                            }
+                            innerTextField()
                         }
-                        Box(
-                            modifier = Modifier
-                                .heightIn(min = WearsicDimens.TouchTarget)
-                                .clip(CircleShape)
-                                .background(LocalFlagshipColors.current.glassFill)
-                                .border(1.dp, LocalFlagshipColors.current.glassBorder, CircleShape)
-                                .wearsicClickable { showNewProfileDialog = false; newProfileName = "" }
-                                .padding(horizontal = 14.dp, vertical = 6.dp),
-                            contentAlignment = Alignment.Center
-                        ) {
-                            Text("Cancel", color = LocalFlagshipColors.current.textPrimary, fontSize = 12.sp)
-                        }
-                    }
+                    )
                 }
             }
         }
 
         // ── Delete-profile confirmation ──────────────────────────────────
         profileToDelete?.let { p ->
-            Box(
-                modifier = Modifier
-                    .fillMaxSize()
-                    .background(Color.Black.copy(alpha = 0.65f))
-                    .clickable { profileToDelete = null },
-                contentAlignment = Alignment.Center
-            ) {
-                Column(
-                    horizontalAlignment = Alignment.CenterHorizontally,
-                    modifier = Modifier
-                        .padding(horizontal = 16.dp)
-                        .clip(CircleShape)
-                        .background(LocalFlagshipColors.current.surface)
-                        .border(1.dp, WearsicError.copy(alpha = 0.5f), CircleShape)
-                        .padding(horizontal = 16.dp, vertical = 14.dp)
-                ) {
-                    Text(
-                        text = "Delete \"${p.name}\"?",
-                        color = LocalFlagshipColors.current.textPrimary,
-                        fontSize = 14.sp,
-                        fontWeight = FontWeight.Bold,
-                        textAlign = TextAlign.Center,
-                        maxLines = 2,
-                        overflow = TextOverflow.Ellipsis
-                    )
-                    Spacer(modifier = Modifier.height(10.dp))
-                    Row(horizontalArrangement = Arrangement.spacedBy(10.dp)) {
-                        Box(
-                            modifier = Modifier
-                                .heightIn(min = WearsicDimens.TouchTarget)
-                                .clip(CircleShape)
-                                .background(WearsicError.copy(alpha = 0.25f))
-                                .border(1.dp, WearsicError, CircleShape)
-                                .wearsicClickable {
-                                    onRemoveProfile(p.id)
-                                    profileToDelete = null
-                                }
-                                .padding(horizontal = 14.dp, vertical = 6.dp),
-                            contentAlignment = Alignment.Center
-                        ) {
-                            Text("Delete", color = WearsicError, fontSize = 12.sp, fontWeight = FontWeight.Bold)
-                        }
-                        Box(
-                            modifier = Modifier
-                                .heightIn(min = WearsicDimens.TouchTarget)
-                                .clip(CircleShape)
-                                .background(LocalFlagshipColors.current.glassFill)
-                                .border(1.dp, LocalFlagshipColors.current.glassBorder, CircleShape)
-                                .wearsicClickable { profileToDelete = null }
-                                .padding(horizontal = 14.dp, vertical = 6.dp),
-                            contentAlignment = Alignment.Center
-                        ) {
-                            Text("Cancel", color = LocalFlagshipColors.current.textPrimary, fontSize = 12.sp)
-                        }
+            com.wearsic.app.ui.components.WearsicDialogPanel(
+                onDismiss = { profileToDelete = null },
+                title = "Delete profile",
+                footer = {
+                    Row(
+                        modifier = Modifier.fillMaxWidth(),
+                        horizontalArrangement = Arrangement.spacedBy(8.dp),
+                    ) {
+                        com.wearsic.app.ui.components.WearsicDialogButton(
+                            label = "Cancel",
+                            modifier = Modifier.weight(1f),
+                            onClick = { profileToDelete = null },
+                        )
+                        com.wearsic.app.ui.components.WearsicDialogButton(
+                            label = "Delete",
+                            destructive = true,
+                            modifier = Modifier.weight(1f),
+                            onClick = {
+                                onRemoveProfile(p.id)
+                                profileToDelete = null
+                            },
+                        )
                     }
-                }
+                },
+            ) {
+                Text(
+                    text = "Delete \"${p.name}\"?",
+                    color = LocalFlagshipColors.current.textPrimary,
+                    fontSize = 13.sp,
+                    fontWeight = FontWeight.SemiBold,
+                    textAlign = TextAlign.Center,
+                    maxLines = 3,
+                    overflow = TextOverflow.Ellipsis,
+                )
             }
         }
 
@@ -1572,9 +1561,11 @@ private fun SettingsPillItem(
             .heightIn(min = WearsicDimens.TouchTarget)
             .clip(cardShape)
             .background(LocalFlagshipColors.current.surfaceHigh)
-            .border(1.dp, LocalFlagshipColors.current.glassBorder.copy(alpha = 0.5f), cardShape)
+            // Liquid sheen + specular rim (plain hairline when the
+            // liquid-glass setting is off).
+            .liquidGlass(cardShape)
             .wearsicClickable(onClick = onClick)
-            .padding(horizontal = WearsicDimens.ScreenPaddingH, vertical = 10.dp)
+            .padding(horizontal = 12.dp, vertical = 10.dp)
             .testTag(testTag)
     ) {
         Row(
@@ -1584,7 +1575,7 @@ private fun SettingsPillItem(
             // Material 3 filled-tonal icon container (or the real avatar).
             Box(
                 modifier = Modifier
-                    .size(34.dp)
+                    .size(32.dp)
                     .clip(CircleShape)
                     .background(iconTint.copy(alpha = 0.22f)),
                 contentAlignment = Alignment.Center
@@ -1605,15 +1596,18 @@ private fun SettingsPillItem(
                     )
                 }
             }
-            Spacer(modifier = Modifier.width(12.dp))
+            Spacer(modifier = Modifier.width(10.dp))
             Column(modifier = Modifier.weight(1f)) {
                 Text(
                     text = title,
                     color = LocalFlagshipColors.current.textPrimary,
                     fontFamily = FlagshipDisplayFont,
-                    fontSize = 13.sp,
+                    // 12sp (was 13): long titles ("Clear Downloads",
+                    // "Spatial turns") ellipsized mid-word beside the icon.
+                    fontSize = 12.sp,
                     fontWeight = FontWeight.Bold,
                     maxLines = 1,
+                    softWrap = false,
                     overflow = TextOverflow.Ellipsis
                 )
                 Text(

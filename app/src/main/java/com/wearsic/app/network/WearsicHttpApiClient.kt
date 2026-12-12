@@ -1203,7 +1203,11 @@ class WearsicHttpApiClient(
                     .url("$sanitizedUrl/api/lyrics/translate")
                     .post(body)
                     .build()
-                runInterruptible { client.newCall(httpRequest).execute() }.use { response ->
+                // Patient client: worst-case translation (provider throttling
+                // → grouped/per-line fallback server-side) legitimately runs
+                // past the shared 30s read timeout; a phantom timeout here
+                // would fail a translation the server was about to finish.
+                runInterruptible { searchClient.newCall(httpRequest).execute() }.use { response ->
                     if (!response.isSuccessful) {
                         return@use Result.failure(
                             HttpError("$sanitizedUrl/api/lyrics/translate", response.code, "Server error: HTTP ${response.code}")

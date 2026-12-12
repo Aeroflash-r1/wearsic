@@ -108,7 +108,9 @@ data class Playlist(
     val id: String = "",
     val name: String = "",
     val trackCount: Int = 0,
-    val thumbnailUrl: String? = null
+    val thumbnailUrl: String? = null,
+    /** Display subtitle when known (YouTube Music account playlists). */
+    val subtitle: String? = null
 )
 
 data class PlaybackUiState(

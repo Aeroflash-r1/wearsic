@@ -3,8 +3,24 @@
 Notable changes, newest first. The format is close to
 [Keep a Changelog](https://keepachangelog.com/).
 
-The current app and server are both **1.0.11** (`app/build.gradle.kts`,
+The current app and server are both **1.0.12** (`app/build.gradle.kts`,
 `ServerVersion.kt`).
+
+## 1.0.12 - 2026-12-12
+
+### Added
+
+- Optional “Allow public HTTP” in Settings for servers behind your own
+  port forwarding (off by default; the API key travels unencrypted).
+
+### Changed
+
+- Smoother UI: cached glass and progress-ring drawing, no permanent
+  full-screen layer on the player.
+
+### Fixed
+
+- Wear OS tile picker shows the current tile icon.
 
 ## 1.0.11 - 2026-12-12
 

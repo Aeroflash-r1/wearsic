@@ -162,6 +162,9 @@ class AppUpdateService(
         if (!forceGithubCheck && (local != null || cacheFresh)) return known
         val discovered = runCatching { discoverGithubRelease() }.getOrElse { e ->
             lastError = (e.message ?: e.javaClass.simpleName).take(200)
+            // Never silent: a timed-out startup check used to strand a new
+            // app release for hours with no trace in the log.
+            log.warn("app release discovery failed: {}", lastError)
             null
         }
         githubCheckedAtMillis = clock()

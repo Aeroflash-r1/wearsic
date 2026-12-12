@@ -514,7 +514,12 @@ fun main() {
                 // Download once per release, before a watch asks, so the
                 // wrist only pays the LAN/Tailscale transfer.
                 runCatching { appUpdates.prefetch() }
-                delay(6 * 60 * 60 * 1000L)
+                // After a failed discovery/download, retry in 10 min rather
+                // than waiting out the full 6 h cadence: interactive checks
+                // never re-ask GitHub while a (stale) local APK exists, so
+                // one timed-out startup check would otherwise strand the
+                // new app release for hours. Success restores the 6 h cadence.
+                delay(if (appUpdates.lastError != null) 10 * 60 * 1000L else 6 * 60 * 60 * 1000L)
             }
         }
     }

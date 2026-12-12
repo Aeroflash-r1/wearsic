@@ -3,7 +3,7 @@
 The backend for the watch app. It handles YouTube search, metadata,
 streaming, favorites, playlists, lyrics and recommendations, and serves them
 over the JSON API described in [API_CONTRACT.md](../API_CONTRACT.md). Licensed
-Apache-2.0; see `LICENSE`.
+GPL-3.0 (it bundles the GPLv3 NewPipeExtractor); see `LICENSE`.
 
 ## Running it
 

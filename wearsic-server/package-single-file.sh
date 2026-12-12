@@ -35,10 +35,9 @@ trap 'rm -rf "$STAGE"' EXIT
 cp -r "$SRC/bin" "$SRC/lib" "$STAGE/"
 cp "$HERE/run-termux.sh" "$HERE/wearsic" "$HERE/wearsic-cloudflare-worker.js" "$HERE/.env.example" "$STAGE/"
 
-# Licence files travel with the binary: Apache-2.0 covers app and server
-# alike (see NOTICE).
+# Licence files travel with the binary: the server is GPL-3.0 (it bundles
+# the GPLv3 NewPipeExtractor; see NOTICE).
 cp "$HERE/LICENSE" "$STAGE/LICENSE"
-cp "$HERE/../LICENSE" "$STAGE/LICENSE.apache-2.0"
 cp "$HERE/../NOTICE" "$STAGE/NOTICE"
 
 mkdir -p "$(dirname "$OUT")"
@@ -105,7 +104,7 @@ install_bundle() {
   { [ -f "$stage/bin/wearsic-server" ] && [ -n "$(ls -A "$stage/lib" 2>/dev/null)" ] \
       && [ -f "$stage/run-termux.sh" ] && [ -f "$stage/wearsic-cloudflare-worker.js" ] \
       && [ -f "$stage/LICENSE" ] \
-      && [ -f "$stage/LICENSE.apache-2.0" ] && [ -f "$stage/NOTICE" ]; } \
+      && [ -f "$stage/NOTICE" ]; } \
     || { rm -rf "$stage"; die "bundle payload is incomplete — nothing was changed"; }
 
   rm -rf "$DEST/bin.new" "$DEST/lib.new"
@@ -118,7 +117,7 @@ install_bundle() {
   fi
   mv "$DEST/bin.new" "$DEST/bin" && mv "$DEST/lib.new" "$DEST/lib" \
     || die "swap failed midway — run the installer again to recover"
-  for f in run-termux.sh wearsic wearsic-cloudflare-worker.js .env.example LICENSE LICENSE.apache-2.0 NOTICE; do
+  for f in run-termux.sh wearsic wearsic-cloudflare-worker.js .env.example LICENSE NOTICE; do
     [ -f "$stage/$f" ] && cp "$stage/$f" "$DEST/$f"
   done
   rm -rf "$stage"

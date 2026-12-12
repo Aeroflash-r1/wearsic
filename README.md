@@ -5,7 +5,7 @@ YouTube itself. It talks to a small server you run at home, on a phone or a
 Linux box, so there is no hosted service in the middle and nothing to
 subscribe to. The interface is made for round 40 to 44 mm screens.
 
-The app and server are both Apache-2.0.
+The app is Apache-2.0; the server is GPL-3.0 (it bundles the GPLv3 NewPipeExtractor).
 
 ## Getting started
 
@@ -186,5 +186,6 @@ See [CHANGELOG.md](CHANGELOG.md).
 
 ## License
 
-Wearsic (app and server) is Apache-2.0. Third-party licenses are
-listed in [NOTICE](NOTICE).
+The Wearsic app is Apache-2.0. The server is GPL-3.0 because it
+bundles the GPLv3 NewPipeExtractor. Third-party licenses are listed
+in [NOTICE](NOTICE).

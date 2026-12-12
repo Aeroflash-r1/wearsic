@@ -3,9 +3,10 @@
 Bug reports, doc fixes, translations and code are all welcome. Wearsic is a
 Wear OS app plus a self-hosted server, both in this repository.
 
-Wearsic (app and server) is **Apache-2.0**. By contributing you agree
-that your changes can be distributed under the Apache License, Version 2.0
-(see `LICENSE` and `NOTICE`).
+The app is **Apache-2.0** and the server is **GPL-3.0** (it bundles the
+GPLv3 NewPipeExtractor). By contributing you agree that your changes can
+be distributed under the license of the component you changed (see
+`LICENSE`, `wearsic-server/LICENSE` and `NOTICE`).
 
 By taking part you agree to follow the
 [Code of Conduct](CODE_OF_CONDUCT.md).

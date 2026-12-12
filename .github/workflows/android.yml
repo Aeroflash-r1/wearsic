@@ -549,11 +549,9 @@ jobs:
           cp wearsic-server/wearsic-cloudflare-worker.js "$STAGE/"
           cp wearsic-server/.env.example "$STAGE/"
           cp wearsic-server/README.md "$STAGE/"
-          # Licence files must travel with the distributed server. App and
-          # server are both Apache-2.0; LICENSE.apache-2.0 is the same text
-          # under the name watch-side tooling expects.
+          # Licence files must travel with the distributed server: GPL-3.0
+          # (the server bundles the GPLv3 NewPipeExtractor) + NOTICE.
           cp wearsic-server/LICENSE "$STAGE/LICENSE"
-          cp LICENSE "$STAGE/LICENSE.apache-2.0"
           cp NOTICE "$STAGE/NOTICE"
           (cd dist && zip -qr "wearsic-server-termux-${RELEASE_REF}.zip" wearsic-server)
           # Authenticity: publish the zip's SHA-256 alongside it. The server's

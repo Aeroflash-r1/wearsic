@@ -96,6 +96,7 @@ import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
 import androidx.compose.ui.draw.drawBehind
+import androidx.compose.ui.draw.drawWithCache
 import androidx.compose.ui.draw.rotate
 import androidx.compose.ui.focus.FocusRequester
 import androidx.compose.ui.geometry.CornerRadius
@@ -448,13 +449,24 @@ fun PlayerScreen(
         }
 
         // The whole player sits inside a layer that animates the open.
-        Box(modifier = Modifier.fillMaxSize().graphicsLayer {
-            val p = openProgress
-            val s = 0.96f + 0.04f * p
-            scaleX = s
-            scaleY = s
-            alpha = 0.7f + 0.3f * p
-        }) {
+        Box(
+            modifier = Modifier.fillMaxSize().then(
+                // The open-animation layer only exists while animating;
+                // once settled, the player draws without a permanent
+                // full-screen offscreen layer behind every frame.
+                if (openProgress < 1f) {
+                    Modifier.graphicsLayer {
+                        val p = openProgress
+                        val s = 0.96f + 0.04f * p
+                        scaleX = s
+                        scaleY = s
+                        alpha = 0.7f + 0.3f * p
+                    }
+                } else {
+                    Modifier
+                }
+            )
+        ) {
 
                 ScreenScaffold(modifier = Modifier.fillMaxSize()) { contentPadding: PaddingValues ->
             Box(
@@ -1996,44 +2008,50 @@ private fun PlayButtonWithRing(
                 scaleX = s
                 scaleY = s
             }
-            .drawBehind {
+            .drawWithCache {
                 // Soft legibility scrim behind the transport (a glow, not a
                 // visible disc — the artwork stays the hero of the screen).
+                // Brush/stroke cached across draws: this block repaints on
+                // every progress tick while playing.
                 val px = size.toPx()
                 val center = Offset(px / 2f, px / 2f)
-                drawCircle(
-                    brush = Brush.radialGradient(
-                        listOf(Color.Black.copy(alpha = 0.42f), Color.Transparent)
-                    ),
-                    radius = px * 0.62f,
-                    center = center
+                val scrimBrush = Brush.radialGradient(
+                    listOf(Color.Black.copy(alpha = 0.42f), Color.Transparent)
                 )
                 // Progress ring around the button.
                 val strokePx = size.toPx() * 0.030f
                 val inset = strokePx / 2f + 2.dp.toPx()
                 val arcSizePx = size.toPx() - inset * 2f
                 val topLeft = Offset(inset, inset)
-                // Full track ring (dim).
-                drawArc(
-                    color = Color.White.copy(alpha = 0.14f),
-                    startAngle = -90f,
-                    sweepAngle = 360f,
-                    useCenter = false,
-                    topLeft = topLeft,
-                    size = Size(arcSizePx, arcSizePx),
-                    style = Stroke(width = strokePx, cap = StrokeCap.Round)
-                )
-                val sweep = progress.value.coerceIn(0f, 1f) * 360f
-                if (sweep > 0.5f) {
+                val ringStroke = Stroke(width = strokePx, cap = StrokeCap.Round)
+                onDrawBehind {
+                    drawCircle(
+                        brush = scrimBrush,
+                        radius = px * 0.62f,
+                        center = center
+                    )
+                    // Full track ring (dim).
                     drawArc(
-                        color = ringAccent,
+                        color = Color.White.copy(alpha = 0.14f),
                         startAngle = -90f,
-                        sweepAngle = sweep,
+                        sweepAngle = 360f,
                         useCenter = false,
                         topLeft = topLeft,
                         size = Size(arcSizePx, arcSizePx),
-                        style = Stroke(width = strokePx, cap = StrokeCap.Round)
+                        style = ringStroke
                     )
+                    val sweep = progress.value.coerceIn(0f, 1f) * 360f
+                    if (sweep > 0.5f) {
+                        drawArc(
+                            color = ringAccent,
+                            startAngle = -90f,
+                            sweepAngle = sweep,
+                            useCenter = false,
+                            topLeft = topLeft,
+                            size = Size(arcSizePx, arcSizePx),
+                            style = ringStroke
+                        )
+                    }
                 }
             }
             .wearsicClickable(enabled = enabled, pressedScale = 0.90f, onClick = onClick)

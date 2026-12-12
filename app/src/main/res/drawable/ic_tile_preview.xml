@@ -1,0 +1,16 @@
+<?xml version="1.0" encoding="utf-8"?>
+<!-- Tile-picker preview/icon for the Wearsic tile: white disc, violet
+     waveform. A dedicated resource id (vs the launcher icon) so the
+     system tile catalog cache picks up the new art on update. -->
+<vector xmlns:android="http://schemas.android.com/apk/res/android"
+    android:width="48dp"
+    android:height="48dp"
+    android:viewportWidth="48"
+    android:viewportHeight="48">
+    <path
+        android:fillColor="#FFFFFFFF"
+        android:pathData="M24,2a22,22 0 1,1 0,44a22,22 0 1,1 0,-44Z" />
+    <path
+        android:fillColor="#FF7A5CFF"
+        android:pathData="M12.5,20h3v8h-3zM17.5,17h3v14h-3zM22.5,14h3v20h-3zM27.5,17h3v14h-3zM32.5,20h3v8h-3z" />
+</vector>

@@ -3,6 +3,7 @@ package com.wearsic.app.ui.theme
 import androidx.compose.foundation.background
 import androidx.compose.foundation.border
 import androidx.compose.runtime.Composable
+import androidx.compose.runtime.remember
 import androidx.compose.runtime.staticCompositionLocalOf
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
@@ -40,19 +41,18 @@ fun Modifier.liquidGlass(
         // Flat fallback: just the hairline (callers supply their fill).
         return this.clip(shape).border(1.dp, tint.copy(alpha = borderAlpha), shape)
     }
-    return this
-    .clip(shape)
-    .background(
+    // Cached per tint: allocating fresh Brushes on every recomposition of
+    // every glass surface was measurable GC churn on watch hardware.
+    val verticalBrush = remember(tint) {
         Brush.verticalGradient(
             listOf(
                 tint.copy(alpha = 0.26f),
                 tint.copy(alpha = 0.10f),
                 tint.copy(alpha = 0.03f),
             ),
-        ),
-    )
-    // Diagonal reflection streak, like light sliding across real glass.
-    .background(
+        )
+    }
+    val diagonalBrush = remember(tint) {
         Brush.linearGradient(
             colors = listOf(
                 Color.Transparent,
@@ -61,8 +61,13 @@ fun Modifier.liquidGlass(
             ),
             start = Offset(0f, 0f),
             end = Offset.Infinite,
-        ),
-    )
+        )
+    }
+    return this
+    .clip(shape)
+    .background(verticalBrush)
+    // Diagonal reflection streak, like light sliding across real glass.
+    .background(diagonalBrush)
     .border(1.dp, tint.copy(alpha = borderAlpha), shape)
 }
 

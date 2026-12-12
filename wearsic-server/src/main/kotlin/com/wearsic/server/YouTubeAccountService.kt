@@ -62,8 +62,14 @@ class YouTubeAccountService(
         private const val MIXES_PAGE_TTL_MS: Long = 300_000L
         private const val ARTIST_RESOLVE_TTL_MS: Long = 10 * 60 * 1000L
 
-        /** Home page reuse window: Home, Mixes and shelves open together. */
-        private const val HOME_PAGE_TTL_MS = 60_000L
+        /**
+         * Home page reuse window: Home, Mixes and shelves open together.
+         * 5 min (like status/mixes): a 60s window made every return to
+         * Home re-extract over the phone's uplink, which reads as
+         * everything-is-slow on a congested link. The explicit refresh
+         * action still bypasses via invalidateHomePage().
+         */
+        private const val HOME_PAGE_TTL_MS = 300_000L
 
         private const val REQUEST_TIMEOUT_MS = 8_000L
         private const val MAX_PAGES = 4

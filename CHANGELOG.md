@@ -3,8 +3,30 @@
 Notable changes, newest first. The format is close to
 [Keep a Changelog](https://keepachangelog.com/).
 
-The current app and server are both **1.0.10** (`app/build.gradle.kts`,
+The current app and server are both **1.0.11** (`app/build.gradle.kts`,
 `ServerVersion.kt`).
+
+## 1.0.11 - 2026-12-12
+
+### Added
+
+- Black & White mode (pure-black surfaces) in Appearance.
+- Optional liquid glass surfaces (Settings toggle, on by default).
+- YouTube Music playlists merged into the Playlists list.
+- Rose Quartz app colour and White text colour.
+
+### Changed
+
+- Lyrics: tap the "Lyrics" heading for the translation pill; English
+  lyrics show a green pill, and tapping a line only seeks.
+- Statistics: most-played card shows the song artwork.
+- Queue Radio builds a fresh queue on every tap.
+- Dialogs and sheets aligned; shorter scroll tails on Home and lists.
+
+### Fixed
+
+- Album songs opened from an artist page showed no artist. They now
+  carry the album's artist, name, and artwork.
 
 ## 1.0.10 - 2026-12-11
 

@@ -7,8 +7,8 @@
 | 1.x (current release line) | ✅ |
 | 0.x and unversioned builds | ❌ |
 
-Releases come from the `v1.x` tag line. The current release is **v1.0.10**
-(the app and the server both report 1.0.10). Some comments in the code mention
+Releases come from the `v1.x` tag line. The current release is **v1.0.11**
+(the app and the server both report 1.0.11). Some comments in the code mention
 pre-release markers from the private history (`matcher_version_wipe` set to
 "1.4.4", the legacy `it:` id migration, tests naming 1.5.x/1.6.x). Those never
 shipped as public releases and aren't supported versions.

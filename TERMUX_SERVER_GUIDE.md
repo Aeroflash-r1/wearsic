@@ -29,8 +29,8 @@ wearsic url
 That prints the LAN address and API key to use on the watch.
 
 If you don't want to pipe a script into bash, download
-`wearsic-server-v1.0.10.sh` from the releases page, make it executable and run
-`./wearsic-server-v1.0.10.sh install`.
+`wearsic-server-v1.0.11.sh` from the releases page, make it executable and run
+`./wearsic-server-v1.0.11.sh install`.
 
 ## Everyday commands
 
@@ -75,13 +75,13 @@ app applies the file on its next launch and deletes it.
 To install a release APK over adb:
 
 ```bash
-wearsic sideload v1.0.10
+wearsic sideload v1.0.11
 ```
 
 `wearsic status` shows the running version, so you can confirm the update:
 
 ```
-│   version     v1.0.10   │
+│   version     v1.0.11   │
 ```
 
 ## Reaching it from outside the LAN

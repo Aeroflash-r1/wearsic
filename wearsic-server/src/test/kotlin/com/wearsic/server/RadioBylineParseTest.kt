@@ -1,9 +1,11 @@
 package com.wearsic.server
 
+import kotlin.test.AfterTest
 import kotlin.test.Test
 import kotlin.test.assertEquals
 import kotlin.test.assertNull
 import kotlin.test.assertTrue
+import kotlinx.coroutines.runBlocking
 
 /**
  * Radio/mix byline parsing against a response shaped like real WEB_REMIX
@@ -12,6 +14,11 @@ import kotlin.test.assertTrue
  * MUSIC_PAGE_TYPE_ALBUM browse endpoint.
  */
 class RadioBylineParseTest {
+
+    @AfterTest
+    fun clearSession() {
+        YoutubeSession.cookie = null
+    }
 
     private fun browseRun(text: String, browseId: String, pageType: String): String =
         """{"text":"$text","navigationEndpoint":{"browseEndpoint":{"browseId":"$browseId",""" +
@@ -79,5 +86,40 @@ class RadioBylineParseTest {
 
         // The historical bug: bullet separators leaked into the artist.
         assertTrue(tracks.none { it.artist.orEmpty().contains("•") })
+    }
+
+    private fun radioRow(videoId: String, title: String, artist: String): String =
+        """{"playlistPanelVideoRenderer":{"videoId":"$videoId","title":{"runs":[{"text":"$title"}]},""" +
+            """"longBylineText":{"runs":[{"text":"$artist"}]},"lengthText":{"simpleText":"3:00"}}}"""
+
+    private val pageOne = """
+        {"contents":{"playlistPanelRenderer":{"contents":[
+          ${radioRow("p1song1", "One", "Artist A")},
+          ${radioRow("p1song2", "Two", "Artist B")},
+          {"continuationItemRenderer":{"trigger":"CONTINUATION_TRIGGER_ON_ITEM_SEEN","continuationEndpoint":{"continuationCommand":{"token":"tokPage2Token"}}}}
+        ]}}}
+    """.trimIndent()
+
+    private val pageTwo = """
+        {"contents":{"playlistPanelRenderer":{"contents":[
+          ${radioRow("p2dup22", "Two", "Artist B")},
+          ${radioRow("p2song3", "Three", "Artist C")},
+          ${radioRow("p2song4", "Four", "Artist D")}
+        ]}}}
+    """.trimIndent()
+
+    @Test
+    fun `radio follows continuation to reach limit and dedupes across pages`() {
+        YoutubeSession.cookie = "SID=test"
+        val requests = mutableListOf<String>()
+        val service = YouTubeAccountService(postJson = { _, body, _ ->
+            requests += body
+            if (body.contains("tokPage2Token")) pageTwo else pageOne
+        })
+        val tracks = runBlocking { service.mixTracks("RDAMVMtest", 4) }
+        assertEquals(listOf("p1song1", "p1song2", "p2song3", "p2song4"), tracks.map { it.videoId })
+        assertEquals(2, requests.size)
+        assertTrue(requests[0].contains("RDAMVMtest"))
+        assertTrue(requests[1].contains("tokPage2Token"))
     }
 }

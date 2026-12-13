@@ -838,20 +838,37 @@ class YouTubeAccountService(
     /** Radio/mix queue via the next endpoint (the watched-song radio). */
     private suspend fun radioTracks(playlistId: String, limit: Int): List<YtmTrack> {
         val cookie = YoutubeSession.cookie ?: return emptyList()
-        val body = """{"context":{"client":{"clientName":"WEB_REMIX","clientVersion":"${YTMusicService.clientVersion()}","hl":"en","gl":"US"}},"enablePersistentPlaylistPanel":true,"isAudioOnly":true,"playlistId":"$playlistId"}"""
-        val raw = postOnce(
-            "https://music.youtube.com/youtubei/v1/next?alt=json&key=${YTMusicService.API_KEY}",
-            body, cookie, YoutubeSession.authUser,
-        )
-        return parseRadioTracks(raw, limit)
+        val out = mutableListOf<YtmTrack>()
+        val seen = HashSet<String>()
+        var continuation: String? = null
+        var pages = 0
+        while (out.size < limit && pages < MAX_PAGES) {
+            pages++
+            val context = """{"client":{"clientName":"WEB_REMIX","clientVersion":"${YTMusicService.clientVersion()}","hl":"en","gl":"US"}}"""
+            val body = if (continuation == null) {
+                """{"context":$context,"enablePersistentPlaylistPanel":true,"isAudioOnly":true,"playlistId":"$playlistId"}"""
+            } else {
+                val token = continuation.replace("\\", "\\\\").replace("\"", "\\\"")
+                """{"context":$context,"continuation":"$token"}"""
+            }
+            val url = "https://music.youtube.com/youtubei/v1/next?alt=json&key=${YTMusicService.API_KEY}"
+            val raw = postJson?.invoke(url, body, cookie)
+                ?: postOnce(url, body, cookie, YoutubeSession.authUser)
+            out += parseRadioTracks(raw, limit - out.size, seen)
+            continuation = findContinuationToken(json.parseToJsonElement(raw)) ?: break
+        }
+        return out
     }
 
     /** Song rows out of a radio queue (playlistPanelVideoRenderer), pure. */
-    internal fun parseRadioTracks(body: String, limit: Int): List<YtmTrack> {
+    internal fun parseRadioTracks(
+        body: String,
+        limit: Int,
+        seen: MutableSet<String> = HashSet(),
+    ): List<YtmTrack> {
         if (limit <= 0) return emptyList()
         val root = runCatching { json.parseToJsonElement(body) }.getOrNull() ?: return emptyList()
         val out = mutableListOf<YtmTrack>()
-        val seen = HashSet<String>()
         fun walk(element: kotlinx.serialization.json.JsonElement) {
             if (out.size >= limit) return
             when (element) {

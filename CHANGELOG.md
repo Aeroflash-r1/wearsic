@@ -3,8 +3,34 @@
 Notable changes, newest first. The format is close to
 [Keep a Changelog](https://keepachangelog.com/).
 
-The current app and server are both **1.0.13** (`app/build.gradle.kts`,
+The current app and server are both **1.0.14** (`app/build.gradle.kts`,
 `ServerVersion.kt`).
+
+## 1.0.14 - 2026-12-13
+
+### Added
+
+- Optional fixture capture (`WEARSIC_DUMP_FIXTURES=1`) for parser work.
+- Slash shortcuts (`/status`, `/connect`, …) auto-installed by setup.
+
+### Changed
+
+- Faster queue drag reorder and edge auto-scroll.
+- History progress reports every 30s instead of 15s.
+- Home page extraction reused for 5 minutes.
+- Web dashboard is opt-in (`WEARSIC_DASHBOARD=1`).
+- All-green download animation; API key masked in routine CLI output.
+
+### Fixed
+
+- Radio/mix metadata: clean artist, album, artist id, runs-based durations.
+- Mixes follow continuations past the first page, and return collected
+  songs if a later page fails.
+- Stream resolve hedges after 1.5s instead of waiting out a stalled client.
+- Search warms the top 5 results (lean-only, rate-limited, yields to taps).
+- Spatial toggle no longer overridden by headphone connects.
+- Cloudflare first start waits longer instead of failing to a retype.
+- Mix loading shows shimmer rows instead of a spinner.
 
 ## 1.0.13 - 2026-12-12
 

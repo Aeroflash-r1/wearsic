@@ -632,6 +632,7 @@ fun main() {
             accountService = accountService,
             historyService = historyService,
             prewarmLimiter = prewarmLimiter,
+            dashboardEnabled = System.getenv("WEARSIC_DASHBOARD") == "1",
         )
         // Startup banner once the app is actually live (connectors bound),
         // so the log opens with one readable box instead of scattered lines.
@@ -705,6 +706,7 @@ fun Application.module(
     accountService: YouTubeAccountService = YouTubeAccountService(),
     historyService: HistoryTrackingService? = null,
     prewarmLimiter: RateLimiter = RateLimiter(permitsPerMinute = 240.0, burstCapacity = 60),
+    dashboardEnabled: Boolean = true,
 ) {
     install(ContentNegotiation) {
         // NOTE: encodeDefaults/explicitNulls trimming was tried and REVERTED
@@ -862,6 +864,16 @@ fun Application.module(
         // key (private/open deployment) it stays public. Never cached.
         get("/") {
             call.response.header(HttpHeaders.CacheControl, "no-store")
+            // The web dashboard is opt-in (WEARSIC_DASHBOARD=1): a personal
+            // server should not host a web UI by default. /setup (cookie
+            // paste) and all APIs are unaffected.
+            if (!dashboardEnabled) {
+                call.respond(
+                    HttpStatusCode.NotFound,
+                    ErrorResponse("Dashboard is disabled — set WEARSIC_DASHBOARD=1 and restart to enable"),
+                )
+                return@get
+            }
             if (apiKey != null && !call.hasValidApiKey(apiKey)) {
                 call.respond(HttpStatusCode.Unauthorized, ErrorResponse("Missing or invalid API key"))
                 return@get

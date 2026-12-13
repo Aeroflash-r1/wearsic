@@ -24,7 +24,10 @@ import kotlin.test.assertTrue
  */
 class WebDashboardTest {
 
-    private fun withServer(block: suspend ApplicationTestBuilder.() -> Unit) = testApplication {
+    private fun withServer(
+        dashboardEnabled: Boolean = true,
+        block: suspend ApplicationTestBuilder.() -> Unit,
+    ) = testApplication {
         val dbFile = Files.createTempFile("wearsic-dashboard-test", ".db").toFile().apply { deleteOnExit() }
         val database = Database(dbFile.absolutePath)
         val gateway = object : YoutubeMetadataClient {
@@ -48,7 +51,7 @@ class WebDashboardTest {
         )
         val audioProxy = AudioProxy(gateway, io.ktor.client.HttpClient(io.ktor.client.engine.cio.CIO), transcoder)
         application {
-            module(gateway, database, audioProxy, null, orchestrator, transcoder)
+            module(gateway, database, audioProxy, null, orchestrator, transcoder, dashboardEnabled = dashboardEnabled)
         }
         block()
     }
@@ -100,6 +103,16 @@ class WebDashboardTest {
         assertTrue(
             second.contains("\"dashboard.test\":{\"count\":2"),
             "second paint reflects the newer state: $second",
+        )
+    }
+
+    @Test
+    fun `dashboard is not hosted when disabled`() = withServer(dashboardEnabled = false) {
+        val response = client.get("/")
+        assertEquals(404, response.status.value)
+        assertTrue(
+            response.bodyAsText().contains("WEARSIC_DASHBOARD"),
+            "the 404 must tell the operator how to enable it",
         )
     }
 }

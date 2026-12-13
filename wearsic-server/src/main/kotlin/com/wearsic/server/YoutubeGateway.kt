@@ -2001,6 +2001,7 @@ fun orderByDominantArtist(tracks: List<TrackDto>): List<TrackDto> {
         }
         val resp = leanHttp.sendAsync(builder.build(), HttpResponse.BodyHandlers.ofString()).await()
         if (resp.statusCode() != 200) return emptyList()
+        FixtureDumper.dump("player", resp.body())
         val root = Json.parseToJsonElement(resp.body()).jsonObject
         val playability = root["playabilityStatus"]?.jsonObject
         if (playability?.get("status")?.jsonPrimitive?.contentOrNull != "OK") {

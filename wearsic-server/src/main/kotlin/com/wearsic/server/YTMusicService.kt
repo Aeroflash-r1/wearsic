@@ -330,7 +330,9 @@ class YTMusicService(
         // real: an abandoned search no longer occupies an IO worker for 15s.
         val resp = ytmHttp.sendAsync(req, java.net.http.HttpResponse.BodyHandlers.ofString()).await()
         if (resp.statusCode() != 200) throw YtmHttpStatusException(resp.statusCode())
-        return resp.body()
+        val body = resp.body()
+        FixtureDumper.dump(FixtureDumper.kindFromUrl(url), body)
+        return body
     }
 
     override fun close() {

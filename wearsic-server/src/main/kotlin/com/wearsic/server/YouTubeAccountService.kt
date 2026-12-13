@@ -2096,7 +2096,9 @@ class YouTubeAccountService(
         if (resp.statusCode() != 200) {
             throw java.io.IOException("YouTube Music returned HTTP ${resp.statusCode()}")
         }
-        return resp.body()
+        val body = resp.body()
+        FixtureDumper.dump(FixtureDumper.kindFromUrl(url), body)
+        return body
     }
 
     private fun cache(status: AccountStatus) {

@@ -5,6 +5,7 @@ import kotlin.test.Test
 import kotlin.test.assertEquals
 import kotlin.test.assertNull
 import kotlin.test.assertTrue
+import java.util.concurrent.atomic.AtomicBoolean
 import kotlinx.coroutines.delay
 import kotlinx.coroutines.runBlocking
 
@@ -24,18 +25,29 @@ class StreamResolveHedgeTest {
     fun `slow primary is hedged and the fast secondary wins`() {
         val primary = listOf(audio("https://cdn/primary", "VISIONOS"))
         val secondary = listOf(audio("https://cdn/secondary", "IOS"))
+        val primaryCancelled = AtomicBoolean(false)
         var result: List<YoutubeGateway.LeanAudio>? = null
         val elapsed = measureTimeMillis {
             result = runBlocking {
                 gateway.resolveHedged(
                     hedgeDelayMs = 100,
-                    primary = { delay(60_000); primary },
+                    primary = {
+                        try {
+                            delay(60_000)
+                            primary
+                        } finally {
+                            primaryCancelled.set(true)
+                        }
+                    },
                     secondary = { secondary },
                 )
             }
         }
         assertEquals(secondary, result)
         assertTrue(elapsed < 3_000, "hedged resolve took ${elapsed}ms (primary's 60s delay was not waited out)")
+        // The loser is actively cancelled (finally runs via CancellationException),
+        // not abandoned to run to completion alongside the winner.
+        assertTrue(primaryCancelled.get(), "losing primary was not cancelled")
     }
 
     @Test

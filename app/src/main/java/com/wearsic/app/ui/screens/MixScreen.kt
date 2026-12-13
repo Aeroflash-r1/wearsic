@@ -51,6 +51,7 @@ import androidx.compose.ui.unit.sp
 import com.wearsic.app.model.AccountMix
 import com.wearsic.app.model.Track
 import com.wearsic.app.ui.components.WearsicAlbumTile
+import com.wearsic.app.ui.components.WearsicSearchShimmerRow
 import com.wearsic.app.ui.components.WearsicEmptyState
 import com.wearsic.app.ui.components.WearsicScreenHeader
 import com.wearsic.app.ui.components.WearsicSectionTitle
@@ -247,16 +248,14 @@ fun MixScreen(
                 )
             }
             when {
-                recommendationsState.isLoading -> item {
-                    Row(
-                        modifier = Modifier
-                            .fillMaxWidth()
-                            .padding(vertical = 14.dp),
-                        horizontalArrangement = Arrangement.Center
-                    ) {
-                        CircularProgressIndicator(
-                            modifier = Modifier.size(20.dp)
-                        )
+                recommendationsState.isLoading && recommendationsState.tracks.isEmpty() -> {
+                    // Same shimmer language as search/recommendations:
+                    // pulsing song-row placeholders while the mix extracts,
+                    // not a spinner (and load-more keeps the loaded rows).
+                    repeat(3) { shimmerIndex ->
+                        item(key = "mix_shimmer_$shimmerIndex") {
+                            WearsicSearchShimmerRow(modifier = Modifier)
+                        }
                     }
                 }
                 recommendationsState.tracks.isEmpty() -> if (accountMixes.isEmpty()) item {

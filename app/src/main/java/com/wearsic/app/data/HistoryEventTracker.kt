@@ -30,7 +30,10 @@ sealed interface HistoryEvent {
  * playback that did not happen.
  */
 class HistoryEventTracker(
-    private val progressIntervalMs: Long = 15_000,
+    // 30s, not 15s: halves the progress posts (and the queue-file rewrites
+    // behind them) for no loss — start/end still report immediately, and
+    // YouTube's own watchtime cadence is coarser than this.
+    private val progressIntervalMs: Long = 30_000,
     private val seekThresholdMs: Long = 3_000,
     private val completionSlackMs: Long = 2_000,
 ) {

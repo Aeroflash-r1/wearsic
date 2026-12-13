@@ -6025,6 +6025,18 @@ cmd_shortcuts() {
     cloudflare ws-cf
     funnel ws-funnel
     cookies ws-cookies
+    port ws-port
+    ready ws-ready
+    cache ws-cache
+    sideload ws-sideload
+    setup ws-setup
+    aot ws-aot
+    ai ws-ai
+    public ws-public
+    shortcuts ws-shortcuts
+    completions ws-completions
+    help ws-help
+    api-key ws-api-key
     'ip set' ws-ip-set
   )
   local created=0 i n

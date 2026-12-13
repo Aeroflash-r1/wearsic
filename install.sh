@@ -999,7 +999,7 @@ detect_lan_ip() {
   # when the Ready banner prints — one probe can legitimately miss while
   # `wearsic url` (later) succeeds. Poll briefly before giving up.
   local tries=0 ip=""
-  while [ -z "$ip" ] && [ "$tries" -lt 6 ]; do
+  while [ -z "$ip" ] && [ "$tries" -lt 20 ]; do
     [ "$tries" -gt 0 ] && sleep 1
     ip="$(detect_lan_ip_once)"
     tries=$((tries+1))
@@ -1625,6 +1625,57 @@ shim_stage_end ok "$VERIFY_STATE"
 # The new engine is healthy — the rollback copy is no longer needed.
 rm -rf "$DEST/bin.prev" "$DEST/lib.prev"
 
+# ── 6b. Shortcuts ─────────────────────────────────────────────────────────
+# ws-* aliases + /slash shell functions, mirroring `wearsic shortcuts` in
+# the CLI. A piped installer cannot inject functions into the shell that
+# launched it, so install them into the rc files now and say so out loud —
+# otherwise the user's first `/status` in the current shell is a
+# "No such file or directory" mystery.
+install_shortcuts() {
+  local bin cli pairs block begin end f tmp i n
+  bin="${PREFIX:-/data/data/com.termux/files/usr}/bin"
+  cli="$DEST/wearsic"
+  [ -f "$cli" ] || return 1
+  mkdir -p "$bin" 2>/dev/null || return 1
+  pairs=(
+    start ws-start stop ws-stop restart ws-restart status ws-status
+    logs ws-logs health ws-health url ws-url ip ws-ip pair ws-pair
+    connect ws-connect device ws-device update ws-update version ws-version
+    dashboard ws-dashboard doctor ws-doctor cloudflare ws-cf funnel ws-funnel
+    cookies ws-cookies port ws-port ready ws-ready cache ws-cache
+    sideload ws-sideload setup ws-setup aot ws-aot ai ws-ai
+    public ws-public shortcuts ws-shortcuts completions ws-completions
+    help ws-help api-key ws-api-key 'ip set' ws-ip-set
+  )
+  for (( i = 0; i < ${#pairs[@]}; i += 2 )); do
+    n="${pairs[$((i + 1))]}"
+    [ -e "$bin/$n" ] || ln -s "$cli" "$bin/$n" 2>/dev/null || true
+  done
+  begin="# >>> wearsic slash commands (managed by 'wearsic shortcuts') >>>"
+  end="# <<< wearsic slash commands <<<"
+  block="$begin"$'\n'
+  for (( i = 0; i < ${#pairs[@]}; i += 2 )); do
+    n="${pairs[$((i + 1))]}"
+    block="$block/${n#ws-}() { wearsic ${pairs[$i]} \"\$@\"; }"$'\n'
+  done
+  block="${block}${end}"
+  for f in "$HOME/.bashrc" "$HOME/.zshrc"; do
+    [ -e "$f" ] || [ "$f" = "$HOME/.bashrc" ] || continue
+    touch "$f" 2>/dev/null || continue
+    [ -w "$f" ] || continue
+    tmp="$f.wearsic.tmp"
+    awk -v b="$begin" -v e="$end" '
+      $0 == b { skip = 1; next }
+      $0 == e { skip = 0; next }
+      !skip { print }
+    ' "$f" > "$tmp" 2>/dev/null || continue
+    printf '%s\n' "$block" >> "$tmp" && mv "$tmp" "$f"
+  done
+}
+if install_shortcuts; then
+  say "Shortcuts installed: run  source ~/.bashrc  then /status works in this shell"
+fi
+
 # ── 7. Ready ──────────────────────────────────────────────────────────────
 LAN_IP="$(detect_lan_ip)"
 SERVER_URL=""
@@ -1636,6 +1687,20 @@ shim_cursor_show
 printf '\n'
 box_begin "Wearsic server is ready"
 box_line ""
+if [ -z "$SERVER_URL" ] && [ -r /dev/tty ] && [ -w /dev/tty ]; then
+  # Manual entry instead of a dead end. Installer stdin is the download
+  # pipe, so the prompt reads from /dev/tty. A typed address is persisted
+  # exactly like `wearsic ip <addr>` does.
+  entered_ip=""
+  printf '   Wi-Fi IP of this phone (Settings → Wi-Fi, blank to skip): ' >/dev/tty 2>/dev/null || true
+  IFS= read -r entered_ip </dev/tty 2>/dev/null || entered_ip=""
+  entered_ip="$(printf '%s' "$entered_ip" | tr -d '[:space:]')"
+  if printf '%s' "$entered_ip" | grep -qE '^([0-9]{1,3}\.){3}[0-9]{1,3}$'; then
+    write_env_value WEARSIC_LAN_IP "$entered_ip" 2>/dev/null || true
+    LAN_IP="$entered_ip"
+    SERVER_URL="http://${LAN_IP}:$(port)"
+  fi
+fi
 if [ -n "$SERVER_URL" ]; then
   box_line "   ${C_BOLD}Server :${C_RESET} $SERVER_URL"
 else

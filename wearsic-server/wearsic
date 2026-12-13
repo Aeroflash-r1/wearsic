@@ -7680,6 +7680,12 @@ cmd_setup() {
   else
     key_state="no API key — server open on this network"
   fi
+  # History forwarding defaults ON (the watch's own toggle still gates
+  # sending): without this, a fresh setup boots with sharing disabled and
+  # silently drops every history event the watch sends.
+  if [ -z "$(env_value WEARSIC_SEND_HISTORY)" ]; then
+    write_env_value WEARSIC_SEND_HISTORY 1
+  fi
   shim_stage_end ok "$key_state"
 
   # Start — the supervisor brings the engine up and keeps it alive.

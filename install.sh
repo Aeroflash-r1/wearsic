@@ -1130,6 +1130,13 @@ resolve_effective_key() {
     API_KEY_STATE="API key created"
   fi
   EFFECTIVE_KEY="$k"
+  # Listening-history forwarding defaults ON for fresh installs: the watch
+  # only sends events when its own opt-in toggle is on, so this server-side
+  # gate being absent made every fresh install silently drop history sync
+  # ("history sharing disabled" at boot) even with a healthy cookie.
+  if [ -z "$(env_value WEARSIC_SEND_HISTORY)" ]; then
+    write_env_value WEARSIC_SEND_HISTORY 1
+  fi
 }
 
 port() { local p; p="${PORT:-}"; [ -n "$p" ] || p="$(env_value PORT)"; [ -n "$p" ] || p="8080"; printf '%s' "$p"; }

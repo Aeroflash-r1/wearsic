@@ -998,6 +998,10 @@ detect_lan_ip() {
   # Retry: on a fresh install the phone's Wi-Fi/DHCP may still be settling
   # when the Ready banner prints — one probe can legitimately miss while
   # `wearsic url` (later) succeeds. Poll briefly before giving up.
+  # Say so out loud: after a reboot, Wi-Fi/DHCP association can take most
+  # of this window, and a silent 20s looks exactly like a hung installer
+  # (users type ahead — which the manual prompt below would then eat).
+  say "Detecting this phone's IP (Wi-Fi may still be connecting after a reboot)…" >&2
   local tries=0 ip=""
   while [ -z "$ip" ] && [ "$tries" -lt 20 ]; do
     [ "$tries" -gt 0 ] && sleep 1
@@ -1069,6 +1073,12 @@ detect_lan_ip_once() {
   if [ -z "$ip" ] && [ -n "$iface" ]; then
     ip="$(awk '/32 host/ { print f } { f = $2 }' "${WEARSIC_PROC_NET:-/proc/net}/fib_trie" 2>/dev/null \
       | grep -E '^(10\.|172\.(1[6-9]|2[0-9]|3[01])\.|192\.168\.)' | head -1)"
+  fi
+  # Last resort: ask the just-started engine — its JVM enumerates
+  # interfaces without the app restrictions that blind the shell probes.
+  if [ -z "$ip" ] && command -v curl >/dev/null 2>&1; then
+    ip="$(curl -s -m 3 -H "X-Wearsic-Key: ${EFFECTIVE_KEY:-}" "http://127.0.0.1:$(port)/diag" 2>/dev/null \
+      | sed -n 's/.*"lanAddress"[[:space:]]*:[[:space:]]*"\([0-9.]\{7,\}\)".*/\1/p' | head -1)"
   fi
 
   if printf '%s' "$ip" | grep -qE '^([0-9]{1,3}\.){3}[0-9]{1,3}$'; then
@@ -1672,9 +1682,7 @@ install_shortcuts() {
     printf '%s\n' "$block" >> "$tmp" && mv "$tmp" "$f"
   done
 }
-if install_shortcuts; then
-  say "Shortcuts installed: run  source ~/.bashrc  then /status works in this shell"
-fi
+# (invoked after the Ready card — see the end of this script)
 
 # ── 7. Ready ──────────────────────────────────────────────────────────────
 LAN_IP="$(detect_lan_ip)"
@@ -1691,10 +1699,16 @@ if [ -z "$SERVER_URL" ] && [ -r /dev/tty ] && [ -w /dev/tty ]; then
   # Manual entry instead of a dead end. Installer stdin is the download
   # pipe, so the prompt reads from /dev/tty. A typed address is persisted
   # exactly like `wearsic ip <addr>` does.
-  entered_ip=""
-  printf '   Wi-Fi IP of this phone (Settings → Wi-Fi, blank to skip): ' >/dev/tty 2>/dev/null || true
-  IFS= read -r entered_ip </dev/tty 2>/dev/null || entered_ip=""
-  entered_ip="$(printf '%s' "$entered_ip" | tr -d '[:space:]')"
+  entered_ip=""; prompt_tries=0
+  while [ "$prompt_tries" -lt 3 ]; do
+    printf '   Wi-Fi IP of this phone (Settings → Wi-Fi, blank to skip): ' >/dev/tty 2>/dev/null || true
+    IFS= read -r entered_ip </dev/tty 2>/dev/null || entered_ip=""
+    entered_ip="$(printf '%s' "$entered_ip" | tr -d '[:space:]')"
+    [ -z "$entered_ip" ] && break
+    printf '%s' "$entered_ip" | grep -qE '^([0-9]{1,3}\.){3}[0-9]{1,3}$' && break
+    prompt_tries=$((prompt_tries + 1))
+    [ "$prompt_tries" -lt 3 ] && printf '   That does not look like an IP address — try again.\n' >/dev/tty 2>/dev/null || true
+  done
   if printf '%s' "$entered_ip" | grep -qE '^([0-9]{1,3}\.){3}[0-9]{1,3}$'; then
     write_env_value WEARSIC_LAN_IP "$entered_ip" 2>/dev/null || true
     LAN_IP="$entered_ip"
@@ -1718,6 +1732,9 @@ box_end
 shim_stage_end ok "wearsic url · wearsic doctor"
 printf '\n'
 say "Manage it:  wearsic status | doctor | help"
+if install_shortcuts; then
+  say "Shortcuts ready: ws-status works right now; for /status run: source ~/.bashrc"
+fi
 
 # Optional: the permanent public URL in the same run.
 if [ "${WEARSIC_CLOUDFLARE:-0}" = "1" ]; then

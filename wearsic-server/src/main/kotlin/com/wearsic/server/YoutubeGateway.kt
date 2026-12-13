@@ -19,8 +19,11 @@ import kotlinx.coroutines.sync.Mutex
 import kotlinx.coroutines.sync.Semaphore
 import kotlinx.coroutines.sync.withLock
 import kotlinx.coroutines.sync.withPermit
+import kotlinx.coroutines.TimeoutCancellationException
 import kotlinx.coroutines.withContext
+import kotlinx.coroutines.withTimeout
 import kotlinx.coroutines.withTimeoutOrNull
+import kotlinx.coroutines.selects.select
 import org.schabi.newpipe.extractor.NewPipe
 import org.schabi.newpipe.extractor.ServiceList
 import org.schabi.newpipe.extractor.downloader.Downloader
@@ -243,6 +246,15 @@ class YoutubeGateway(
          * playback.
          */
         private const val LEAN_ANSWER_GRACE_MS: Long = 400L
+
+        /**
+         * Head start for the primary lean client (VISIONOS) before the
+         * fallback clients are hedged in. The old cascade waited out the
+         * primary's full timeout (up to ~8s through retries) before ever
+         * trying IOS/ANDROID_VR; hedging at 1.5s bounds a stalled primary
+         * to that head start instead.
+         */
+        private const val LEAN_HEDGE_DELAY_MS: Long = 1_500L
 
         /**
          * How long a resolve may keep waiting for the primary client when
@@ -1248,15 +1260,18 @@ fun orderByDominantArtist(tracks: List<TrackDto>): List<TrackDto> {
                     // needed if this URL is refused mid-song — and by then the
                     // rotation path can mint them from the other families.
                     // Those families are only consulted here if the primary
-                    // came back empty. WITHOUT a visitor id, though, VISIONOS
-                    // answers LOGIN_REQUIRED — paying its round trip first and
+                    // came back empty — or after [LEAN_HEDGE_DELAY_MS] when
+                    // the primary has not answered at all (hedged race, see
+                    // [resolveHedged]): a stalled primary used to park the
+                    // tap for its full timeout before the others were tried.
+                    // WITHOUT a visitor id, though, VISIONOS answers
+                    // LOGIN_REQUIRED — paying its round trip first and
                     // only then trying the others is pure latency, so race
                     // every client immediately.
                     if (currentVisitorData() == null) {
                         resolveLeanFormats(videoId)
                     } else {
-                        resolveLeanFormats(videoId, LEAN_CLIENTS.take(1))
-                            ?: resolveLeanFormats(videoId, LEAN_CLIENTS.drop(1))
+                        resolveLeanFormatsHedged(videoId)
                     }
                 }
             }
@@ -1827,6 +1842,59 @@ fun orderByDominantArtist(tracks: List<TrackDto>): List<TrackDto> {
                 }
             )
         )
+    }
+
+    /**
+     * Hedged primary-vs-fallback lean resolve: VISIONOS races alone for
+     * [LEAN_HEDGE_DELAY_MS]; if it has not answered by then the remaining
+     * clients start in parallel and the FIRST success wins (the loser is
+     * cancelled with this scope, which also aborts its sockets via
+     * [resolveLeanFormats]'s own cleanup). A primary that answers (even
+     * with a miss) inside the window keeps the old cascade outcome and
+     * the fallback launches only on a miss, exactly as before.
+     */
+    private suspend fun resolveLeanFormatsHedged(videoId: String): List<LeanAudio>? =
+        resolveHedged(
+            primary = { resolveLeanFormats(videoId, LEAN_CLIENTS.take(1)) },
+            secondary = { resolveLeanFormats(videoId, LEAN_CLIENTS.drop(1)) },
+        )
+
+    /** Testable core of [resolveLeanFormatsHedged]: see its contract above. */
+    internal suspend fun resolveHedged(
+        hedgeDelayMs: Long = LEAN_HEDGE_DELAY_MS,
+        primary: suspend () -> List<LeanAudio>?,
+        secondary: suspend () -> List<LeanAudio>?,
+    ): List<LeanAudio>? = coroutineScope {
+        val primaryJob = async { primary() }
+        val (primaryResult, answeredInTime) = try {
+            withTimeout(hedgeDelayMs) { primaryJob.await() } to true
+        } catch (timeout: TimeoutCancellationException) {
+            null to false
+        }
+        if (answeredInTime) {
+            if (!primaryResult.isNullOrEmpty()) primaryResult else secondary()
+        } else {
+            val secondaryJob = async { secondary() }
+            val first = runCatching {
+                select<List<LeanAudio>?> {
+                    primaryJob.onAwait { it }
+                    secondaryJob.onAwait { it }
+                }
+            }.getOrNull()
+            val ranked = if (!first.isNullOrEmpty()) {
+                first
+            } else {
+                // The first finisher missed (or threw): the other gets its chance.
+                runCatching {
+                    if (primaryJob.isCompleted) secondaryJob.await() else primaryJob.await()
+                }.getOrNull()
+            }
+            // First success wins: cancel the loser explicitly (a finishing
+            // coroutineScope would otherwise wait for it to run out).
+            primaryJob.cancel()
+            secondaryJob.cancel()
+            ranked
+        }
     }
 
     /**

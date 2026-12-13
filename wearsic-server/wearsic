@@ -1940,6 +1940,18 @@ lan_ip() {
       | grep -E '^(10\.|172\.(1[6-9]|2[0-9]|3[01])\.|192\.168\.)' | head -1)"
   fi
 
+  # 6b. Ask the running engine: the JVM enumerates interfaces without the
+  #     restrictions that blind every shell probe above on modern Android
+  #     (no iproute2 in Termux, ifconfig sees nothing as an app uid,
+  #     fib_trie is permission-denied). /diag carries the address; an older
+  #     engine without the field simply yields nothing here.
+  if [ -z "$ip" ] && command -v curl >/dev/null 2>&1; then
+    local diag_key=""
+    diag_key="$(api_key 2>/dev/null || true)"
+    ip="$(curl -s -m 3 ${diag_key:+-H "X-Wearsic-Key: $diag_key"} "http://127.0.0.1:$(port)/diag" 2>/dev/null \
+      | sed -n 's/.*"lanAddress"[[:space:]]*:[[:space:]]*"\([0-9.]\{7,\}\)".*/\1/p' | head -1)"
+  fi
+
   # Only a plain dotted quad leaves this function.
   if printf '%s' "$ip" | grep -qE '^([0-9]{1,3}\.){3}[0-9]{1,3}$'; then
     printf '%s' "$ip"
@@ -2009,11 +2021,17 @@ show_pairing() {
     # Android hides interfaces from apps, so detection can legitimately
     # come up empty while Wi-Fi is fine. Ask once, right here, instead of
     # failing setup: a typed address is saved exactly like `wearsic ip`.
-    local entered=""
+    local entered="" prompt_tries=0
     if [ -t 0 ]; then
-      printf '      Wi-Fi IP of this phone (Settings → Wi-Fi, blank to skip): ' >&2
-      read -r entered || entered=""
-      entered="$(printf '%s' "$entered" | tr -d '[:space:]')"
+      while [ "$prompt_tries" -lt 3 ]; do
+        printf '      Wi-Fi IP of this phone (Settings → Wi-Fi, blank to skip): ' >&2
+        read -r entered || entered=""
+        entered="$(printf '%s' "$entered" | tr -d '[:space:]')"
+        [ -z "$entered" ] && break
+        printf '%s' "$entered" | grep -qE '^([0-9]{1,3}\.){3}[0-9]{1,3}$' && break
+        prompt_tries=$((prompt_tries + 1))
+        [ "$prompt_tries" -lt 3 ] && printf '      That does not look like an IP address — try again.\n' >&2
+      done
     fi
     if printf '%s' "$entered" | grep -qE '^([0-9]{1,3}\.){3}[0-9]{1,3}$'; then
       write_env_value WEARSIC_LAN_IP "$entered" 2>/dev/null || true

@@ -147,6 +147,13 @@ data class DiagResponse(
     val latency: Map<String, LatencyStatsDto> = emptyMap(),
     val upstreamRangeRefusals: Int = 0,
     val upstreamOpenRangeRefusals: Int = 0,
+    /**
+     * Site-local IPv4 of this device, enumerated by the JVM. Shell-side
+     * probes (iproute2/ifconfig/fib_trie) are routinely blinded by Modern
+     * Android app restrictions, so the CLI/installer ask the running
+     * engine as their last-resort LAN detection probe.
+     */
+    val lanAddress: String? = null,
 )
 
 /**

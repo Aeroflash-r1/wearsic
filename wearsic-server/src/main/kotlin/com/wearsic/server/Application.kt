@@ -839,6 +839,7 @@ fun Application.module(
             latency = LatencyMetrics.snapshot(),
             upstreamRangeRefusals = UpstreamStats.rangeRefusals.get(),
             upstreamOpenRangeRefusals = UpstreamStats.openRangeRefusals.get(),
+            lanAddress = lanAddress(),
         )
 
         // /health = LIVENESS ("is the process alive?"). Public, cheap,

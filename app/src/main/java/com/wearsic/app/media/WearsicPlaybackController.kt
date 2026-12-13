@@ -10,6 +10,7 @@ import androidx.media3.common.util.UnstableApi
 import androidx.media3.session.MediaController
 import androidx.media3.session.SessionToken
 import com.wearsic.app.StartupDiagnostics
+import com.wearsic.app.data.ListeningHistoryReporter
 import com.wearsic.app.model.PlaybackUiState
 import com.wearsic.app.model.Track
 import com.google.common.util.concurrent.ListenableFuture
@@ -21,8 +22,10 @@ import kotlinx.coroutines.Job
 import kotlinx.coroutines.SupervisorJob
 import kotlinx.coroutines.cancel
 import kotlinx.coroutines.delay
+import kotlinx.coroutines.flow.Flow
 import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.flow.StateFlow
+import kotlinx.coroutines.flow.combine
 import kotlinx.coroutines.flow.asStateFlow
 import kotlinx.coroutines.flow.update
 import kotlinx.coroutines.isActive
@@ -39,7 +42,13 @@ class WearsicPlaybackController(
      * playback action so a wedged/broken session can never again hold the UI
      * hostage on the opening screen; playback commands reconnect on demand.
      */
-    private val eagerConnect: Boolean = true
+    private val eagerConnect: Boolean = true,
+    /**
+     * Opt-in listening-history delivery, fed from this controller's own
+     * process-lifetime scope in [init]. Null in tests / non-app wiring.
+     */
+    private val listeningHistoryReporter: ListeningHistoryReporter? = null,
+    private val shareListeningFlow: Flow<Boolean>? = null,
 ) {
 
     private val scope = CoroutineScope(SupervisorJob() + Dispatchers.Main)
@@ -328,6 +337,21 @@ class WearsicPlaybackController(
     }
 
     init {
+        // Listening-history feed: lives on this process-wide controller, NOT
+        // in a ViewModel. Playback continues in the media service after the
+        // UI is gone; a ViewModel-scoped collector died with the UI and
+        // history sync silently stopped while music kept playing. The
+        // DataStore flow is read directly (no WhileSubscribed StateFlow
+        // that resets to false when its last collector leaves).
+        val reporter = listeningHistoryReporter
+        val shareFlow = shareListeningFlow
+        if (reporter != null && shareFlow != null) {
+            scope.launch {
+                combine(_uiState, shareFlow) { state, enabled -> state to enabled }
+                    .collect { (state, enabled) -> reporter.onState(state, enabled) }
+            }
+        }
+
         // Bluetooth/media buttons route through the SAME prev/next logic
         // as the on-screen transport (restart-then-previous double-tap
         // semantics instead of Media3's raw seekToPreviousMediaItem).

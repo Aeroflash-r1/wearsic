@@ -1,6 +1,7 @@
 package com.wearsic.app.di
 
 import android.content.Context
+import com.wearsic.app.data.ListeningHistoryReporter
 import com.wearsic.app.data.ServerFailoverCoordinator
 import com.wearsic.app.data.WearsicDownloadRepository
 import com.wearsic.app.data.WearsicFavoriteRepository
@@ -11,6 +12,10 @@ import com.wearsic.app.data.lyrics.LyricsStore
 import com.wearsic.app.network.WearsicApiClient
 import com.wearsic.app.media.WearsicPlaybackController
 import com.wearsic.app.network.WearsicHttpApiClient
+import java.io.File
+import kotlinx.coroutines.CoroutineScope
+import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.SupervisorJob
 import kotlinx.coroutines.flow.first
 
 class AppContainer(private val context: Context) {
@@ -43,8 +48,31 @@ class AppContainer(private val context: Context) {
      * uses, so queue/session/tile state can never split-brain across
      * two controllers. Lives for the process like the repositories.
      */
+    private val processScope = CoroutineScope(SupervisorJob() + Dispatchers.Main)
+
+    /**
+     * Real listening-history delivery (opt-in via the "Listening sync"
+     * preference; the server's WEARSIC_SEND_HISTORY is the second gate).
+     * Owned here with the other process-wide pieces and handed to the
+     * playback controller, which feeds it from its own scope — a
+     * ViewModel-scoped feed died when the UI went away while playback
+     * continued in the media service.
+     */
+    val listeningHistoryReporter by lazy {
+        ListeningHistoryReporter(
+            repository = musicRepository,
+            queueFile = File(context.filesDir, "history-events.jsonl"),
+            scope = processScope,
+        )
+    }
+
     val playbackController by lazy {
-        WearsicPlaybackController(context, eagerConnect = true)
+        WearsicPlaybackController(
+            context,
+            eagerConnect = true,
+            listeningHistoryReporter = listeningHistoryReporter,
+            shareListeningFlow = preferencesRepository.shareListeningFlow,
+        )
     }
 
     /**

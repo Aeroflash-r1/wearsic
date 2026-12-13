@@ -7,7 +7,6 @@ import android.os.SystemClock
 import androidx.lifecycle.AndroidViewModel
 import androidx.lifecycle.viewModelScope
 import com.wearsic.app.WearsicApp
-import com.wearsic.app.data.ListeningHistoryReporter
 import com.wearsic.app.data.relatedQueueFor
 import com.wearsic.app.data.db.WearsicDownloadEntity
 import com.wearsic.app.model.PlaybackUiState
@@ -50,9 +49,6 @@ class WearsicPlayerViewModel(
     val lyricsViewModel: LyricsViewModel
     val accountViewModel: AccountViewModel
     val statsViewModel: StatsViewModel
-
-    /** Real listening-history delivery (opt-in, queued, off the playback path). */
-    private val historyReporter: ListeningHistoryReporter
 
     // Legacy properties for backward compatibility
     val uiState: StateFlow<PlaybackUiState> get() = playbackViewModel.uiState
@@ -110,8 +106,6 @@ class WearsicPlayerViewModel(
     }
 
     init {
-        val container = (getApplication<WearsicApp>()).container
-        
         // Initialize the specialized ViewModels
         playbackViewModel = PlaybackViewModel(application)
         libraryViewModel = LibraryViewModel(application)
@@ -120,12 +114,6 @@ class WearsicPlayerViewModel(
         lyricsViewModel = LyricsViewModel(application)
         accountViewModel = AccountViewModel(application)
         statsViewModel = StatsViewModel(application)
-        historyReporter = ListeningHistoryReporter(
-            repository = container.musicRepository,
-            queueFile = java.io.File(application.filesDir, "history-events.jsonl"),
-            scope = viewModelScope,
-        )
-
         // Sync auto-cache limit to download manager
         viewModelScope.launch {
             settingsViewModel.offlineLimit.collect { limit ->
@@ -133,21 +121,9 @@ class WearsicPlayerViewModel(
             }
         }
 
-        // Keep the opt-in preference hot: its StateFlow stops collecting when
-        // Settings closes (WhileSubscribed), which would silently reset the
-        // value the playback hook below reads.
-        viewModelScope.launch { settingsViewModel.shareListening.collect { } }
-
-        // Opt-in listening history: every player state feeds a pure tracker
-        // that emits only real Media3 positions (start / periodic progress /
-        // seek / pause / end). Delivery is queued and happens off the
-        // playback path; the server decides whether it can forward it to
-        // YouTube (WEARSIC_SEND_HISTORY) and answers accepted=false otherwise.
-        viewModelScope.launch {
-            playbackViewModel.uiState.collect { state ->
-                historyReporter.onState(state, settingsViewModel.shareListening.value)
-            }
-        }
+        // Listening history is fed by WearsicPlaybackController (process
+        // scope), not here: a ViewModel-scoped feed died with the UI while
+        // playback continued in the media service.
 
         // Auto-eviction setup
         viewModelScope.launch {

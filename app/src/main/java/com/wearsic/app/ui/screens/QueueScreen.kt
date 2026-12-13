@@ -1051,7 +1051,7 @@ private data class QueueRowSlot(
     val centerY: Float get() = (topY + bottomY) * 0.5f
 }
 
-private val QueueReorderSpring = spring<Float>(dampingRatio = 0.82f, stiffness = 1500f)
+private val QueueReorderSpring = spring<Float>(dampingRatio = 0.82f, stiffness = 1900f)
 private val QueueSettleSpring = spring<Float>(dampingRatio = 0.78f, stiffness = 1900f)
 
 /**
@@ -1064,8 +1064,8 @@ private const val AUTO_SCROLL_BAND_FRACTION = 0.16f
 private val AUTO_SCROLL_ENTRY = 10.dp
 /** Speeds in px per frame, ramped across the band. Faster at the edges so a
  *  held drag near either display end travels deliberately quickly. */
-private const val AUTO_SCROLL_MIN_SPEED = 3f
-private const val AUTO_SCROLL_MAX_SPEED = 11f
+private const val AUTO_SCROLL_MIN_SPEED = 4f
+private const val AUTO_SCROLL_MAX_SPEED = 14f
 
 @Preview(device = WearDevices.LARGE_ROUND, showSystemUi = true)
 @Composable

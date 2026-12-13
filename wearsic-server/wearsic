@@ -2007,9 +2007,25 @@ show_pairing() {
     box_line "      ${C_CYA}${url}${C_RESET}"
   else
     box_line "      ${C_WARN}couldn't detect this phone's IP${C_RESET}"
-    box_line "      ${C_DIM}Wi-Fi may still be on — Android hides the interface.${C_RESET}"
-    box_line "      ${C_DIM}read it in Settings → Wi-Fi, then save it:${C_RESET}"
-    box_line "      ${C_ACC}wearsic ip 192.168.x.y${C_RESET}"
+    # Android hides interfaces from apps, so detection can legitimately
+    # come up empty while Wi-Fi is fine. Ask once, right here, instead of
+    # failing setup: a typed address is saved exactly like `wearsic ip`.
+    local entered=""
+    if [ -t 0 ]; then
+      printf '      Wi-Fi IP of this phone (Settings → Wi-Fi, blank to skip): ' >&2
+      read -r entered || entered=""
+      entered="$(printf '%s' "$entered" | tr -d '[:space:]')"
+    fi
+    if printf '%s' "$entered" | grep -qE '^([0-9]{1,3}\.){3}[0-9]{1,3}$'; then
+      write_env_value WEARSIC_LAN_IP "$entered" 2>/dev/null || true
+      export WEARSIC_LAN_IP="$entered"
+      url="$(server_url)"
+      box_line "      ${C_CYA}${url}${C_RESET}"
+    else
+      box_line "      ${C_DIM}Wi-Fi may still be on — Android hides the interface.${C_RESET}"
+      box_line "      ${C_DIM}read it in Settings → Wi-Fi, then save it:${C_RESET}"
+      box_line "      ${C_ACC}wearsic ip 192.168.x.y${C_RESET}"
+    fi
   fi
   box_line ""
   box_line "   ${C_ACC}2${C_RESET}  ${C_DIM}key${C_RESET}"
@@ -7650,6 +7666,14 @@ cmd_setup() {
     *)       vstate="health ok" ;;
   esac
   shim_stage_end ok "$vstate"
+
+  # Slash shortcuts (/status, /connect, …) + ws-* aliases: install them
+  # now so the short forms just work in the next shell — discovering
+  # `wearsic shortcuts` only after setup is too late. Subshell-guarded:
+  # a shortcuts failure must never fail an otherwise-successful setup.
+  if ( cmd_shortcuts >/dev/null 2>&1 ); then
+    say "Shortcuts ready: /status  /connect  /pair  … (open a new shell to use them)"
+  fi
 
   # Ready — the watch values, together.
   say ""

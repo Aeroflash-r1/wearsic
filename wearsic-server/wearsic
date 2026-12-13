@@ -5682,6 +5682,15 @@ cf_start() {
     shim_wait "Cloudflare  still waiting for the tunnel…" 180 cf_state_settled "Cloudflare  waiting for the tunnel…"
     st="$(cf_state_get status || true)"
   fi
+  if [ "$st" != "live" ] && [ "$(cf_state_get status || true)" != "error" ]; then
+    # Still progressing (no terminal error): first-time tunnel minting +
+    # Worker propagation on a slow link can exceed even two windows. One
+    # longer final wait with the supervisor beats failing to a retype;
+    # cf_state_settled still returns early on a hard error state.
+    say "Still starting — first-time tunnel creation can take several minutes…"
+    shim_wait "Cloudflare  still waiting for the tunnel…" 300 cf_state_settled "Cloudflare  waiting for the tunnel…"
+    st="$(cf_state_get status || true)"
+  fi
   if [ "$st" != "live" ]; then
     err="$(cf_state_get last_error || true)"
     say ""
@@ -5715,16 +5724,17 @@ cf_start() {
     return 0
   fi
   say ""
-  local verified=0
-  if cf_verify "$perm"; then
-    verified=1
-  else
+  local verified=0 attempt
+  for attempt in 1 2 3; do
+    if cf_verify "$perm"; then
+      verified=1
+      break
+    fi
     # A freshly deployed Worker route can take a few seconds to propagate;
     # the old behavior was to fail here and succeed when the user retyped.
-    say "Verification failed once — retrying in a few seconds (fresh Worker route)…"
-    sleep 5
-    cf_verify "$perm" && verified=1
-  fi
+    [ "$attempt" -lt 3 ] && say "Verification failed — retrying in a few seconds (fresh Worker route)…"
+    [ "$attempt" -lt 3 ] && sleep 5
+  done
   if [ "$verified" = 1 ]; then
     say ""
     cf_watch_box "$perm"

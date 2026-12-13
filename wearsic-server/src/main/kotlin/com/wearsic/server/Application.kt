@@ -551,8 +551,19 @@ fun main() {
     historyService.start()
     // Persist legacy surrogate -> videoId matches so favorites saved by
     // pre-1.5 builds (old iTunes `it:<id>` ids) still replay after upgrade.
+    // Warm-ups have their OWN bucket: they are cheap for the watch
+    // (a tiny JSON body) but still trigger an extraction, and they
+    // must never consume the playback request's stream permits — a
+    // shared bucket was exactly what throttled real playback when the
+    // old `bytes=0-0` probe existed. One instance shared by the
+    // /api/prewarm endpoint and the background warm loop.
+    val prewarmLimiter = RateLimiter(
+        permitsPerMinute = 240.0,
+        burstCapacity = 60,
+    )
     val searchOrchestrator = MetadataSearchOrchestrator(
         ytmusic, gateway,
+        prewarmLimiter = prewarmLimiter,
         persistentMatches = object : MetadataSearchOrchestrator.MatchPersistence {
             override fun getMatchedVideoId(surrogateId: String): String? =
                 database.getMatchedVideoId(surrogateId)
@@ -620,6 +631,7 @@ fun main() {
             ytmusic = ytmusic,
             accountService = accountService,
             historyService = historyService,
+            prewarmLimiter = prewarmLimiter,
         )
         // Startup banner once the app is actually live (connectors bound),
         // so the log opens with one readable box instead of scattered lines.
@@ -692,6 +704,7 @@ fun Application.module(
     ytmusic: YTMusicService = YTMusicService(),
     accountService: YouTubeAccountService = YouTubeAccountService(),
     historyService: HistoryTrackingService? = null,
+    prewarmLimiter: RateLimiter = RateLimiter(permitsPerMinute = 240.0, burstCapacity = 60),
 ) {
     install(ContentNegotiation) {
         // NOTE: encodeDefaults/explicitNulls trimming was tried and REVERTED
@@ -1154,15 +1167,8 @@ fun Application.module(
                 permitsPerMinute = 120.0,
                 burstCapacity = 60,
             )
-            // Warm-ups have their OWN bucket: they are cheap for the watch
-            // (a tiny JSON body) but still trigger an extraction, and they
-            // must never consume the playback request's stream permits — a
-            // shared bucket was exactly what throttled real playback when the
-            // old `bytes=0-0` probe existed.
-            val prewarmLimiter = RateLimiter(
-                permitsPerMinute = 240.0,
-                burstCapacity = 60,
-            )
+            // prewarmLimiter arrives as a module parameter: created in main,
+            // shared with the orchestrator's background warm loop.
             // Extraction-triggering metadata endpoints (search, related, albums,
             // playlist) also hit YouTube and fire CDN prefetches; on an open
             // server they must not be unlimited work. Separate bucket so a

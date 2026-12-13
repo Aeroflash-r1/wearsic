@@ -51,6 +51,14 @@ class MetadataSearchOrchestrator(
      * instead of starting ffmpeg at byte 0.
      */
     private val warmTranscode: ((videoId: String, url: String, mimeType: String, contentLength: Long) -> Unit)? = null,
+    /**
+     * Shared prewarm rate limiter (the same instance the `/api/prewarm`
+     * endpoint draws from). The background warm loop acquires one permit
+     * per resolution and stops when the bucket is empty, so warming the
+     * top-5 search rows can never become unbounded upstream work.
+     * Nullable so unit tests run unthrottled.
+     */
+    private val prewarmLimiter: RateLimiter? = null,
 ) {
     companion object {
         private val logger = org.slf4j.LoggerFactory.getLogger("search")
@@ -576,6 +584,7 @@ class MetadataSearchOrchestrator(
         prefetchJob = backgroundScope.launch {
             for (track in tracks) {
                 if (!isActive || foregroundPlaybackDemand.get() > 0) break
+                if (prewarmLimiter != null && !prewarmLimiter.tryAcquire("background-prefetch")) break
                 try {
                     // LEAN ONLY. Resolving a row the user never taps must never
                     // spend ~10s inside the extractor: that was the queue a

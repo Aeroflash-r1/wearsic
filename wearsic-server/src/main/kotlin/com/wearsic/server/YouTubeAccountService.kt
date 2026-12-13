@@ -1,5 +1,6 @@
 package com.wearsic.server
 
+import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.Deferred
 import kotlinx.coroutines.async
 import kotlinx.coroutines.coroutineScope
@@ -852,10 +853,30 @@ class YouTubeAccountService(
                 """{"context":$context,"continuation":"$token"}"""
             }
             val url = "https://music.youtube.com/youtubei/v1/next?alt=json&key=${YTMusicService.API_KEY}"
-            val raw = postJson?.invoke(url, body, cookie)
-                ?: postOnce(url, body, cookie, YoutubeSession.authUser)
+            val raw = try {
+                postJson?.invoke(url, body, cookie)
+                    ?: postOnce(url, body, cookie, YoutubeSession.authUser)
+            } catch (e: CancellationException) {
+                throw e
+            } catch (e: Exception) {
+                // A failed LATER page must not lose the songs already
+                // collected: the mix returns what it has (typically the
+                // first ~25) instead of failing whole. A first-page
+                // failure still propagates (nothing collected, real error).
+                if (out.isEmpty()) throw e
+                log.warn(
+                    "radio continuation page {} failed after {} songs: {}",
+                    pages, out.size, (e.message ?: e.javaClass.simpleName).take(120),
+                )
+                break
+            }
             out += parseRadioTracks(raw, limit - out.size, seen)
-            continuation = findContinuationToken(json.parseToJsonElement(raw)) ?: break
+            val nextContinuation = runCatching {
+                findContinuationToken(json.parseToJsonElement(raw))
+            }.getOrNull() ?: break
+            // A repeated token would re-fetch the same page until MAX_PAGES.
+            if (nextContinuation == continuation) break
+            continuation = nextContinuation
         }
         return out
     }

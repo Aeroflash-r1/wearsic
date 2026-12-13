@@ -122,4 +122,31 @@ class RadioBylineParseTest {
         assertTrue(requests[0].contains("RDAMVMtest"))
         assertTrue(requests[1].contains("tokPage2Token"))
     }
+
+    @Test
+    fun `radio returns the first page when the continuation request fails`() {
+        YoutubeSession.cookie = "SID=test"
+        val requests = mutableListOf<String>()
+        val service = YouTubeAccountService(postJson = { _, body, _ ->
+            requests += body
+            if (requests.size == 1) pageOne else throw java.io.IOException("page two boom")
+        })
+        val tracks = runBlocking { service.mixTracks("RDAMVMtest", 25) }
+        // The mix must NOT come back empty (or throw) just because page 2 failed.
+        assertEquals(listOf("p1song1", "p1song2"), tracks.map { it.videoId })
+        assertEquals(2, requests.size)
+    }
+
+    @Test
+    fun `radio stops after the first page when no continuation token is present`() {
+        YoutubeSession.cookie = "SID=test"
+        val requests = mutableListOf<String>()
+        val service = YouTubeAccountService(postJson = { _, body, _ ->
+            requests += body
+            pageTwo
+        })
+        val tracks = runBlocking { service.mixTracks("RDAMVMtest", 25) }
+        assertEquals(listOf("p2dup22", "p2song3", "p2song4"), tracks.map { it.videoId })
+        assertEquals(1, requests.size)
+    }
 }

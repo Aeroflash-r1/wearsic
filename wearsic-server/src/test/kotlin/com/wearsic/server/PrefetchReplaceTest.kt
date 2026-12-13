@@ -6,6 +6,7 @@ import kotlinx.coroutines.runBlocking
 import kotlinx.coroutines.withTimeout
 import java.util.Collections
 import kotlin.test.Test
+import kotlin.test.assertEquals
 import kotlin.test.assertTrue
 
 /**
@@ -57,6 +58,40 @@ class PrefetchReplaceTest {
             awaitStarted(started, "second")
         } finally {
             gate.complete(Unit)
+            orchestrator.shutdown()
+        }
+    }
+
+    @Test
+    fun `default warm covers the top five search results`() = runBlocking {
+        val started = Collections.synchronizedList(mutableListOf<String>())
+        val youtube = object : YoutubeMetadataClient {
+            override suspend fun search(query: String): List<TrackDto> = emptyList()
+            override suspend fun streamTarget(videoId: String): StreamTarget? {
+                started.add(videoId)
+                return StreamTarget(url = "https://cdn.example/$videoId", mimeType = "audio/mp4")
+            }
+            override suspend fun suggestions(prefix: String): List<String> = emptyList()
+            override suspend fun related(videoId: String): List<TrackDto> = emptyList()
+            override suspend fun searchAlbums(query: String): List<AlbumDto> = emptyList()
+            override suspend fun playlistByUrl(url: String): PlaylistTracksResponse? = null
+        }
+        val orchestrator = MetadataSearchOrchestrator(
+            metadata = object : MetadataSource {
+                override suspend fun searchSongs(query: String, limit: Int) = emptyList<YtmTrack>()
+                override fun toTrackDto(track: YtmTrack) = TrackDto(track.videoId, "t", "u")
+            },
+            youtube = youtube,
+        )
+        try {
+            val ids = (1..7).map { "vid0000000$it" }
+            orchestrator.prefetchVideoIds(ids)
+            withTimeout(5_000) {
+                while (started.size < 5) delay(10)
+            }
+            delay(200)
+            assertEquals(ids.take(5), started.toList())
+        } finally {
             orchestrator.shutdown()
         }
     }

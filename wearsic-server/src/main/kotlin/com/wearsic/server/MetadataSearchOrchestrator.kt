@@ -55,14 +55,15 @@ class MetadataSearchOrchestrator(
     companion object {
         private val logger = org.slf4j.LoggerFactory.getLogger("search")
         /**
-         * How many rows are pre-resolved per list. Two, not three, and the
-         * warm is LEAN-ONLY: every extra row used to cost a full InnerTube
-         * round trip (three, before the client fan-out was cut) and could drop
-         * into a ~10s extractor run that the user's tap then queued behind.
-         * Two rows covers "tap the first or second result", which is what
-         * actually happens, for a third of the upstream traffic.
+         * How many rows are pre-resolved per list. Five (the visible
+         * first screen of search results), and the warm stays LEAN-ONLY
+         * and strictly sequential behind the foreground-yield check in
+         * [prefetch]: every extra row costs one InnerTube round trip in
+         * the background, but it can never enter the ~10s extractor or
+         * run while a foreground tap is starting — rows 3–5 resolve
+         * before the user scrolls to them instead of on the tap.
          */
-        private const val PREFETCH_COUNT = 2
+        private const val PREFETCH_COUNT = 5
 
 
         /** Prefix used by the removed iTunes layer; kept for legacy replay. */

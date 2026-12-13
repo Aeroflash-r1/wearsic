@@ -1366,10 +1366,10 @@ fun Application.module(
                 val offset = call.request.queryParameters["offset"]?.toIntOrNull()?.coerceAtLeast(0) ?: 0
                 val tracks = searchOrchestrator.search(q, limit, offset)
                 // Rapid-retap insurance: a user who taps result 1 then
-                // immediately jumps to result 2/3 should hit a HOT stream
-                // cache, not a cold extraction. Warms top-2 in the background
-                // (lean path, no mutex — cheap).
-                searchOrchestrator.prefetchVideoIds(tracks.take(3).map { it.videoId })
+                // immediately jumps to result 2/3/4/5 should hit a HOT stream
+                // cache, not a cold extraction. Warms top-5 in the background
+                // (lean-only, sequential, yields to a foreground tap).
+                searchOrchestrator.prefetchVideoIds(tracks.take(5).map { it.videoId }, max = 5)
                 // Speculative artist warm: if one artist clearly owns this
                 // page and these very rows linked its channel, fetch that
                 // artist page in the background (yielding to foreground

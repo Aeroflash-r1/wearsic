@@ -83,6 +83,23 @@ object YoutubeSession {
     private fun envFallbackCookie(): String? =
         System.getenv("WEARSIC_YOUTUBE_COOKIE")?.trim()?.takeIf { it.isNotEmpty() }
 
+    /**
+     * The env cookie, normalised to a bare header when usable. A mangled
+     * env copy (e.g. a JSON export whose lines an old paste path joined
+     * with "; ") must not shadow the good persisted cookie, so anything
+     * that is neither a login cookie nor a plausible bare header yields
+     * null and init() falls back to the persisted value.
+     */
+    internal fun usableEnvCookie(raw: String): String? {
+        YouTubeAccountService.normalizeCookie(raw)?.let { return it }
+        // Visitor-only header (no login markers): still useful against the
+        // bot-challenge, so accept a plausible bare header as-is.
+        val text = raw.trim()
+        val plausibleHeader = text.contains('=') && !text.contains('"') &&
+            !text.startsWith("[") && !text.startsWith("{") && !text.contains(": ")
+        return text.takeIf { plausibleHeader }
+    }
+
     private val cookieRef = AtomicReference<String?>(null)
 
     @Volatile
@@ -107,7 +124,17 @@ object YoutubeSession {
         if (stateDir?.absolutePath != stateDirFile?.absolutePath) cipherKey = null
         stateDirFile = stateDir
         val persisted = database.getSetting("youtube_cookie")?.trim()?.takeIf { it.isNotEmpty() }
-        val effective = envFallbackCookie() ?: persisted?.let { decryptPersisted(it) }
+        val persistedCookie = persisted?.let { decryptPersisted(it) }
+        val envCookie = envFallbackCookie()
+        val effective = envCookie?.let { usableEnvCookie(it) }
+            ?: persistedCookie?.let { YouTubeAccountService.normalizeCookie(it) ?: it }
+        if (envCookie != null && effective == null) {
+            log.error(
+                "WEARSIC_YOUTUBE_COOKIE is set but is not a usable cookie " +
+                    "and no persisted cookie exists — treating as signed out; " +
+                    "paste the cookie again to reconnect",
+            )
+        }
         if (persisted != null && effective == null) {
             log.error(
                 "Stored YouTube cookie could not be decrypted (key missing/changed?) — " +

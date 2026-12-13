@@ -1647,7 +1647,18 @@ installed() {
 # --- .env parsing (never `source` it — values may contain spaces) ----
 env_value() {  # $1 = key name
   [ -f "$ENV_FILE" ] || return 0
-  sed -n "s/^$1=//p" "$ENV_FILE" | tail -1 | tr -d '\r\n'
+  local v
+  v="$(sed -n "s/^$1=//p" "$ENV_FILE" | tail -1 | tr -d '\r')"
+  # Undo write_env_value's quoting: one layer of surrounding quotes, with
+  # '\'' unescaped back to '. Bare legacy values pass through unchanged.
+  case "$v" in
+    \'*\')
+      v="${v:1:${#v}-2}"
+      v="$(printf '%s' "$v" | sed "s/'\\\\''/'/g")"
+      ;;
+    \"*\") v="${v:1:${#v}-2}" ;;
+  esac
+  printf '%s' "$v"
 }
 
 port() { local p; p="${PORT:-}"; [ -n "$p" ] || p="$(env_value PORT)"; [ -n "$p" ] || p="8080"; printf '%s' "$p"; }
@@ -1988,11 +1999,24 @@ write_env_key() {  # $1 = key
 }
 
 write_env_value() {  # $1 = key, $2 = value (may contain spaces/;)
-  if grep -q "^$1=" "$ENV_FILE" 2>/dev/null; then
-    sed -i "s|^$1=.*|$1=$2|" "$ENV_FILE"
-  else
-    printf '%s=%s\n' "$1" "$2" >> "$ENV_FILE"
-  fi
+  local val="$2" esc tmp
+  # Values outside a safe unquoted set are single-quoted (embedded ' as '\'')
+  # so the supervisor's line parser — and any shell that sources .env —
+  # reads back exactly $2. Plain values stay bare for hand-readability.
+  case "$val" in
+    '' | *[!A-Za-z0-9_./:@%+=,-]*)
+      esc="'${val//\'/\'\\\'\'}'"
+      ;;
+    *) esc="$val" ;;
+  esac
+  touch "$ENV_FILE"
+  # Rewrite rather than sed-replace: $2 may contain |, & or \ which sed
+  # would mangle. Drop any old line for the key, then append the new one.
+  tmp="$(mktemp)" || return 1
+  grep -v "^$1=" "$ENV_FILE" >"$tmp" 2>/dev/null || true
+  printf '%s=%s\n' "$1" "$esc" >>"$tmp"
+  cat "$tmp" >"$ENV_FILE"
+  rm -f "$tmp"
 }
 
 # http://<this-phone>:<port>, or EMPTY when no local IP can be found —
@@ -2488,7 +2512,17 @@ cmd_cookies() {
         ;;
       esac
       # Plain pairs, one per line ("SID=…") or one ;-separated line.
-      if [ -z "$cookie" ]; then cookie="$line"; else cookie="$cookie; $line"; fi
+      # A JSON export (first line starts with [ or {) must be rejoined with
+      # spaces, not "; " — semicolons between JSON lines make it unparseable
+      # both here and in the server's cookie normaliser.
+      if [ -z "$cookie" ]; then
+        cookie="$line"
+      else
+        case "$cookie" in
+          '['* | '{'*) cookie="$cookie $line" ;;
+          *) cookie="$cookie; $line" ;;
+        esac
+      fi
     done
     printf '\n'
     # Collapse ";;" from lines that already ended in ";" — empty pairs are

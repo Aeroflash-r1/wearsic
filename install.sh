@@ -1087,9 +1087,19 @@ detect_lan_ip_once() {
 }
 
 env_value() {  # $1 = key name, $2 = file (default $DEST/.env)
-  local f="${2:-$DEST/.env}"
+  local f="${2:-$DEST/.env}" v
   [ -f "$f" ] || return 0
-  sed -n "s/^$1=//p" "$f" | tail -1 | tr -d '\r\n'
+  v="$(sed -n "s/^$1=//p" "$f" | tail -1 | tr -d '\r')"
+  # Undo write_env_value's quoting: one layer of surrounding quotes, with
+  # '\'' unescaped back to '. Bare legacy values pass through unchanged.
+  case "$v" in
+    \'*\')
+      v="${v:1:${#v}-2}"
+      v="$(printf '%s' "$v" | sed "s/'\\\\''/'/g")"
+      ;;
+    \"*\") v="${v:1:${#v}-2}" ;;
+  esac
+  printf '%s' "$v"
 }
 
 write_env_value() {  # $1 = key, $2 = value, $3 = file (default $DEST/.env)
@@ -1101,14 +1111,24 @@ write_env_value() {  # $1 = key, $2 = value, $3 = file (default $DEST/.env)
     die "Invalid WEARSIC_API_KEY (expected 8-64 alphanumeric characters)"
   fi
   touch "$f"
-  # Escape sed metacharacters so a value can never corrupt .env or inject
-  # extra text (e.g. a value containing | / & / newline).
-  esc=$(printf '%s' "$val" | sed -e 's/[\\&|]/\\&/g' -e ':a;N;$!ba;s/\n/\\n/g')
-  if grep -q "^$1=" "$f" 2>/dev/null; then
-    sed -i "s|^$1=.*|$1=$esc|" "$f"
-  else
-    printf '%s=%s\n' "$1" "$val" >> "$f"
-  fi
+  # Values outside a safe unquoted set are single-quoted (embedded ' as '\'')
+  # so the supervisor's line parser — and any shell that sources .env —
+  # reads back exactly $2, and a value can never corrupt .env or inject
+  # extra text. Plain values stay bare for hand-readability.
+  case "$val" in
+    '' | *[!A-Za-z0-9_./:@%+=,-]*)
+      esc="'${val//\'/\'\\\'\'}'"
+      ;;
+    *) esc="$val" ;;
+  esac
+  local tmp
+  # Rewrite rather than sed-replace: $2 may contain |, & or \ which sed
+  # would mangle. Drop any old line for the key, then append the new one.
+  tmp="$(mktemp)" || return 1
+  grep -v "^$1=" "$f" >"$tmp" 2>/dev/null || true
+  printf '%s=%s\n' "$1" "$esc" >>"$tmp"
+  cat "$tmp" >"$f"
+  rm -f "$tmp"
 }
 
 # The API key in effect after this install: whatever is already in .env

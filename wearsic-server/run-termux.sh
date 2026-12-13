@@ -61,18 +61,41 @@ else
   exit 1
 fi
 
-# Remember one-run overrides BEFORE .env is sourced: sourcing assigns every
+# Remember one-run overrides BEFORE .env is loaded: loading assigns every
 # key in the file, so a caller's `PORT=9000 ./run-termux.sh` (or a custom
 # WEARSIC_STATE_DIR) would otherwise be silently overwritten by the saved
 # value. The documented contract is: shell env wins for this run, .env
 # wins otherwise (`wearsic port` persists the next-run value).
+#
+# .env is parsed line-by-line, NEVER sourced: values may contain spaces,
+# semicolons and brackets (a pasted cookie is the classic case), and one
+# unquoted such value used to abort the shell source mid-file — every key
+# after it (e.g. WEARSIC_SEND_HISTORY appended last) silently never reached
+# the engine. One layer of surrounding single/double quotes is stripped,
+# with the writers' '\'' escaping undone for single-quoted values.
 _caller_port="${PORT:-}"
 _caller_state_dir="${WEARSIC_STATE_DIR:-}"
 if [ -f "$SCRIPT_DIR/.env" ]; then
   set -a
-  # shellcheck disable=SC1091
-  . "$SCRIPT_DIR/.env"
+  while IFS='=' read -r _env_key _env_val || [ -n "${_env_key:-}" ]; do
+    _env_key="${_env_key#export }"
+    _env_key="$(printf '%s' "$_env_key" | tr -d ' \t\r')"
+    [ -n "$_env_key" ] || continue
+    case "$_env_key" in '#'*) continue ;; esac
+    case "$_env_key" in *[!A-Za-z0-9_]* | [0-9]*) continue ;; esac
+    _env_val="$(printf '%s' "${_env_val:-}" | tr -d '\r')"
+    case "$_env_val" in
+      \'*\')
+        _env_val="${_env_val:1:${#_env_val}-2}"
+        _env_val="$(printf '%s' "$_env_val" | sed "s/'\\\\''/'/g")"
+        ;;
+      \"*\") _env_val="${_env_val:1:${#_env_val}-2}" ;;
+    esac
+    printf -v "$_env_key" '%s' "$_env_val"
+    export "$_env_key"
+  done <"$SCRIPT_DIR/.env"
   set +a
+  unset _env_key _env_val
 fi
 [ -n "$_caller_port" ] && PORT="$_caller_port"
 [ -n "$_caller_state_dir" ] && WEARSIC_STATE_DIR="$_caller_state_dir"

@@ -286,6 +286,13 @@ jobs:
       - name: Run CLI completions test
         run: bash wearsic-server/tests/completions-test.sh
 
+      # .env round-trip: a raw cookie line must not poison later keys
+      # (WEARSIC_SEND_HISTORY silently dead), and CLI-written values must
+      # read back byte-for-byte through both env_value() and the
+      # supervisor's line parser (it never sources .env).
+      - name: Run .env round-trip test
+        run: bash wearsic-server/tests/env-roundtrip-test.sh
+
       # The Worker itself is JavaScript, so it gets a real JS engine rather
       # than a grep. Pins the two properties that decide whether audio works
       # through the front door: Range must be forwarded, and the body must

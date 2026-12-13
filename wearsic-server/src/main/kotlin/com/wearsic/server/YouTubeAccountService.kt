@@ -861,10 +861,34 @@ class YouTubeAccountService(
                         val title = row.getObject("title")?.getArray("runs")
                             ?.mapNotNull { it.asObject()?.getString("text") }?.joinToString("")
                             ?.takeIf { it.isNotBlank() }
-                        val artist = row.getObject("longBylineText")?.getArray("runs")
-                            ?.mapNotNull { it.asObject()?.getString("text") }
-                            ?.filter { it.isNotBlank() }?.joinToString(", ")
-                        val duration = row.getObject("lengthText")?.getString("simpleText")
+                        // Byline runs are "Artist • Album • year"-shaped: the
+                        // artist is everything before the first bullet run,
+                        // the album is the MUSIC_PAGE_TYPE_ALBUM run. Joining
+                        // every run leaked " • Album" into the artist name.
+                        val bylineRuns = row.getObject("longBylineText")?.getArray("runs")
+                            ?.mapNotNull { it.asObject() } ?: emptyList()
+                        val artistRuns = bylineRuns.takeWhile {
+                            it.getString("text")?.trim() != "•"
+                        }
+                        val artist = artistRuns.mapNotNull { it.getString("text") }
+                            .joinToString("").trim().takeIf { it.isNotBlank() }
+                        fun browseIdOf(run: JsonObject): String? = run
+                            .getObject("navigationEndpoint")?.getObject("browseEndpoint")
+                            ?.getString("browseId")
+                        val artistId = artistRuns.firstOrNull { browseIdOf(it)?.startsWith("UC") == true }
+                            ?.let { browseIdOf(it) }
+                        val album = bylineRuns.firstOrNull { run ->
+                            run.getObject("navigationEndpoint")?.getObject("browseEndpoint")
+                                ?.getObject("browseEndpointContextSupportedConfigs")
+                                ?.getObject("browseEndpointContextMusicConfig")
+                                ?.getString("pageType") == "MUSIC_PAGE_TYPE_ALBUM"
+                        }?.getString("text")?.takeIf { albumText ->
+                            albumText.isNotBlank() &&
+                                (title == null || albumText.trim().lowercase() != title.trim().lowercase())
+                        }
+                        val duration = (row.getObject("lengthText")?.getString("simpleText")
+                            ?: row.getObject("lengthText")?.getArray("runs")?.firstOrNull()
+                                ?.asObject()?.getString("text"))
                             ?.let { parseDurationToMs(it) }
                         val thumb = row.getObject("thumbnail")?.getArray("thumbnails")
                             ?.mapNotNull { el ->
@@ -883,7 +907,13 @@ class YouTubeAccountService(
                         if (!videoId.isNullOrBlank() && songKey != null &&
                             seen.add(videoId) && seen.add(songKey)
                         ) {
-                            out.add(YtmTrack(videoId, title, artist, duration, thumb))
+                            out.add(
+                                YtmTrack(
+                                    videoId = videoId, title = title, artist = artist,
+                                    durationMs = duration, thumbnailUrl = thumb,
+                                    album = album, artistId = artistId,
+                                ),
+                            )
                         }
                     }
                     for ((key, child) in element.entries) {

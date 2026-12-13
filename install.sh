@@ -568,10 +568,10 @@ shim_fetch_progress() {
     [ "$prog" -gt $(( cells * 100 )) ] && prog=$(( cells * 100 ))
     filled=$(( prog / 100 )); frac=$(( prog % 100 ))
     while [ "$i" -lt "$filled" ]; do
+      # Always green: one solid brand-green fill, no gradient sweep.
       case "$SHIM_DEPTH" in
-        256) fillcol="${SHIM_ESC}[38;5;$(( 114 + i * 43 / (cells - 1) ))m" ;;
-        24)  pc=$(( i * 100 / (cells - 1) ))
-             fillcol="${SHIM_ESC}[38;2;$(( 104 + 86 * pc / 100 ));$(( 232 + 18 * pc / 100 ));$(( 150 + 55 * pc / 100 ))m" ;;
+        256) fillcol="${SHIM_ESC}[38;5;114m" ;;
+        24)  fillcol="${SHIM_ESC}[38;2;104;232;150m" ;;
         *)   fillcol="" ;;
       esac
       bar="${bar}${fillcol}█"
@@ -587,9 +587,8 @@ shim_fetch_progress() {
         5) hc='▋' ;; 6) hc='▊' ;; 7) hc='▉' ;; *) hc="" ;;
       esac
       case "$SHIM_DEPTH" in
-        256) bar="${bar}${SHIM_ESC}[38;5;$(( 114 + filled * 43 / (cells - 1) ))m${hc}" ;;
-        24)  pc=$(( filled * 100 / (cells - 1) ))
-             bar="${bar}${SHIM_ESC}[38;2;$(( 104 + 86 * pc / 100 ));$(( 232 + 18 * pc / 100 ));$(( 150 + 55 * pc / 100 ))m${hc}" ;;
+        256) bar="${bar}${SHIM_ESC}[38;5;114m${hc}" ;;
+        24)  bar="${bar}${SHIM_ESC}[38;2;104;232;150m${hc}" ;;
         *)   bar="${bar}${hc}" ;;
       esac
       i=$(( filled + 1 ))
@@ -681,9 +680,8 @@ shim_fetch_done() {
     shim_fmt_bytes "$SHIM_FETCH_TOTAL"; tottext="$SHIM_FMT"
     while [ "$i" -lt "$cells" ]; do
       case "$SHIM_DEPTH" in
-        256) f="${SHIM_ESC}[38;5;$(( 114 + i * 43 / (cells - 1) ))m" ;;
-        24)  fc=$(( i * 100 / (cells - 1) ))
-             f="${SHIM_ESC}[38;2;$(( 104 + 86 * fc / 100 ));$(( 232 + 18 * fc / 100 ));$(( 150 + 55 * fc / 100 ))m" ;;
+        256) f="${SHIM_ESC}[38;5;114m" ;;
+        24)  f="${SHIM_ESC}[38;2;104;232;150m" ;;
         *)   f="" ;;
       esac
       bar="${bar}${f}█"

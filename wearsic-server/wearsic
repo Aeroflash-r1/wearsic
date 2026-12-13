@@ -1083,9 +1083,8 @@ shim_fetch_done() {
     shim_fmt_bytes "$SHIM_FETCH_TOTAL"; tottext="$SHIM_FMT"
     while [ "$i" -lt "$cells" ]; do
       case "$SHIM_DEPTH" in
-        256) f="${SHIM_ESC}[38;5;$(( 114 + i * 43 / (cells - 1) ))m" ;;
-        24)  fc=$(( i * 100 / (cells - 1) ))
-             f="${SHIM_ESC}[38;2;$(( 104 + 86 * fc / 100 ));$(( 232 + 18 * fc / 100 ));$(( 150 + 55 * fc / 100 ))m" ;;
+        256) f="${SHIM_ESC}[38;5;114m" ;;
+        24)  f="${SHIM_ESC}[38;2;104;232;150m" ;;
         *)   f="" ;;
       esac
       bar="${bar}${f}█"

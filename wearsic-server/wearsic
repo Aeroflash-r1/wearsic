@@ -466,7 +466,7 @@ spinner_start() {
   # Low-RAM tier: a static line instead of a background animation loop.
   if [ "$TTY_OUT" != "1" ] || ! color_on || [ "$CLI_TIER" = "low" ]; then note "$1…"; return 0; fi
   printf '  '
-  ( while :; do for f in $'\033[38;5;255m⠋' $'\033[38;5;158m⠙' $'\033[38;5;120m⠹' $'\033[38;5;114m⠸' $'\033[38;5;114m⠼' $'\033[38;5;120m⠴' $'\033[38;5;158m⠦' $'\033[38;5;255m⠧' $'\033[38;5;158m⠇' $'\033[38;5;120m⠏'; do printf '\b%s\033[0m' "$f"; sleep 0.09; done; done ) &
+  ( while :; do for f in $'\033[38;5;120m⠋' $'\033[38;5;114m⠙' $'\033[38;5;120m⠹' $'\033[38;5;114m⠸' $'\033[38;5;120m⠼' $'\033[38;5;114m⠴' $'\033[38;5;120m⠦' $'\033[38;5;114m⠧' $'\033[38;5;120m⠇' $'\033[38;5;114m⠏'; do printf '\b%s\033[0m' "$f"; sleep 0.09; done; done ) &
   SPIN_PID=$!
   SPIN_ACTIVE=1
 }
@@ -971,10 +971,10 @@ shim_fetch_progress() {
     [ "$prog" -gt $(( cells * 100 )) ] && prog=$(( cells * 100 ))
     filled=$(( prog / 100 )); frac=$(( prog % 100 ))
     while [ "$i" -lt "$filled" ]; do
+      # Always green: one solid brand-green fill, no gradient sweep.
       case "$SHIM_DEPTH" in
-        256) fillcol="${SHIM_ESC}[38;5;$(( 114 + i * 43 / (cells - 1) ))m" ;;
-        24)  pc=$(( i * 100 / (cells - 1) ))
-             fillcol="${SHIM_ESC}[38;2;$(( 104 + 86 * pc / 100 ));$(( 232 + 18 * pc / 100 ));$(( 150 + 55 * pc / 100 ))m" ;;
+        256) fillcol="${SHIM_ESC}[38;5;114m" ;;
+        24)  fillcol="${SHIM_ESC}[38;2;104;232;150m" ;;
         *)   fillcol="" ;;
       esac
       bar="${bar}${fillcol}█"
@@ -990,9 +990,8 @@ shim_fetch_progress() {
         5) hc='▋' ;; 6) hc='▊' ;; 7) hc='▉' ;; *) hc="" ;;
       esac
       case "$SHIM_DEPTH" in
-        256) bar="${bar}${SHIM_ESC}[38;5;$(( 114 + filled * 43 / (cells - 1) ))m${hc}" ;;
-        24)  pc=$(( filled * 100 / (cells - 1) ))
-             bar="${bar}${SHIM_ESC}[38;2;$(( 104 + 86 * pc / 100 ));$(( 232 + 18 * pc / 100 ));$(( 150 + 55 * pc / 100 ))m${hc}" ;;
+        256) bar="${bar}${SHIM_ESC}[38;5;114m${hc}" ;;
+        24)  bar="${bar}${SHIM_ESC}[38;2;104;232;150m${hc}" ;;
         *)   bar="${bar}${hc}" ;;
       esac
       i=$(( filled + 1 ))
@@ -1994,6 +1993,10 @@ server_url() {
 }
 
 show_pairing() {
+  # Default: the key is masked (routine start/status output must not spray
+  # the credential into scrollback). `show_pairing reveal` — used by
+  # `wearsic url` and the end of first setup, where showing it is the point.
+  local reveal="${1:-}"
   local key url; key="$(api_key)"; url="$(server_url)"
   box_begin "connect your watch" cyan
   box_line ""
@@ -2004,14 +2007,32 @@ show_pairing() {
     box_line "      ${C_CYA}${url}${C_RESET}"
   else
     box_line "      ${C_WARN}couldn't detect this phone's IP${C_RESET}"
-    box_line "      ${C_DIM}Wi-Fi may still be on — Android hides the interface.${C_RESET}"
-    box_line "      ${C_DIM}read it in Settings → Wi-Fi, then save it:${C_RESET}"
-    box_line "      ${C_ACC}wearsic ip 192.168.x.y${C_RESET}"
+    # Android hides interfaces from apps, so detection can legitimately
+    # come up empty while Wi-Fi is fine. Ask once, right here, instead of
+    # failing setup: a typed address is saved exactly like `wearsic ip`.
+    local entered=""
+    if [ -t 0 ]; then
+      printf '      Wi-Fi IP of this phone (Settings → Wi-Fi, blank to skip): ' >&2
+      read -r entered || entered=""
+      entered="$(printf '%s' "$entered" | tr -d '[:space:]')"
+    fi
+    if printf '%s' "$entered" | grep -qE '^([0-9]{1,3}\.){3}[0-9]{1,3}$'; then
+      write_env_value WEARSIC_LAN_IP "$entered" 2>/dev/null || true
+      export WEARSIC_LAN_IP="$entered"
+      url="$(server_url)"
+      box_line "      ${C_CYA}${url}${C_RESET}"
+    else
+      box_line "      ${C_DIM}Wi-Fi may still be on — Android hides the interface.${C_RESET}"
+      box_line "      ${C_DIM}read it in Settings → Wi-Fi, then save it:${C_RESET}"
+      box_line "      ${C_ACC}wearsic ip 192.168.x.y${C_RESET}"
+    fi
   fi
   box_line ""
   box_line "   ${C_ACC}2${C_RESET}  ${C_DIM}key${C_RESET}"
-  if [ -n "$key" ]; then
+  if [ -n "$key" ] && [ "$reveal" = "reveal" ]; then
     box_line "      ${C_ACC}${key}${C_RESET}"
+  elif [ -n "$key" ]; then
+    box_line "      ${C_DIM}set — run wearsic url to display${C_RESET}"
   else
     box_line "      ${C_WARN}not set — anyone on your network can use this server${C_RESET}"
   fi
@@ -2242,7 +2263,7 @@ cmd_health() {
   box_end
 }
 
-cmd_url() { installed; brand "url"; show_pairing; }
+cmd_url() { installed; brand "url"; show_pairing reveal; }
 
 # `wearsic cache [status|clear [name]]`  in-memory metadata cache sizes,
 # or flush them (one named cache, or all). Sizes only — the server never
@@ -5661,6 +5682,15 @@ cf_start() {
     shim_wait "Cloudflare  still waiting for the tunnel…" 180 cf_state_settled "Cloudflare  waiting for the tunnel…"
     st="$(cf_state_get status || true)"
   fi
+  if [ "$st" != "live" ] && [ "$(cf_state_get status || true)" != "error" ]; then
+    # Still progressing (no terminal error): first-time tunnel minting +
+    # Worker propagation on a slow link can exceed even two windows. One
+    # longer final wait with the supervisor beats failing to a retype;
+    # cf_state_settled still returns early on a hard error state.
+    say "Still starting — first-time tunnel creation can take several minutes…"
+    shim_wait "Cloudflare  still waiting for the tunnel…" 300 cf_state_settled "Cloudflare  waiting for the tunnel…"
+    st="$(cf_state_get status || true)"
+  fi
   if [ "$st" != "live" ]; then
     err="$(cf_state_get last_error || true)"
     say ""
@@ -5694,16 +5724,17 @@ cf_start() {
     return 0
   fi
   say ""
-  local verified=0
-  if cf_verify "$perm"; then
-    verified=1
-  else
+  local verified=0 attempt
+  for attempt in 1 2 3; do
+    if cf_verify "$perm"; then
+      verified=1
+      break
+    fi
     # A freshly deployed Worker route can take a few seconds to propagate;
     # the old behavior was to fail here and succeed when the user retyped.
-    say "Verification failed once — retrying in a few seconds (fresh Worker route)…"
-    sleep 5
-    cf_verify "$perm" && verified=1
-  fi
+    [ "$attempt" -lt 3 ] && say "Verification failed — retrying in a few seconds (fresh Worker route)…"
+    [ "$attempt" -lt 3 ] && sleep 5
+  done
   if [ "$verified" = 1 ]; then
     say ""
     cf_watch_box "$perm"
@@ -6311,11 +6342,7 @@ EOF
   local timeout i
   timeout="${WEARSIC_UPDATE_TIMEOUT:-60}"
   shim_stage_begin "Start" "the updated server"
-  if [ "$was_running" = "1" ]; then
-    shim_stage_status "starting the updated server"
-  else
-    shim_stage_status "the server was stopped — starting it briefly to validate the update"
-  fi
+  shim_stage_status "starting the updated server"
   cmd_start >/dev/null 2>&1 || true
   shim_wait "Start  waiting for the updated server" "$timeout" "health_ok" || true
 
@@ -6330,7 +6357,8 @@ EOF
     box_line "   ${C_DIM}on its next request.${C_RESET}"
     box_line ""
     box_end
-    [ "$was_running" = "1" ] || { cmd_stop >/dev/null 2>&1; say "Server stopped again (it was not running before the update)."; }
+    # Left running on purpose: an update ends with the new engine serving,
+    # never with the user having to start it again by hand.
     return 0
   fi
 
@@ -6481,6 +6509,41 @@ mdns_addr_for() {
   command -v mdns_python_addr_for >/dev/null 2>&1 && mdns_python_addr_for "$kind"
 }
 
+# Scan ONE known host for a live wireless-adb port (prints the port or
+# nothing). The remembered ip:port goes stale whenever the watch reboots
+# or wireless debugging is toggled, and watches that never advertise mDNS
+# (Samsung) then have no rediscovery path at all — but the watch's HOST
+# usually survives, and its new ephemeral port is findable by scanning
+# that host. Needs python3 (threaded probes); silently skipped without it.
+scan_adb_port_for_host() {
+  local host="$1" py
+  py="$(command -v python3 2>/dev/null)" || return 1
+  [ -n "$py" ] || return 1
+  [ -n "$host" ] || return 1
+  "$py" - "$host" <<'PYEOF'
+import socket, sys
+from concurrent.futures import ThreadPoolExecutor
+host = sys.argv[1]
+def probe(p):
+    s = socket.socket()
+    s.settimeout(0.12)
+    try:
+        s.connect((host, p))
+        s.close()
+        return p
+    except Exception:
+        return None
+ex = ThreadPoolExecutor(max_workers=256)
+try:
+    for r in ex.map(probe, range(20000, 60001)):
+        if r:
+            print(r)
+            break
+finally:
+    ex.shutdown(wait=False, cancel_futures=True)
+PYEOF
+}
+
 # Polls mDNS until the service appears (discovery is asynchronous: the first
 # `adb mdns services` right after enabling wireless debugging is usually
 # empty, which made `wearsic connect` claim nothing was found).
@@ -6524,6 +6587,24 @@ watch_connect_quiet() {
     # toggled off for a moment, comes back on the SAME port. Deleting it
     # here left the next run with no address at all on adb builds
     # without mDNS (Termux), where nothing could rediscover it.
+    # Stale PORT on the same host (reboot/toggle): rescan the host for
+    # its current wireless-adb port before falling back to mDNS waits.
+    if [ -n "$addr" ] && type scan_adb_port_for_host >/dev/null 2>&1; then
+      local host_part scanned_port scanned_addr
+      host_part="${addr%%:*}"
+      scanned_port="$(scan_adb_port_for_host "$host_part" 2>/dev/null || true)"
+      if [ -n "$scanned_port" ]; then
+        scanned_addr="$host_part:$scanned_port"
+        if adb connect "$scanned_addr" >/dev/null 2>&1; then
+          sleep 1
+          if adb devices 2>/dev/null | awk 'NR > 1 && $2 == "device" { found=1 } END { exit !found }'; then
+            mkdir -p "$(dirname "$last_file")" 2>/dev/null || true
+            printf '%s\n' "$scanned_addr" > "$last_file" 2>/dev/null || true
+            return 0
+          fi
+        fi
+      fi
+    fi
   fi
 
   # 1. A usable connect service: fast path when the watch is already paired.
@@ -6647,6 +6728,32 @@ cmd_connect() {
     ok "connected: $(printf '%s' "$devices" | tr '\n' ' ')"
     say "Now you can:  wearsic sideload   or   wearsic pair"
     return 0
+  fi
+
+  # Last resort before the printed guide: the watch shows its current
+  # address on the Wireless debugging screen — accept it by hand instead
+  # of dying on stale discovery (the common Samsung/no-mDNS dead end).
+  if [ -t 0 ]; then
+    local manual=""
+    printf 'Watch address shown on the watch (ip:port, blank to skip): ' >&2
+    read -r manual || manual=""
+    manual="$(printf '%s' "$manual" | tr -d '[:space:]')"
+    case "$manual" in
+      *:*) ;;
+      '') ;;
+      *) manual="$manual:5555" ;;
+    esac
+    if [ -n "$manual" ] && adb connect "$manual" >/dev/null 2>&1; then
+      sleep 1
+      if adb devices 2>/dev/null | awk 'NR > 1 && $2 == "device" { found=1 } END { exit !found }'; then
+        mkdir -p "$(dirname "$ADB_LAST_FILE")" 2>/dev/null || true
+        printf '%s\n' "$manual" > "$ADB_LAST_FILE" 2>/dev/null || true
+        ok "connected: $manual"
+        say "Now you can:  wearsic sideload   or   wearsic pair"
+        return 0
+      fi
+    fi
+    [ -n "$manual" ] && err "could not connect to $manual"
   fi
 
   # Discovery may have found the watch while adb still refused it: that is
@@ -7570,9 +7677,17 @@ cmd_setup() {
   esac
   shim_stage_end ok "$vstate"
 
+  # Slash shortcuts (/status, /connect, …) + ws-* aliases: install them
+  # now so the short forms just work in the next shell — discovering
+  # `wearsic shortcuts` only after setup is too late. Subshell-guarded:
+  # a shortcuts failure must never fail an otherwise-successful setup.
+  if ( cmd_shortcuts >/dev/null 2>&1 ); then
+    say "Shortcuts ready: /status  /connect  /pair  … (open a new shell to use them)"
+  fi
+
   # Ready — the watch values, together.
   say ""
-  show_pairing
+  show_pairing reveal
   if [ "$do_cf" = "1" ]; then
     say ""
     cmd_cloudflare start

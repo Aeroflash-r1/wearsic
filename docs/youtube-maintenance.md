@@ -110,3 +110,30 @@ sideloaded.
   likes/mixes are actually coming back from YouTube.
 - Prefer adding a fixture + test for every parser change; that is what makes
   the next YouTube change a ten-minute fix.
+
+## 6. Capturing real fixtures (`WEARSIC_DUMP_FIXTURES`)
+
+Parser changes are only as good as their fixtures, and hand-written ones go
+stale. The server can capture raw InnerTube responses for you:
+
+```bash
+WEARSIC_DUMP_FIXTURES=1 wearsic restart   # or export it before wearsic start
+```
+
+- **Off by default.** With the flag unset (or anything other than `1`),
+  nothing is written and request paths are untouched.
+- Every real `search`, `browse`, `next` and player response body is written
+  to `WEARSIC_FIXTURE_DIR` (default: `fixtures/raw` in the server's working
+  directory) as `<epochMillis>-<seq>-<endpoint>.json`.
+- Before writing, the body is scrubbed: `Cookie`/`Authorization`/
+  `Set-Cookie` header lines, `SAPISIDHASH` proofs and `SID`/`SAPISID`/
+  `HSID`-family cookie values, and every `visitorData` value are replaced
+  with `<redacted>`. Dump failures are logged and swallowed — capture must
+  never break the request it observes.
+- Workflow: start the server with the flag on, reproduce the parser problem
+  from the watch (search / open artist / play a mix), stop the server, then
+  trim the newest capture down to the renderer under test and add it as a
+  fixture next to a failing test.
+- Even scrubbed, a raw response still contains account-linked metadata
+  (titles, ids, thumbnails). Treat captures as private working material:
+  review before committing any part of one.

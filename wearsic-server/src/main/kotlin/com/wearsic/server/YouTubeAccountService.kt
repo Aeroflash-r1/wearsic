@@ -1,5 +1,6 @@
 package com.wearsic.server
 
+import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.Deferred
 import kotlinx.coroutines.async
 import kotlinx.coroutines.coroutineScope
@@ -844,20 +845,57 @@ class YouTubeAccountService(
     /** Radio/mix queue via the next endpoint (the watched-song radio). */
     private suspend fun radioTracks(playlistId: String, limit: Int): List<YtmTrack> {
         val cookie = YoutubeSession.cookie ?: return emptyList()
-        val body = """{"context":{"client":{"clientName":"WEB_REMIX","clientVersion":"${YTMusicService.clientVersion()}","hl":"en","gl":"US"}},"enablePersistentPlaylistPanel":true,"isAudioOnly":true,"playlistId":"$playlistId"}"""
-        val raw = postOnce(
-            "https://music.youtube.com/youtubei/v1/next?alt=json&key=${YTMusicService.API_KEY}",
-            body, cookie, YoutubeSession.authUser,
-        )
-        return parseRadioTracks(raw, limit)
+        val out = mutableListOf<YtmTrack>()
+        val seen = HashSet<String>()
+        var continuation: String? = null
+        var pages = 0
+        while (out.size < limit && pages < MAX_PAGES) {
+            pages++
+            val context = """{"client":{"clientName":"WEB_REMIX","clientVersion":"${YTMusicService.clientVersion()}","hl":"en","gl":"US"}}"""
+            val body = if (continuation == null) {
+                """{"context":$context,"enablePersistentPlaylistPanel":true,"isAudioOnly":true,"playlistId":"$playlistId"}"""
+            } else {
+                val token = continuation.replace("\\", "\\\\").replace("\"", "\\\"")
+                """{"context":$context,"continuation":"$token"}"""
+            }
+            val url = "https://music.youtube.com/youtubei/v1/next?alt=json&key=${YTMusicService.API_KEY}"
+            val raw = try {
+                postJson?.invoke(url, body, cookie)
+                    ?: postOnce(url, body, cookie, YoutubeSession.authUser)
+            } catch (e: CancellationException) {
+                throw e
+            } catch (e: Exception) {
+                // A failed LATER page must not lose the songs already
+                // collected: the mix returns what it has (typically the
+                // first ~25) instead of failing whole. A first-page
+                // failure still propagates (nothing collected, real error).
+                if (out.isEmpty()) throw e
+                log.warn(
+                    "radio continuation page {} failed after {} songs: {}",
+                    pages, out.size, (e.message ?: e.javaClass.simpleName).take(120),
+                )
+                break
+            }
+            out += parseRadioTracks(raw, limit - out.size, seen)
+            val nextContinuation = runCatching {
+                findContinuationToken(json.parseToJsonElement(raw))
+            }.getOrNull() ?: break
+            // A repeated token would re-fetch the same page until MAX_PAGES.
+            if (nextContinuation == continuation) break
+            continuation = nextContinuation
+        }
+        return out
     }
 
     /** Song rows out of a radio queue (playlistPanelVideoRenderer), pure. */
-    internal fun parseRadioTracks(body: String, limit: Int): List<YtmTrack> {
+    internal fun parseRadioTracks(
+        body: String,
+        limit: Int,
+        seen: MutableSet<String> = HashSet(),
+    ): List<YtmTrack> {
         if (limit <= 0) return emptyList()
         val root = runCatching { json.parseToJsonElement(body) }.getOrNull() ?: return emptyList()
         val out = mutableListOf<YtmTrack>()
-        val seen = HashSet<String>()
         fun walk(element: kotlinx.serialization.json.JsonElement) {
             if (out.size >= limit) return
             when (element) {
@@ -867,10 +905,34 @@ class YouTubeAccountService(
                         val title = row.getObject("title")?.getArray("runs")
                             ?.mapNotNull { it.asObject()?.getString("text") }?.joinToString("")
                             ?.takeIf { it.isNotBlank() }
-                        val artist = row.getObject("longBylineText")?.getArray("runs")
-                            ?.mapNotNull { it.asObject()?.getString("text") }
-                            ?.filter { it.isNotBlank() }?.joinToString(", ")
-                        val duration = row.getObject("lengthText")?.getString("simpleText")
+                        // Byline runs are "Artist • Album • year"-shaped: the
+                        // artist is everything before the first bullet run,
+                        // the album is the MUSIC_PAGE_TYPE_ALBUM run. Joining
+                        // every run leaked " • Album" into the artist name.
+                        val bylineRuns = row.getObject("longBylineText")?.getArray("runs")
+                            ?.mapNotNull { it.asObject() } ?: emptyList()
+                        val artistRuns = bylineRuns.takeWhile {
+                            it.getString("text")?.trim() != "•"
+                        }
+                        val artist = artistRuns.mapNotNull { it.getString("text") }
+                            .joinToString("").trim().takeIf { it.isNotBlank() }
+                        fun browseIdOf(run: JsonObject): String? = run
+                            .getObject("navigationEndpoint")?.getObject("browseEndpoint")
+                            ?.getString("browseId")
+                        val artistId = artistRuns.firstOrNull { browseIdOf(it)?.startsWith("UC") == true }
+                            ?.let { browseIdOf(it) }
+                        val album = bylineRuns.firstOrNull { run ->
+                            run.getObject("navigationEndpoint")?.getObject("browseEndpoint")
+                                ?.getObject("browseEndpointContextSupportedConfigs")
+                                ?.getObject("browseEndpointContextMusicConfig")
+                                ?.getString("pageType") == "MUSIC_PAGE_TYPE_ALBUM"
+                        }?.getString("text")?.takeIf { albumText ->
+                            albumText.isNotBlank() &&
+                                (title == null || albumText.trim().lowercase() != title.trim().lowercase())
+                        }
+                        val duration = (row.getObject("lengthText")?.getString("simpleText")
+                            ?: row.getObject("lengthText")?.getArray("runs")?.firstOrNull()
+                                ?.asObject()?.getString("text"))
                             ?.let { parseDurationToMs(it) }
                         val thumb = row.getObject("thumbnail")?.getArray("thumbnails")
                             ?.mapNotNull { el ->
@@ -889,7 +951,13 @@ class YouTubeAccountService(
                         if (!videoId.isNullOrBlank() && songKey != null &&
                             seen.add(videoId) && seen.add(songKey)
                         ) {
-                            out.add(YtmTrack(videoId, title, artist, duration, thumb))
+                            out.add(
+                                YtmTrack(
+                                    videoId = videoId, title = title, artist = artist,
+                                    durationMs = duration, thumbnailUrl = thumb,
+                                    album = album, artistId = artistId,
+                                ),
+                            )
                         }
                     }
                     for ((key, child) in element.entries) {
@@ -2055,7 +2123,9 @@ class YouTubeAccountService(
         if (resp.statusCode() != 200) {
             throw java.io.IOException("YouTube Music returned HTTP ${resp.statusCode()}")
         }
-        return resp.body()
+        val body = resp.body()
+        FixtureDumper.dump(FixtureDumper.kindFromUrl(url), body)
+        return body
     }
 
     private fun cache(status: AccountStatus) {

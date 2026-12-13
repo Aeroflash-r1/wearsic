@@ -51,18 +51,27 @@ class MetadataSearchOrchestrator(
      * instead of starting ffmpeg at byte 0.
      */
     private val warmTranscode: ((videoId: String, url: String, mimeType: String, contentLength: Long) -> Unit)? = null,
+    /**
+     * Shared prewarm rate limiter (the same instance the `/api/prewarm`
+     * endpoint draws from). The background warm loop acquires one permit
+     * per resolution and stops when the bucket is empty, so warming the
+     * top-5 search rows can never become unbounded upstream work.
+     * Nullable so unit tests run unthrottled.
+     */
+    private val prewarmLimiter: RateLimiter? = null,
 ) {
     companion object {
         private val logger = org.slf4j.LoggerFactory.getLogger("search")
         /**
-         * How many rows are pre-resolved per list. Two, not three, and the
-         * warm is LEAN-ONLY: every extra row used to cost a full InnerTube
-         * round trip (three, before the client fan-out was cut) and could drop
-         * into a ~10s extractor run that the user's tap then queued behind.
-         * Two rows covers "tap the first or second result", which is what
-         * actually happens, for a third of the upstream traffic.
+         * How many rows are pre-resolved per list. Five (the visible
+         * first screen of search results), and the warm stays LEAN-ONLY
+         * and strictly sequential behind the foreground-yield check in
+         * [prefetch]: every extra row costs one InnerTube round trip in
+         * the background, but it can never enter the ~10s extractor or
+         * run while a foreground tap is starting — rows 3–5 resolve
+         * before the user scrolls to them instead of on the tap.
          */
-        private const val PREFETCH_COUNT = 2
+        private const val PREFETCH_COUNT = 5
 
 
         /** Prefix used by the removed iTunes layer; kept for legacy replay. */
@@ -575,6 +584,7 @@ class MetadataSearchOrchestrator(
         prefetchJob = backgroundScope.launch {
             for (track in tracks) {
                 if (!isActive || foregroundPlaybackDemand.get() > 0) break
+                if (prewarmLimiter != null && !prewarmLimiter.tryAcquire("background-prefetch")) break
                 try {
                     // LEAN ONLY. Resolving a row the user never taps must never
                     // spend ~10s inside the extractor: that was the queue a

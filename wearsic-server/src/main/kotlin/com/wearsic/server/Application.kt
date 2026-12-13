@@ -551,8 +551,19 @@ fun main() {
     historyService.start()
     // Persist legacy surrogate -> videoId matches so favorites saved by
     // pre-1.5 builds (old iTunes `it:<id>` ids) still replay after upgrade.
+    // Warm-ups have their OWN bucket: they are cheap for the watch
+    // (a tiny JSON body) but still trigger an extraction, and they
+    // must never consume the playback request's stream permits — a
+    // shared bucket was exactly what throttled real playback when the
+    // old `bytes=0-0` probe existed. One instance shared by the
+    // /api/prewarm endpoint and the background warm loop.
+    val prewarmLimiter = RateLimiter(
+        permitsPerMinute = 240.0,
+        burstCapacity = 60,
+    )
     val searchOrchestrator = MetadataSearchOrchestrator(
         ytmusic, gateway,
+        prewarmLimiter = prewarmLimiter,
         persistentMatches = object : MetadataSearchOrchestrator.MatchPersistence {
             override fun getMatchedVideoId(surrogateId: String): String? =
                 database.getMatchedVideoId(surrogateId)
@@ -620,6 +631,8 @@ fun main() {
             ytmusic = ytmusic,
             accountService = accountService,
             historyService = historyService,
+            prewarmLimiter = prewarmLimiter,
+            dashboardEnabled = System.getenv("WEARSIC_DASHBOARD") == "1",
         )
         // Startup banner once the app is actually live (connectors bound),
         // so the log opens with one readable box instead of scattered lines.
@@ -692,6 +705,8 @@ fun Application.module(
     ytmusic: YTMusicService = YTMusicService(),
     accountService: YouTubeAccountService = YouTubeAccountService(),
     historyService: HistoryTrackingService? = null,
+    prewarmLimiter: RateLimiter = RateLimiter(permitsPerMinute = 240.0, burstCapacity = 60),
+    dashboardEnabled: Boolean = true,
 ) {
     install(ContentNegotiation) {
         // NOTE: encodeDefaults/explicitNulls trimming was tried and REVERTED
@@ -849,6 +864,16 @@ fun Application.module(
         // key (private/open deployment) it stays public. Never cached.
         get("/") {
             call.response.header(HttpHeaders.CacheControl, "no-store")
+            // The web dashboard is opt-in (WEARSIC_DASHBOARD=1): a personal
+            // server should not host a web UI by default. /setup (cookie
+            // paste) and all APIs are unaffected.
+            if (!dashboardEnabled) {
+                call.respond(
+                    HttpStatusCode.NotFound,
+                    ErrorResponse("Dashboard is disabled — set WEARSIC_DASHBOARD=1 and restart to enable"),
+                )
+                return@get
+            }
             if (apiKey != null && !call.hasValidApiKey(apiKey)) {
                 call.respond(HttpStatusCode.Unauthorized, ErrorResponse("Missing or invalid API key"))
                 return@get
@@ -1154,15 +1179,8 @@ fun Application.module(
                 permitsPerMinute = 120.0,
                 burstCapacity = 60,
             )
-            // Warm-ups have their OWN bucket: they are cheap for the watch
-            // (a tiny JSON body) but still trigger an extraction, and they
-            // must never consume the playback request's stream permits — a
-            // shared bucket was exactly what throttled real playback when the
-            // old `bytes=0-0` probe existed.
-            val prewarmLimiter = RateLimiter(
-                permitsPerMinute = 240.0,
-                burstCapacity = 60,
-            )
+            // prewarmLimiter arrives as a module parameter: created in main,
+            // shared with the orchestrator's background warm loop.
             // Extraction-triggering metadata endpoints (search, related, albums,
             // playlist) also hit YouTube and fire CDN prefetches; on an open
             // server they must not be unlimited work. Separate bucket so a
@@ -1366,10 +1384,10 @@ fun Application.module(
                 val offset = call.request.queryParameters["offset"]?.toIntOrNull()?.coerceAtLeast(0) ?: 0
                 val tracks = searchOrchestrator.search(q, limit, offset)
                 // Rapid-retap insurance: a user who taps result 1 then
-                // immediately jumps to result 2/3 should hit a HOT stream
-                // cache, not a cold extraction. Warms top-2 in the background
-                // (lean path, no mutex — cheap).
-                searchOrchestrator.prefetchVideoIds(tracks.take(3).map { it.videoId })
+                // immediately jumps to result 2/3/4/5 should hit a HOT stream
+                // cache, not a cold extraction. Warms top-5 in the background
+                // (lean-only, sequential, yields to a foreground tap).
+                searchOrchestrator.prefetchVideoIds(tracks.take(5).map { it.videoId }, max = 5)
                 // Speculative artist warm: if one artist clearly owns this
                 // page and these very rows linked its channel, fetch that
                 // artist page in the background (yielding to foreground

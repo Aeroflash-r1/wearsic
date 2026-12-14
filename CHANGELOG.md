@@ -3,8 +3,56 @@
 Notable changes, newest first. The format is close to
 [Keep a Changelog](https://keepachangelog.com/).
 
-The current app and server are both **1.0.14** (`app/build.gradle.kts`,
+The current app and server are both **1.0.15** (`app/build.gradle.kts`,
 `ServerVersion.kt`).
+
+## 1.0.15 - 2026-12-14
+
+### Fixed
+
+- Splash-screen freeze on Galaxy Watch: the process-wide media controller
+  was never released and the media service never idle-stopped, so the
+  process lingered connected-and-idle until Samsung's freezer froze it;
+  relaunching then attached to the frozen process, hung ~10s on the splash
+  icon, and auto-closed. The controller now idle-releases when the UI is
+  hidden and nothing is playing, and the service stops on last disconnect.
+- Play button dead after swiping the app from recents: the stop-on-remove
+  clears the player timeline while the UI still shows the previous song;
+  play now restores the saved queue into the empty timeline first (and
+  buffers taps made while disconnected) instead of no-oping.
+- Songs stuck "buffering" forever with a Source error: saved queues replay
+  stream URLs baked in under an older server profile (e.g. a public-IP
+  address) that the LAN cleartext guard refuses. `/api/stream/` requests
+  are now re-pointed at the currently configured server.
+- Artist-page tracks failing with an empty-path file error: the account
+  artist endpoint never attached stream URLs; fixed at the source, plus a
+  playback-side synthesis fallback for already-saved blank rows.
+- Lyrics completely out of sync on some songs: a bunched auto-synced
+  LRCLIB entry (all lines crammed into the first 45s) is now rejected by a
+  plausibility check (span + gap density), the server falls back to a
+  sane search entry, and both server and watch downgrade implausible
+  timings to untimed plain lines instead of wrong karaoke highlighting.
+- Theme colour changing on every open: the dynamic artwork accent now
+  persists and seeds the first frame (no default-colour flash/pop),
+  Player-saved artwork accents are honoured across opens, and picking a
+  fixed colour turns the dynamic override off.
+
+### Added
+
+- Lyrics sync-mode caption ("Synced" / "Untimed lyrics") so timed vs
+  untimed lyrics are tellable at a glance.
+- AI-first lyrics translation on the server when an OpenAI-compatible
+  provider is configured (`WEARSIC_AI_*`): natural, contextual
+  translation per chunk with exact line alignment, falling back to
+  Google/MyMemory MT when AI is unconfigured or fails.
+- `codemagic.yaml` CI workflow (compile and tests as separate steps;
+  signed release only when signing secrets are configured).
+
+### Changed
+
+- Thermal: spatial-audio DSP bulk-copies untouched samples when disabled
+  (no per-sample allocation loop) and rotates gains by recurrence instead
+  of per-sample cos/sin; downloads run one at a time on the watch.
 
 ## 1.0.14 - 2026-12-13
 

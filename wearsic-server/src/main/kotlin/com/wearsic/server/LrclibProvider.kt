@@ -9,6 +9,8 @@ import kotlinx.coroutines.withTimeoutOrNull
 import kotlinx.serialization.json.Json
 import kotlinx.serialization.json.booleanOrNull
 import kotlinx.serialization.json.contentOrNull
+import kotlinx.serialization.json.doubleOrNull
+import kotlinx.serialization.json.jsonArray
 import kotlinx.serialization.json.jsonObject
 import kotlinx.serialization.json.jsonPrimitive
 import java.net.URLEncoder
@@ -66,17 +68,75 @@ class LrclibProvider(
             return LyricsFetchResult.NotAvailable
         }
         val synced = json["syncedLyrics"]?.jsonPrimitive?.contentOrNull
-        if (!synced.isNullOrBlank()) {
-            // Prefer synced; if the LRC fails to parse (provider returned a
-            // nonstandard blob), fall through to the plain text.
-            if (LrcParser.parse(synced).complete) {
-                return LyricsFetchResult.Synced(synced, "lrclib")
-            }
+        val parsed = synced?.takeIf { it.isNotBlank() }?.let { LrcParser.parse(it) }
+        if (parsed != null && parsed.complete && LrcParser.isPlausible(parsed.lines, query.durationMs)) {
+            return LyricsFetchResult.Synced(synced!!, "lrclib")
+        }
+        // The exact-duration entry is missing, unparseable, or implausible
+        // (bad auto-synced entries exist): look for a sane alternative
+        // before giving up on synced display.
+        if (parsed != null || synced.isNullOrBlank()) {
+            searchFallback(query)?.let { return it }
         }
         val plain = json["plainLyrics"]?.jsonPrimitive?.contentOrNull
         if (!plain.isNullOrBlank()) {
             return LyricsFetchResult.Plain(plain, "lrclib")
         }
+        // Last resort: hand the implausible synced text to LyricsService,
+        // which downgrades it to untimed plain lines.
+        if (parsed != null && parsed.complete) {
+            return LyricsFetchResult.Synced(synced!!, "lrclib")
+        }
         return LyricsFetchResult.NotAvailable
+    }
+
+    /**
+     * `/api/search` fallback: among same-title/artist entries, return the
+     * plausible synced candidate closest in duration to the query (else a
+     * plain candidate closest in duration), else null.
+     */
+    private suspend fun searchFallback(query: LyricsQuery): LyricsFetchResult? {
+        val url = buildString {
+            append("https://lrclib.net/api/search?")
+            append("track_name=")
+            append(URLEncoder.encode(query.title, "UTF-8"))
+            append("&artist_name=")
+            append(URLEncoder.encode(query.artist, "UTF-8"))
+        }
+        val resp = try {
+            withTimeoutOrNull(timeoutMs) { client.get(url) }
+        } catch (cancel: CancellationException) {
+            throw cancel
+        } catch (_: Exception) {
+            return null
+        } ?: return null
+        if (resp.status != HttpStatusCode.OK) return null
+        val arr = try {
+            Json.parseToJsonElement(resp.bodyAsText()).jsonArray
+        } catch (_: Exception) {
+            return null
+        }
+        val querySec = query.durationMs / 1000L
+        data class Cand(val durationSec: Long, val synced: String?, val plain: String?)
+        val candidates = arr.mapNotNull { el ->
+            val obj = el.jsonObject
+            if (obj["instrumental"]?.jsonPrimitive?.booleanOrNull == true) return@mapNotNull null
+            val syncedText = obj["syncedLyrics"]?.jsonPrimitive?.contentOrNull?.takeIf { it.isNotBlank() }
+            val plainText = obj["plainLyrics"]?.jsonPrimitive?.contentOrNull?.takeIf { it.isNotBlank() }
+            if (syncedText == null && plainText == null) return@mapNotNull null
+            val durSec = obj["duration"]?.jsonPrimitive?.doubleOrNull?.toLong() ?: querySec
+            Cand(durSec, syncedText, plainText)
+        }.sortedBy { kotlin.math.abs(it.durationSec - querySec) }
+        for (cand in candidates) {
+            val text = cand.synced ?: continue
+            val parsed = LrcParser.parse(text)
+            if (parsed.complete && LrcParser.isPlausible(parsed.lines, query.durationMs)) {
+                return LyricsFetchResult.Synced(text, "lrclib")
+            }
+        }
+        for (cand in candidates) {
+            cand.plain?.let { return LyricsFetchResult.Plain(it, "lrclib") }
+        }
+        return null
     }
 }

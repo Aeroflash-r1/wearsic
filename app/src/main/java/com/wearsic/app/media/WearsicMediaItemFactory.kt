@@ -37,6 +37,24 @@ object WearsicMediaItemFactory {
         )
     }
 
+    /**
+     * The URI to actually open for [track]. Blank mediaUri (tracks from
+     * endpoints/rows that never got a synthesized stream URL — e.g. older
+     * artist-page tracks) would otherwise reach ExoPlayer as an empty
+     * path and die with FileNotFoundException(": open failed: ENOENT").
+     * Synthesize the canonical stream URL from the currently configured
+     * server when possible; local files and resource URIs pass through.
+     */
+    internal fun resolveStreamUri(track: Track): String {
+        if (track.mediaUri.isNotBlank()) return track.mediaUri
+        val base = com.wearsic.app.network.WearsicHttp.serverBaseUrl.trimEnd('/')
+        return if (base.isNotBlank() && track.id.isNotBlank()) {
+            "$base/api/stream/${track.id}"
+        } else {
+            track.mediaUri
+        }
+    }
+
     fun buildMediaItem(track: Track): MediaItem {
         val metadataBuilder = MediaMetadata.Builder()
             .setTitle(track.title)
@@ -49,10 +67,11 @@ object WearsicMediaItemFactory {
             }
         }
 
-        val mediaUri = if (track.mediaUri.startsWith("/")) {
-            Uri.fromFile(java.io.File(track.mediaUri))
+        val resolvedUri = resolveStreamUri(track)
+        val mediaUri = if (resolvedUri.startsWith("/")) {
+            Uri.fromFile(java.io.File(resolvedUri))
         } else {
-            Uri.parse(track.mediaUri)
+            Uri.parse(resolvedUri)
         }
 
         return MediaItem.Builder()

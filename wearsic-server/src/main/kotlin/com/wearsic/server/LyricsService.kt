@@ -50,14 +50,22 @@ class LyricsService(
         when (result) {
             is LyricsFetchResult.Synced -> {
                 val parsed = LrcParser.parse(result.lrc)
-                if (parsed.complete) {
-                    LyricsResponse(
+                when {
+                    !parsed.complete -> LyricsResponse.UNAVAILABLE
+                    // Implausible timings (provider auto-sync gone wrong):
+                    // showing the words untimed beats highlighting lines
+                    // tens of seconds away from the audio.
+                    !LrcParser.isPlausible(parsed.lines, query.durationMs) -> LyricsResponse(
+                        mode = "plain",
+                        source = result.source,
+                        lines = parsed.lines.map { it.copy(timeMs = null) },
+                        plainText = parsed.lines.joinToString("\n") { it.text },
+                    )
+                    else -> LyricsResponse(
                         mode = "synced",
                         source = result.source,
                         lines = parsed.lines,
                     )
-                } else {
-                    LyricsResponse.UNAVAILABLE
                 }
             }
 

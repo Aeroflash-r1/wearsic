@@ -11,6 +11,7 @@ import android.view.KeyEvent
 import androidx.annotation.OptIn
 import androidx.media3.common.AudioAttributes
 import androidx.media3.common.C
+import androidx.media3.common.Player
 import androidx.media3.common.util.UnstableApi
 import androidx.media3.exoplayer.DefaultLoadControl
 import androidx.media3.exoplayer.ExoPlayer
@@ -43,6 +44,51 @@ class WearsicMediaService : MediaSessionService() {
 
     private var crossfadeEngine: WearsicCrossfadeEngine? = null
     private val serviceScope = CoroutineScope(SupervisorJob() + Dispatchers.Main.immediate)
+
+    /**
+     * Idle self-stop: once the last controller disconnects (the UI
+     * controller idle-releases when hidden+paused — see
+     * WearsicPlaybackController.onUiHidden), stop within seconds instead
+     * of lingering as a bound, connected, silent service. A lingering
+     * process is what Samsung's freezer froze into cached-empty state,
+     * after which relaunch attached to the frozen process: splash screen
+     * stuck until the launch timed out and the app auto-closed. The
+     * runnable re-checks at fire time, so a still-connected controller or
+     * active playback always wins over the stop.
+     */
+    private val idleStopHandler = Handler(Looper.getMainLooper())
+    private val idleStopRunnable = Runnable { stopSelfIfIdle() }
+
+    private fun scheduleIdleStop() {
+        idleStopHandler.removeCallbacks(idleStopRunnable)
+        idleStopHandler.postDelayed(idleStopRunnable, IDLE_STOP_DELAY_MS)
+    }
+
+    private fun cancelIdleStop() {
+        idleStopHandler.removeCallbacks(idleStopRunnable)
+    }
+
+    private fun stopSelfIfIdle() {
+        val session = mediaSession ?: return
+        if (session.connectedControllers.isNotEmpty()) return
+        val player = session.player
+        if (player.isPlaying || player.playWhenReady) return
+        if (player.playbackState == Player.STATE_BUFFERING) return
+        StartupDiagnostics.log(this, "media-service-idle-stop")
+        stopSelf()
+    }
+
+    private fun attachIdleStopListener(player: Player) {
+        player.addListener(object : Player.Listener {
+            override fun onPlaybackStateChanged(playbackState: Int) {
+                if (playbackState == Player.STATE_ENDED) scheduleIdleStop()
+            }
+
+            override fun onPlayWhenReadyChanged(playWhenReady: Boolean, reason: Int) {
+                if (playWhenReady) cancelIdleStop()
+            }
+        })
+    }
 
 
     @OptIn(UnstableApi::class)
@@ -101,6 +147,7 @@ class WearsicMediaService : MediaSessionService() {
     private fun buildSession() {
         val attributes = audioAttributes()
         val exoPlayer = buildPlayer(attributes, handleAudioFocus = true)
+        attachIdleStopListener(exoPlayer)
         this.sessionPlayer = exoPlayer
 
         val session = MediaSession.Builder(this, exoPlayer)
@@ -135,7 +182,7 @@ class WearsicMediaService : MediaSessionService() {
     @OptIn(UnstableApi::class)
     private fun ensureStandbyPlayer(): ExoPlayer =
         standbyPlayer ?: buildPlayer(audioAttributes(), handleAudioFocus = false)
-            .also { standbyPlayer = it }
+            .also { attachIdleStopListener(it); standbyPlayer = it }
 
     /**
      * Bluetooth/media buttons use the SAME transport semantics as the UI:
@@ -146,6 +193,22 @@ class WearsicMediaService : MediaSessionService() {
      */
     @OptIn(UnstableApi::class)
     private fun mediaButtonCallback(): MediaSession.Callback = object : MediaSession.Callback {
+        override fun onPostConnect(
+            session: MediaSession,
+            controllerInfo: MediaSession.ControllerInfo,
+        ) {
+            cancelIdleStop()
+            super.onPostConnect(session, controllerInfo)
+        }
+
+        override fun onDisconnected(
+            session: MediaSession,
+            controllerInfo: MediaSession.ControllerInfo,
+        ) {
+            scheduleIdleStop()
+            super.onDisconnected(session, controllerInfo)
+        }
+
         @Suppress("DEPRECATION")
         override fun onMediaButtonEvent(
             session: MediaSession,
@@ -256,6 +319,7 @@ class WearsicMediaService : MediaSessionService() {
     }
 
     override fun onDestroy() {
+        idleStopHandler.removeCallbacksAndMessages(null)
         runCatching {
             (getSystemService(AUDIO_SERVICE) as? AudioManager)
                 ?.unregisterAudioDeviceCallback(audioDeviceCallback)
@@ -289,6 +353,9 @@ class WearsicMediaService : MediaSessionService() {
     }
 
     private companion object {
+        /** Grace between last-controller-disconnect and idle self-stop. */
+        private const val IDLE_STOP_DELAY_MS = 5_000L
+
         /** Outputs that mean "listening privately" (vs. the watch speaker). */
         val HEADPHONE_TYPES: Set<Int> = setOf(
             AudioDeviceInfo.TYPE_BLUETOOTH_A2DP,

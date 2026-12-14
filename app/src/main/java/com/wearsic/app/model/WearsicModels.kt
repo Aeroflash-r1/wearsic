@@ -104,6 +104,40 @@ data class Lyrics(
         }
 }
 
+/**
+ * Sanity gate for synced timings, mirroring the server's LrcParser rule.
+ * Some provider entries are auto-synced garbage (every line bunched into
+ * the first quarter of the track): highlighting from them puts lines
+ * ~20s ahead of the audio ("completely out of sync"). Good entries span
+ * the track with ~2-3s median gaps. Fewer than 8 timed lines can't be
+ * judged and pass.
+ */
+internal fun isPlausibleSyncedLines(lines: List<LyricLine>, durationMs: Long): Boolean {
+    val times = lines.mapNotNull { it.timeMs }.sorted()
+    if (times.size < 8) return true
+    if (durationMs > 0 && times.last() < durationMs * 40 / 100) return false
+    val gaps = times.zipWithNext { a, b -> b - a }
+    val medianGap = gaps.sorted()[gaps.size / 2]
+    val denseFraction = gaps.count { it < 600L }.toDouble() / gaps.size
+    return !(medianGap < 600L && denseFraction > 0.5)
+}
+
+/**
+ * Downgrades implausible synced lyrics to plain (untimed) display: the
+ * words stay readable in order, but nothing karaoke-highlights at wrong
+ * times. Applied to fresh fetches AND cached Room rows (a bad entry
+ * cached by an older build must not resurrect its wrong timings).
+ */
+internal fun Lyrics.withPlausibleSync(durationMs: Long): Lyrics {
+    if (mode != LyricsMode.Synced) return this
+    if (isPlausibleSyncedLines(lines, durationMs)) return this
+    return copy(
+        mode = LyricsMode.Plain,
+        lines = lines.map { it.copy(timeMs = null) },
+        plainText = plainText ?: lines.joinToString("\n") { it.text },
+    )
+}
+
 data class Playlist(
     val id: String = "",
     val name: String = "",

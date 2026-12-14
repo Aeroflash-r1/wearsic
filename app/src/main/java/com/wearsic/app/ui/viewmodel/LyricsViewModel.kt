@@ -9,6 +9,7 @@ import com.wearsic.app.model.LyricsMode
 import com.wearsic.app.model.Track
 import com.wearsic.app.model.displayMessage
 import com.wearsic.app.model.isOfflineFailure
+import com.wearsic.app.model.withPlausibleSync
 import kotlinx.coroutines.Job
 import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.flow.StateFlow
@@ -86,28 +87,33 @@ class LyricsViewModel(application: Application) : AndroidViewModel(application) 
             // cached (an empty cache here always means "not saved yet").
             val cached = lyricsStore.get(track.id)
             if (cached != null) {
+                // Downgrade implausible cached timings too: a bad synced
+                // entry saved by an older build must not keep highlighting
+                // lines tens of seconds away from the audio.
+                val effective = cached.withPlausibleSync(track.durationMs)
                 _state.value = LyricsUiState(
                     trackId = id,
-                    mode = cached.mode,
-                    source = cached.source,
-                    lines = cached.lines,
+                    mode = effective.mode,
+                    source = effective.source,
+                    lines = effective.lines,
                 )
                 return@launch
             }
             musicRepository.fetchLyrics(track)
                 .onSuccess { lyrics ->
+                    val effective = lyrics.withPlausibleSync(track.durationMs)
                     _state.value = LyricsUiState(
                         trackId = id,
-                        mode = lyrics.mode,
-                        source = lyrics.source,
-                        lines = lyrics.lines,
+                        mode = effective.mode,
+                        source = effective.source,
+                        lines = effective.lines,
                     )
                     // "Everywhere" mode additionally caches on open, so a
                     // song the user streams (and once views the lyrics for)
                     // keeps them available offline afterwards.
                     val saveMode = preferencesRepository.lyricsDownloadModeFlow.first()
                     if (saveMode >= com.wearsic.app.data.WearsicPreferencesRepository.LYRICS_MODE_ALWAYS) {
-                        lyricsStore.save(track, lyrics)
+                        lyricsStore.save(track, effective)
                     }
                 }
                 .onFailure { err ->

@@ -51,11 +51,38 @@ class WearsicPlaybackController(
     private val shareListeningFlow: Flow<Boolean>? = null,
 ) {
 
-    private val scope = CoroutineScope(SupervisorJob() + Dispatchers.Main)
+    private var scope = CoroutineScope(SupervisorJob() + Dispatchers.Main)
+
+    /**
+     * Set by [release] and cleared by the next [connect] (which revives the
+     * scope/history feed). Release used to be terminal: the process-wide
+     * controller could never be torn down without also killing every future
+     * use in this process — which is why nothing ever released it, and the
+     * process (with its connected MediaController) lingered forever after
+     * the UI went away, until the OEM freezer froze it in cached-empty
+     * state and relaunch attached the activity to that frozen process:
+     * splash screen forever, then the launch timed out and closed.
+     */
+    @Volatile
+    private var released = false
+
+    /** False between MainActivity.onStop and onStart (see [onUiHidden]). */
+    @Volatile
+    private var uiVisible = true
+    private var idleReleaseJob: Job? = null
+    private var historyFeedJob: Job? = null
     private var controllerFuture: ListenableFuture<MediaController>? = null
     private var mediaController: MediaController? = null
     private var positionUpdateJob: Job? = null
     private var pendingPlay: Pair<List<Track>, Int>? = null
+
+    /**
+     * A play/pause tap that arrived while disconnected (idle-released
+     * controller, or reconnecting). Flushed in connect() right after the
+     * saved-queue restore, before pendingPlay/tile ops. A second tap while
+     * still pending cancels it (double-toggle = no intent).
+     */
+    private var pendingTogglePlay = false
 
     /**
      * Queue appends that arrived while the session was reconnecting with a
@@ -133,6 +160,16 @@ class WearsicPlaybackController(
 
         /** Buffer cap for tile taps that arrive while still connecting. */
         private const val MAX_PENDING_TILE_OPS = 4
+
+        /**
+         * How long the UI may stay hidden with nothing playing before the
+         * controller releases itself (and the media service then stops on
+         * last-controller-disconnect). Long enough that a screen-off pause,
+         * a notification-peek, or a quick app switch never trips it; short
+         * enough that the process is gone before the OEM freezer can grab
+         * the still-connected idle process and poison the next launch.
+         */
+        private const val IDLE_RELEASE_DELAY_MS = 20_000L
     }
 
     /**
@@ -141,7 +178,7 @@ class WearsicPlaybackController(
      * definitively failed to connect / was released (false). Storage code uses
      * this to know when playback state is trustworthy before touching files.
      */
-    private val initialConnectionKnown = CompletableDeferred<Boolean>()
+    private var initialConnectionKnown = CompletableDeferred<Boolean>()
     private var connectionWatchdogJob: Job? = null
 
     /**
@@ -238,6 +275,13 @@ class WearsicPlaybackController(
             }
         }
 
+        override fun onPlayWhenReadyChanged(playWhenReady: Boolean, reason: Int) {
+            // Paused (incl. via BT disconnect / media button) while the UI is
+            // hidden: re-arm the idle-release check so this process cannot
+            // linger connected-and-idle until the OEM freezer freezes it.
+            if (!playWhenReady && !uiVisible) scheduleIdleReleaseCheck()
+        }
+
         override fun onIsPlayingChanged(isPlaying: Boolean) {
             if (isPlaying) {
                 startPositionTracker()
@@ -294,6 +338,7 @@ class WearsicPlaybackController(
          * session instead of stranding the player screen forever.
          */
         override fun onDisconnected(controller: MediaController) {
+            if (released) return // intentional teardown: never auto-reconnect
             controller.removeListener(playerListener)
             if (mediaController === controller) {
                 mediaController = null
@@ -343,14 +388,7 @@ class WearsicPlaybackController(
         // history sync silently stopped while music kept playing. The
         // DataStore flow is read directly (no WhileSubscribed StateFlow
         // that resets to false when its last collector leaves).
-        val reporter = listeningHistoryReporter
-        val shareFlow = shareListeningFlow
-        if (reporter != null && shareFlow != null) {
-            scope.launch {
-                combine(_uiState, shareFlow) { state, enabled -> state to enabled }
-                    .collect { (state, enabled) -> reporter.onState(state, enabled) }
-            }
-        }
+        startHistoryFeedIfNeeded()
 
         // Bluetooth/media buttons route through the SAME prev/next logic
         // as the on-screen transport (restart-then-previous double-tap
@@ -369,11 +407,74 @@ class WearsicPlaybackController(
         }
     }
 
+    private fun startHistoryFeedIfNeeded() {
+        if (historyFeedJob?.isActive == true) return
+        val reporter = listeningHistoryReporter ?: return
+        val shareFlow = shareListeningFlow ?: return
+        historyFeedJob = scope.launch {
+            combine(_uiState, shareFlow) { state, enabled -> state to enabled }
+                .collect { (state, enabled) -> reporter.onState(state, enabled) }
+        }
+    }
+
+    /** Undoes [release]: fresh scope/deferred/feed so a released controller
+     *  (idle-released while its process survived) works again on next use —
+     *  tile trampoline cold taps and UI relaunch both come through here. */
+    private fun reviveAfterRelease() {
+        released = false
+        scope = CoroutineScope(SupervisorJob() + Dispatchers.Main)
+        initialConnectionKnown = CompletableDeferred()
+        reconnectAttempts = 0
+        startHistoryFeedIfNeeded()
+    }
+
+    /** True while audio is actually flowing (or wants to be): idle-release
+     *  must never tear down under playing/buffering playback. */
+    fun hasActivePlayback(): Boolean {
+        val controller = mediaController ?: return pendingPlay != null || pendingTogglePlay
+        return controller.isPlaying || controller.playWhenReady
+    }
+
+    /** MainActivity became visible again: cancel any pending idle release. */
+    fun onUiVisible() {
+        uiVisible = true
+        idleReleaseJob?.cancel()
+        idleReleaseJob = null
+    }
+
+    /**
+     * MainActivity left the foreground (home, crown, screen off). If nothing
+     * is playing, release after [IDLE_RELEASE_DELAY_MS] so the process can
+     * die instead of being freezer-frozen while still connected — the
+     * frozen-process relaunch (splash stuck ~10s, then auto-close) seen on
+     * Galaxy Watch. Playing playback is untouched: the check re-reads
+     * [hasActivePlayback] at fire time, and a later pause re-arms it via
+     * the player listener. Tile-only processes (UI never shown, uiVisible
+     * stays true) are never auto-released by this path.
+     */
+    fun onUiHidden() {
+        uiVisible = false
+        scheduleIdleReleaseCheck()
+    }
+
+    private fun scheduleIdleReleaseCheck() {
+        if (released) return
+        idleReleaseJob?.cancel()
+        idleReleaseJob = scope.launch {
+            delay(IDLE_RELEASE_DELAY_MS)
+            if (!uiVisible && !released && !hasActivePlayback()) {
+                StartupDiagnostics.log(context, "controller-idle-release")
+                release()
+            }
+        }
+    }
+
     fun initializeController() {
         connect()
     }
 
     private fun connect() {
+        if (released) reviveAfterRelease()
         if (mediaController != null || controllerFuture != null) return
 
         if (android.os.Build.FINGERPRINT == "robolectric" || android.os.Build.HARDWARE == "robolectric") {
@@ -427,6 +528,13 @@ class WearsicPlaybackController(
                         refreshOutputDevice()
                         restoreSavedQueueIfEmpty(controller)
                         StartupDiagnostics.log(context, "controller-connected")
+                        // Flush a play tap buffered while disconnected,
+                        // before pendingPlay so a deliberate new queue
+                        // (flushed next) still wins if both arrived.
+                        if (pendingTogglePlay) {
+                            pendingTogglePlay = false
+                            togglePlayPause()
+                        }
                         // Flush any play request that arrived while connecting
                         pendingPlay?.let { (tracks, startIndex) ->
                             pendingPlay = null
@@ -1017,10 +1125,42 @@ class WearsicPlaybackController(
     }
 
     fun togglePlayPause() {
-        val controller = mediaController ?: return
+        val controller = mediaController
+        if (controller == null) {
+            // Disconnected/idle-released: buffer the tap and reconnect
+            // (connect() revives a released controller) instead of the old
+            // silent return that made the play button look dead after
+            // swipe-away-from-recents + reopen in the same process.
+            pendingTogglePlay = !pendingTogglePlay
+            connect()
+            return
+        }
         if (controller.isPlaying) {
             controller.pause()
         } else {
+            // Swipe-away-from-recents stops+clears the player timeline
+            // (by design) while the UI still shows the previous song from
+            // saved state. prepare()+play() on that EMPTY timeline is a
+            // silent no-op — restore the saved queue first so play resumes
+            // the song the user sees. restoreSavedQueueIfEmpty only ran at
+            // connect time, which never re-fires while still connected.
+            if (controller.mediaItemCount == 0) {
+                restoreSavedQueueIfEmpty(controller)
+                if (controller.mediaItemCount == 0) {
+                    // No persisted queue (prefs cleared): fall back to the
+                    // in-memory UI playlist so the visible song can play.
+                    val state = _uiState.value
+                    if (state.playlist.isNotEmpty()) {
+                        val index = state.currentTrackIndex.coerceIn(0, state.playlist.lastIndex)
+                        controller.setMediaItems(
+                            WearsicMediaItemFactory.buildMediaItems(state.playlist),
+                            index,
+                            state.currentPositionMs,
+                        )
+                        controller.prepare()
+                    }
+                }
+            }
             if (controller.playbackState == Player.STATE_IDLE || controller.playbackState == Player.STATE_ENDED) {
                 controller.prepare()
             }
@@ -1252,6 +1392,16 @@ class WearsicPlaybackController(
     }
 
     fun release() {
+        if (released) return
+        released = true
+        idleReleaseJob?.cancel()
+        idleReleaseJob = null
+        historyFeedJob?.cancel()
+        historyFeedJob = null
+        connectionWatchdogJob?.cancel()
+        connectionWatchdogJob = null
+        stallWatchdogJob?.cancel()
+        stallWatchdogJob = null
         initialConnectionKnown.complete(false)
         stopPositionTracker()
         // The sleep-timer fade writes straight to the SESSION player's volume,

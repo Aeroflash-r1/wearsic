@@ -170,6 +170,62 @@ class LyricsTranslatorTest {
     }
 
     @Test
+    fun `ai translation is preferred over literal mt when configured`() = runBlocking {
+        val mtCalls = AtomicInteger()
+        val translator = LyricsTranslator(
+            aiTranslate = { lines, _, _ -> lines.map { "NATURAL: $it" } },
+            fetchTranslation = { text, _, target ->
+                mtCalls.incrementAndGet()
+                text.lines().joinToString("\n") { "[$target]$it" }
+            },
+        )
+        assertEquals(
+            listOf("NATURAL: Hello", "NATURAL: World"),
+            translator.translate(listOf("Hello", "World"), "en", "hi"),
+        )
+        assertEquals(0, mtCalls.get(), "MT must not run when the AI pass succeeded")
+    }
+
+    @Test
+    fun `ai wrong line count or failure falls back to mt`() = runBlocking {
+        fun mtFake(calls: AtomicInteger): suspend (String, String, String) -> String = { text, _, target ->
+            calls.incrementAndGet()
+            text.lines().joinToString("\n") { "[$target]$it" }
+        }
+        val badCountCalls = AtomicInteger()
+        val badCount = LyricsTranslator(
+            aiTranslate = { _, _, _ -> listOf("only one") },
+            fetchTranslation = mtFake(badCountCalls),
+        )
+        assertEquals(
+            listOf("[es]One", "[es]Two"),
+            badCount.translate(listOf("One", "Two"), "en", "es"),
+        )
+        assertEquals(1, badCountCalls.get())
+
+        val throwingCalls = AtomicInteger()
+        val throwing = LyricsTranslator(
+            aiTranslate = { _, _, _ -> throw java.io.IOException("ai down") },
+            fetchTranslation = mtFake(throwingCalls),
+        )
+        assertEquals(
+            listOf("[es]One", "[es]Two"),
+            throwing.translate(listOf("One", "Two"), "en", "es"),
+        )
+        assertEquals(1, throwingCalls.get())
+    }
+
+    @Test
+    fun `numbered ai replies parse only on exact count`() {
+        assertEquals(
+            listOf("Uno", "Dos", "Tres"),
+            LyricsTranslator.parseNumberedTranslation("1. Uno\n2) Dos\nsome prose\n3. Tres", 3),
+        )
+        assertEquals(null, LyricsTranslator.parseNumberedTranslation("1. Uno\n2. Dos", 3))
+        assertEquals(null, LyricsTranslator.parseNumberedTranslation("no numbers here", 1))
+    }
+
+    @Test
     fun `google response segments join into the translation`() {
         val body = """[[["Bonjour ","Hello ",null,null,1],["le monde","the world",null,null,1]],null,"en"]"""
         assertEquals("Bonjour le monde", LyricsTranslator.parseGoogleResponse(body))

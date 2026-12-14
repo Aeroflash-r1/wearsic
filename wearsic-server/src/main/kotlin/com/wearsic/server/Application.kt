@@ -699,7 +699,11 @@ fun Application.module(
     appUpdates: AppUpdateService? = null,
     crashReporter: CrashReporter? = null,
     lyricsService: LyricsService = LyricsService(LrclibProvider(HttpClient(CIO))),
-    lyricsTranslator: LyricsTranslator = LyricsTranslator(),
+    // AI-first when WEARSIC_AI_* is configured (natural translation,
+    // SimpMusic-style); pure MT fallback otherwise — see LyricsTranslator.
+    lyricsTranslator: LyricsTranslator = LyricsTranslator(
+        aiTranslate = LyricsTranslator.defaultAiLyricsTranslator(),
+    ),
     loudnessAnalyzer: LoudnessAnalyzer = LoudnessAnalyzer(),
     aiReRankerOverride: AiReRanker? = null,
     ytmusic: YTMusicService = YTMusicService(),

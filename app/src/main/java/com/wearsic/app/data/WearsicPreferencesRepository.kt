@@ -49,6 +49,13 @@ class WearsicPreferencesRepository(private val context: Context) {
         val KEY_DYNAMIC_COLOR = booleanPreferencesKey("dynamic_color_enabled")
         /** User-picked app accent (ARGB int), from the Settings catalog or saved from artwork. */
         val KEY_USER_ACCENT_ARGB = intPreferencesKey("user_accent_argb")
+        /**
+         * Last dynamic artwork accent (ARGB int), persisted on every
+         * successful extraction so a cold open can seed the theme with it
+         * instead of flashing the default colour first and popping to the
+         * artwork colour a beat later ("colour changes on every open").
+         */
+        val KEY_LAST_ARTWORK_ACCENT_ARGB = intPreferencesKey("last_artwork_accent_argb")
         /** User-picked text colour (ARGB int); null keeps the default off-white. */
         val KEY_TEXT_COLOR_ARGB = intPreferencesKey("text_color_argb")
         /** "dark" (default) or "light" — the flagship theme's surface palette. */
@@ -263,6 +270,20 @@ class WearsicPreferencesRepository(private val context: Context) {
         editPreferences { preferences ->
             if (argb == null) preferences.remove(KEY_USER_ACCENT_ARGB)
             else preferences[KEY_USER_ACCENT_ARGB] = argb
+        }
+    }
+
+    /** Last dynamic artwork accent (ARGB) or null if never extracted. */
+    val lastArtworkAccentFlow: Flow<Int?> = context.dataStore.data
+        .catch { emit(emptyPreferences()) }
+        .map { preferences ->
+            preferences[KEY_LAST_ARTWORK_ACCENT_ARGB]
+        }
+
+    suspend fun setLastArtworkAccent(argb: Int?) {
+        editPreferences { preferences ->
+            if (argb == null) preferences.remove(KEY_LAST_ARTWORK_ACCENT_ARGB)
+            else preferences[KEY_LAST_ARTWORK_ACCENT_ARGB] = argb
         }
     }
 

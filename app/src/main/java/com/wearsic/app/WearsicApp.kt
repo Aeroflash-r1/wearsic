@@ -87,5 +87,13 @@ class WearsicApp : Application(), ImageLoaderFactory {
                 com.wearsic.app.util.ServerUrlPolicy.allowPublicHttp = enabled
             }
         }
+        // Keep WearsicHttp's stream-URL rewrite target current so saved
+        // queues recorded against an older server profile replay against
+        // the server configured now (see WearsicHttp.serverBaseUrl).
+        appScope.launch {
+            container.preferencesRepository.serverUrlFlow.collect { url ->
+                com.wearsic.app.network.WearsicHttp.setServerBaseUrl(url)
+            }
+        }
     }
 }

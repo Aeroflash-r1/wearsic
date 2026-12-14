@@ -1,5 +1,7 @@
 package com.wearsic.server
 
+import kotlinx.serialization.Serializable
+import kotlinx.serialization.encodeToString
 import kotlinx.serialization.json.Json
 import kotlinx.serialization.json.jsonArray
 import kotlinx.serialization.json.jsonObject
@@ -33,6 +35,16 @@ import java.time.Duration
  * tests inject.
  */
 class LyricsTranslator(
+    /**
+     * Optional LLM translation (OpenAI-compatible, via the server's
+     * WEARSIC_AI_* config — the same provider the AI re-ranker uses).
+     * Tried per chunk BEFORE the literal MT providers: an LLM given the
+     * whole chunk translates meaning/idiom/slang naturally, where
+     * Google/MyMemory translate word-for-word ("direct translation").
+     * Null result, wrong line count, or any failure falls through to MT
+     * exactly as before, so AI is pure enhancement, never a dependency.
+     */
+    private val aiTranslate: (suspend (lines: List<String>, sourceLang: String, targetLang: String) -> List<String>?)? = null,
     private val fetchTranslation: suspend (text: String, sourceLang: String, targetLang: String) -> String =
         { text, source, target ->
             try {
@@ -110,6 +122,21 @@ class LyricsTranslator(
         // "already English" state instead.
         if (source == "auto" && target == "en" && looksLikeEnglish(chunk.joinToString("\n"))) {
             return chunk
+        }
+        // AI first (when configured): whole-chunk natural translation.
+        // Wrong line count / blanks / any failure -> literal MT below.
+        aiTranslate?.let { ai ->
+            val result = try {
+                ai(chunk, source, target)
+            } catch (e: kotlinx.coroutines.CancellationException) {
+                throw e
+            } catch (e: Exception) {
+                log.warn("AI lyrics translation failed ({} -> {}): {}", source, target, e.message)
+                null
+            }
+            if (result != null && result.size == chunk.size && result.all { it.isNotBlank() }) {
+                return result.map { it.trim() }
+            }
         }
         val joined = chunk.joinToString("\n")
         val translated = try {
@@ -302,5 +329,141 @@ class LyricsTranslator(
             if (translated.contains("MYMEMORY WARNING", ignoreCase = true)) return null
             return translated
         }
+
+        /**
+         * Builds the LLM lyrics translator over any OpenAI-compatible
+         * chat-completions endpoint (same safety rule as the re-ranker:
+         * https anywhere, http only to loopback). The prompt asks for
+         * natural, idiomatic, meaning-first translation of the whole
+         * chunk with exact numbered-line correspondence — the opposite
+         * of MT's word-for-word output. Any provider failure returns
+         * null and the caller falls back to MT.
+         */
+        internal fun createAiLyricsTranslator(
+            apiKey: String,
+            baseUrl: String,
+            model: String,
+            timeoutMs: Long = 15_000L,
+        ): suspend (List<String>, String, String) -> List<String>? {
+            require(isAllowedAiBaseUrl(baseUrl)) { "AI base URL not allowed for lyrics translation" }
+            val chatUrl = "${baseUrl.trim().trimEnd('/')}/chat/completions"
+            val aiJson = Json { ignoreUnknownKeys = true }
+            return { lines, source, target ->
+                val targetName = languageDisplayName(target)
+                val sourceName = if (source == "auto") {
+                    "the original language (detect it from the text)"
+                } else {
+                    languageDisplayName(source)
+                }
+                val system = "You are an expert song-lyrics translator. Translate each numbered " +
+                    "line into natural, idiomatic $targetName that conveys the meaning, emotion " +
+                    "and slang — never word-for-word literal. Keep proper names, places, brands " +
+                    "and numbers unchanged. Reply with ONLY the translated lines in the same " +
+                    "numbered format, exactly ${lines.size} line(s), no explanations."
+                val user = buildString {
+                    append("Translate these $sourceName lyrics into $targetName:\n")
+                    lines.forEachIndexed { i, line -> append("${i + 1}. $line\n") }
+                }
+                val req = AiChatRequest(
+                    model = model,
+                    temperature = 0.3,
+                    max_tokens = 1024,
+                    messages = listOf(
+                        AiChatMessage("system", system),
+                        AiChatMessage("user", user),
+                    ),
+                )
+                val httpReq = HttpRequest.newBuilder(URI.create(chatUrl))
+                    .timeout(Duration.ofMillis(timeoutMs))
+                    .header("Content-Type", "application/json")
+                    .header("Authorization", "Bearer $apiKey")
+                    .POST(HttpRequest.BodyPublishers.ofString(aiJson.encodeToString(req)))
+                    .build()
+                val resp = http.send(httpReq, HttpResponse.BodyHandlers.ofString())
+                if (resp.statusCode() != 200) {
+                    null
+                } else {
+                    val content = aiJson.decodeFromString<AiChatResponse>(resp.body())
+                        .choices.firstOrNull()?.message?.content
+                    if (content == null) null else parseNumberedTranslation(content, lines.size)
+                }
+            }
+        }
+
+        /**
+         * The server's configured AI translator, or null when no
+         * WEARSIC_AI_API_KEY is set (the common case: pure MT, unchanged
+         * behaviour). Same env the AI re-ranker reads.
+         */
+        internal fun defaultAiLyricsTranslator(): (suspend (List<String>, String, String) -> List<String>?)? {
+            val apiKey = System.getenv("WEARSIC_AI_API_KEY")?.takeIf { it.isNotBlank() } ?: return null
+            val baseUrl = System.getenv("WEARSIC_AI_BASE_URL") ?: "https://api.openai.com/v1"
+            if (!isAllowedAiBaseUrl(baseUrl)) return null
+            val model = System.getenv("WEARSIC_AI_MODEL") ?: "gpt-4o-mini"
+            return createAiLyricsTranslator(apiKey, baseUrl, model)
+        }
+
+        private val NumberedLineRegex = Regex("""(?m)^\s*(?:\d{1,3})[.)]\s*(.+)$""")
+
+        /** Numbered-list model reply → lines, only on exact count match. */
+        internal fun parseNumberedTranslation(content: String, expectedCount: Int): List<String>? {
+            val found = NumberedLineRegex.findAll(content)
+                .mapNotNull { it.groups[1]?.value?.trim()?.takeIf { s -> s.isNotEmpty() } }
+                .toList()
+            return found.takeIf { it.size == expectedCount }
+        }
+
+        internal fun languageDisplayName(code: String): String =
+            when (code.lowercase().substringBefore('-')) {
+                "en" -> "English"
+                "hi" -> "Hindi"
+                "pa" -> "Punjabi"
+                "gu" -> "Gujarati"
+                "bn" -> "Bengali"
+                "ta" -> "Tamil"
+                "te" -> "Telugu"
+                "kn" -> "Kannada"
+                "ml" -> "Malayalam"
+                "mr" -> "Marathi"
+                "ur" -> "Urdu"
+                "ne" -> "Nepali"
+                "si" -> "Sinhala"
+                "es" -> "Spanish"
+                "fr" -> "French"
+                "de" -> "German"
+                "it" -> "Italian"
+                "pt" -> "Portuguese"
+                "ru" -> "Russian"
+                "ja" -> "Japanese"
+                "ko" -> "Korean"
+                "zh" -> "Chinese"
+                "ar" -> "Arabic"
+                "fa" -> "Persian"
+                "tr" -> "Turkish"
+                "id" -> "Indonesian"
+                "ms" -> "Malay"
+                "th" -> "Thai"
+                "vi" -> "Vietnamese"
+                "he" -> "Hebrew"
+                "uk" -> "Ukrainian"
+                else -> code.uppercase()
+            }
     }
 }
+
+@Serializable
+private data class AiChatMessage(val role: String, val content: String)
+
+@Serializable
+private data class AiChatRequest(
+    val model: String,
+    val temperature: Double = 0.3,
+    val max_tokens: Int = 1024,
+    val messages: List<AiChatMessage>,
+)
+
+@Serializable
+private data class AiChatChoice(val message: AiChatMessage)
+
+@Serializable
+private data class AiChatResponse(val choices: List<AiChatChoice> = emptyList())

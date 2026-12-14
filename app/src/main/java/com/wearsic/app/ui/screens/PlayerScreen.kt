@@ -224,6 +224,13 @@ fun PlayerScreen(
      * feature). When null the palette stays internal to the player.
      */
     onArtworkColor: ((ArtworkColors) -> Unit)? = null,
+    /**
+     * Shell palette at entry (seeded from the persisted last artwork
+     * accent): the per-track extraction starts from here instead of the
+     * default, so entering the Player never flashes the default theme
+     * colours before the track's own extraction lands.
+     */
+    initialArtworkColors: ArtworkColors = ArtworkColors.Default,
     /** Drag the disc along the ring to scrub to a position (ms). */
     onSeekTo: (Long) -> Unit = {},
     /** Hook to save the current artwork accent as the app colour. */
@@ -252,7 +259,7 @@ fun PlayerScreen(
     val hasTrack = track.id.isNotBlank()
     val haptic = LocalHapticFeedback.current
 
-    var artworkColors by remember(track.artworkUrl) { mutableStateOf(ArtworkColors.Default) }
+    var artworkColors by remember(track.artworkUrl) { mutableStateOf(initialArtworkColors) }
     val scope = rememberCoroutineScope()
 
     val progressTarget = if (playbackState.durationMs > 0L) {
@@ -1192,6 +1199,31 @@ internal fun LyricsFullscreen(
                         modifier = Modifier.size(16.dp),
                     )
                 }
+            }
+
+            // Sync-mode caption: synced lyrics highlight the singing line,
+            // plain lyrics never move — this tiny label is how the wearer
+            // tells timed from untimed without guessing (muted, same type
+            // family as the rest of the chrome, zero layout drama: the
+            // body below measures its own top at runtime).
+            val syncCaption = when {
+                lyricsState.isLoading || lyricsState.errorMessage != null -> null
+                synced -> "Synced"
+                lyricsState.mode == LyricsMode.Plain -> "Untimed lyrics"
+                else -> null
+            }
+            if (syncCaption != null) {
+                Text(
+                    text = syncCaption,
+                    color = Color.White.copy(alpha = 0.45f),
+                    fontFamily = WearsicBodyFont,
+                    fontSize = 9.sp,
+                    lineHeight = 12.sp,
+                    textAlign = TextAlign.Center,
+                    modifier = Modifier
+                        .fillMaxWidth()
+                        .padding(top = 2.dp),
+                )
             }
 
             // The lyrics body — a BoxWithConstraints so spacer sizing and

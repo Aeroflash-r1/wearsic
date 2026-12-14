@@ -65,6 +65,22 @@ class LyricsServiceTest {
     }
 
     @Test
+    fun `implausible synced timings downgrade to plain lines`() = runBlocking {
+        // Bunched auto-sync: 20 lines inside the first 24s of a 170s track.
+        val lrc = (0 until 20).joinToString("\n") { i ->
+            val t = 17_780L + i * 320L
+            "[%02d:%05.2f]line $i".format(t / 60_000L, (t % 60_000L) / 1000.0)
+        }
+        val provider = FakeProvider(LyricsFetchResult.Synced(lrc, "lrclib"))
+        val resp = LyricsService(provider).lyrics(query().copy(durationMs = 170_000L))
+        assertEquals("plain", resp.mode)
+        assertEquals(20, resp.lines.size)
+        assertTrue(resp.lines.all { it.timeMs == null })
+        assertEquals("line 0", resp.lines[0].text)
+        assertTrue(resp.plainText.orEmpty().contains("line 19"))
+    }
+
+    @Test
     fun `unavailable is returned when the provider says so`() = runBlocking {
         val provider = FakeProvider(LyricsFetchResult.NotAvailable)
         val resp = LyricsService(provider).lyrics(query())

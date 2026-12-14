@@ -8,8 +8,10 @@ import java.net.ConnectException
 import java.net.SocketException
 import java.util.concurrent.TimeUnit
 import okhttp3.Cache
+import okhttp3.HttpUrl.Companion.toHttpUrlOrNull
 import okhttp3.Interceptor
 import okhttp3.OkHttpClient
+import okhttp3.Request
 import okhttp3.Response
 
 /**
@@ -50,6 +52,48 @@ object WearsicHttp {
         if (key == apiKey) return
         apiKey = key
         runCatching { client.cache?.evictAll() }
+    }
+
+    /**
+     * The currently configured server base URL (scheme://host:port), driven
+     * process-wide from the preferences flow in WearsicApp. Used to repair
+     * STALE stream URLs: saved-queue tracks persist the full stream URL
+     * baked in at fetch time, so a queue saved while a remote/public-IP
+     * profile was active still points at that old host after the user is
+     * back on the LAN profile — playback then dies on the cleartext guard
+     * (http:// to a public IP) even though the correct server is configured.
+     * [rewriteStaleStreamUrl] re-points those requests at the live server.
+     */
+    @Volatile
+    var serverBaseUrl: String = ""
+        private set
+
+    fun setServerBaseUrl(url: String) {
+        serverBaseUrl = url.trim().trimEnd('/')
+    }
+
+    /**
+     * Re-points a wearsic stream request at the currently configured
+     * server when its baked-in host/scheme/port no longer match it. Only
+     * `/api/stream/` paths are touched — artwork/CDN/other hosts, local
+     * files (never reach this client), and already-correct URLs are
+     * returned unchanged.
+     */
+    private fun rewriteStaleStreamUrl(request: Request): Request {
+        val base = serverBaseUrl
+        if (base.isBlank()) return request
+        val url = request.url
+        if (!url.encodedPath.contains("/api/stream/")) return request
+        val baseUrl = base.toHttpUrlOrNull() ?: return request
+        if (url.scheme == baseUrl.scheme && url.host == baseUrl.host && url.port == baseUrl.port) {
+            return request
+        }
+        val rewritten = url.newBuilder()
+            .scheme(baseUrl.scheme)
+            .host(baseUrl.host)
+            .port(baseUrl.port)
+            .build()
+        return request.newBuilder().url(rewritten).build()
     }
 
     /**
@@ -105,13 +149,16 @@ object WearsicHttp {
      * never even gets the key attached.
      */
     private val cleartextGuardInterceptor = Interceptor { chain ->
-        val url = chain.request().url
+        // Repair stale saved-queue stream URLs BEFORE the guard/auth see
+        // them, so the key is attached for the rewritten (current) server.
+        val request = rewriteStaleStreamUrl(chain.request())
+        val url = request.url
         if (url.scheme == "http" && !ServerUrlPolicy.isCleartextAllowed(url.scheme, url.host)) {
             throw IOException(
                 "Refusing cleartext http:// to ${url.host}: use https:// for non-local servers"
             )
         }
-        chain.proceed(chain.request())
+        chain.proceed(request)
     }
 
     /**
@@ -131,7 +178,13 @@ object WearsicHttp {
             )
         }
         val originalHost = chain.call().request().url.host
-        val guarded = if (url.host != originalHost && request.header("X-Wearsic-Key") != null) {
+        // A stale-stream rewrite (above) already re-pointed hop 1 at the
+        // current server, whose host then differs from the call's original
+        // (stale) host — that hop IS the intended server and must keep the
+        // key. Only strip when leaving both the original and current host.
+        val currentServerHost = serverBaseUrl.toHttpUrlOrNull()?.host
+        val isIntendedServer = url.host == originalHost || url.host == currentServerHost
+        val guarded = if (!isIntendedServer && request.header("X-Wearsic-Key") != null) {
             request.newBuilder().removeHeader("X-Wearsic-Key").build()
         } else {
             request

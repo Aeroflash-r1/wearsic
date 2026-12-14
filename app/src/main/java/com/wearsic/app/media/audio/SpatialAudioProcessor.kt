@@ -49,6 +49,18 @@ class SpatialAudioProcessor : BaseAudioProcessor() {
 
     override fun queueInput(inputBuffer: ByteBuffer) {
         val settings = SpatialEffectSettings
+        if (!settings.enabled) {
+            // Disabled (the default): bulk-copy the bytes untouched. The
+            // previous path allocated a ShortArray and copied sample-by-
+            // sample on the audio thread for EVERY buffer of the whole
+            // playback session — pure churn/GC heat for a complete no-op.
+            // Byte-identical output: put(ByteBuffer) copies raw bytes.
+            val out = replaceOutputBuffer(inputBuffer.remaining())
+            out.put(inputBuffer)
+            out.flip()
+            return
+        }
+
         val shorts = inputBuffer.order(ByteOrder.nativeOrder()).asShortBuffer()
         val samples = ShortArray(shorts.remaining())
         shorts.get(samples)
@@ -59,29 +71,34 @@ class SpatialAudioProcessor : BaseAudioProcessor() {
         // memory that aliases the input buffer ("The source buffer is this
         // buffer" came from writing it into itself).
         val output = replaceOutputBuffer(frames * 4).order(ByteOrder.nativeOrder())
-        if (!settings.enabled) {
-            for (sample in samples) output.putShort(sample)
-            output.flip()
-            return
-        }
 
         val turnMs = settings.rotationMs.coerceIn(2_000L, 30_000L)
         val step = 2.0 * PI / (turnMs.toDouble() / 1000.0 * sampleRate)
         val depth = settings.depth.coerceIn(0f, 1f)
+        // Gain recurrence instead of cos/sin per sample (44_100 transcendentals
+        // per second of audio): gains rotate by the same phase step, seeded
+        // exactly from cos/sin(phase) once per buffer. Frame-1 output is
+        // bit-identical to the per-sample form; drift within a buffer is
+        // ~1e-12, and phase itself is kept in sync for flush/reset.
+        val cosStep = cos(step)
+        val sinStep = sin(step)
+        var gainL = cos(phase)
+        var gainR = sin(phase)
 
         for (frame in 0 until frames) {
             val left = samples[frame * 2].toFloat()
             val right = samples[frame * 2 + 1].toFloat()
             val mid = (left + right) * 0.5f
             val side = (left - right) * 0.5f
-            val gainL = cos(phase).toFloat()
-            val gainR = sin(phase).toFloat()
-            val wetL = mid * gainL + side * 0.35f
-            val wetR = mid * gainR - side * 0.35f
+            val wetL = mid * gainL.toFloat() + side * 0.35f
+            val wetR = mid * gainR.toFloat() - side * 0.35f
             val outL = left * (1f - depth) + wetL * depth
             val outR = right * (1f - depth) + wetR * depth
             output.putShort(outL.toInt().coerceIn(-32_768, 32_767).toShort())
             output.putShort(outR.toInt().coerceIn(-32_768, 32_767).toShort())
+            val rotatedCos = gainL * cosStep - gainR * sinStep
+            gainR = gainL * sinStep + gainR * cosStep
+            gainL = rotatedCos
             phase += step
             if (phase >= 2.0 * PI) phase -= 2.0 * PI
         }

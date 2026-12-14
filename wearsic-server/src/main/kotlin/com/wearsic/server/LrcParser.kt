@@ -47,4 +47,24 @@ object LrcParser {
         out.sortBy { it.timeMs }
         return Parsed(out, out.isNotEmpty())
     }
+
+    /**
+     * Sanity gate for synced timings. LRCLIB carries some auto-generated
+     * entries whose lines are bunched into the first quarter of the track
+     * (e.g. a "Jalebi Baby" entry with 62 lines crammed into 17–44s of a
+     * 170s song, median gap 0.32s): accepting them makes the watch
+     * karaoke-highlight lines ~20s ahead of the audio, which reads as
+     * "completely out of sync". Good entries span the whole track with
+     * ~2–3s median gaps. Fewer than 8 timed lines can't be judged, so
+     * they pass (short/interlude tracks, legacy behaviour).
+     */
+    fun isPlausible(lines: List<LyricsLineDto>, durationMs: Long): Boolean {
+        val times = lines.mapNotNull { it.timeMs }.sorted()
+        if (times.size < 8) return true
+        if (durationMs > 0 && times.last() < durationMs * 40 / 100) return false
+        val gaps = times.zipWithNext { a, b -> b - a }
+        val medianGap = gaps.sorted()[gaps.size / 2]
+        val denseFraction = gaps.count { it < 600L }.toDouble() / gaps.size
+        return !(medianGap < 600L && denseFraction > 0.5)
+    }
 }

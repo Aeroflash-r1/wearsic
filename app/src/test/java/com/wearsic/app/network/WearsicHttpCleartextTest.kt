@@ -82,4 +82,50 @@ class WearsicHttpCleartextTest {
             server.stop(0)
         }
     }
+
+    @Test
+    fun `stale public stream url is rewritten to the configured server`() {
+        // Saved queues persist stream URLs baked in at fetch time. A queue
+        // saved against a public-IP profile keeps that host after the user
+        // is back on a LAN server, and playback died on the cleartext guard
+        // ("Refusing cleartext http:// to <public-ip>") even though the
+        // configured server was a LAN address. Requests under /api/stream/
+        // must be re-pointed at the configured server (key attached there).
+        val seenPaths = java.util.concurrent.CopyOnWriteArrayList<String?>()
+        val seenKeys = java.util.concurrent.CopyOnWriteArrayList<String?>()
+        val server = com.sun.net.httpserver.HttpServer.create(java.net.InetSocketAddress("127.0.0.1", 0), 0)
+        server.createContext("/") { exchange ->
+            seenPaths.add(exchange.requestURI.path)
+            seenKeys.add(exchange.requestHeaders.getFirst("X-Wearsic-Key"))
+            val body = "ok".toByteArray()
+            exchange.sendResponseHeaders(200, body.size.toLong())
+            exchange.responseBody.use { it.write(body) }
+        }
+        server.start()
+        try {
+            WearsicHttp.setServerBaseUrl("http://127.0.0.1:${server.address.port}")
+            WearsicHttp.setApiKey("test-key-for-stream-rewrite")
+            try {
+                val stale = Request.Builder()
+                    .url("http://61.2.254.214:8080/api/stream/dQw4w9WgXcQ")
+                    .build()
+                WearsicHttp.client.newCall(stale).execute().use { response ->
+                    assertTrue("rewritten stream request succeeds", response.isSuccessful)
+                }
+                assertTrue(
+                    "request was re-pointed at the configured server: $seenPaths",
+                    seenPaths.last() == "/api/stream/dQw4w9WgXcQ",
+                )
+                assertTrue(
+                    "the rewritten server request keeps its API key",
+                    seenKeys.last() == "test-key-for-stream-rewrite",
+                )
+            } finally {
+                WearsicHttp.setApiKey("")
+                WearsicHttp.setServerBaseUrl("")
+            }
+        } finally {
+            server.stop(0)
+        }
+    }
 }

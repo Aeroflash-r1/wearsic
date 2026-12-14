@@ -894,11 +894,18 @@ class WearsicHttpApiClient(
         baseUrl: String,
         artistId: String,
         limit: Int,
-    ): Result<AccountArtistDetailDto> =
-        accountCall(
+    ): Result<AccountArtistDetailDto> {
+        // Tracks MUST carry stream URLs like every other track endpoint:
+        // without this the DTO streamUrl stays blank, domain tracks get an
+        // empty mediaUri, and playback dies with an empty-path
+        // FileNotFoundException ("Vainko" from an artist page).
+        val sanitizedUrl = validateBaseUrl(baseUrl).getOrNull() ?: baseUrl.trim().trimEnd('/')
+        return accountCall(
             baseUrl,
             "/api/account/artist?id=${java.net.URLEncoder.encode(artistId, "UTF-8")}&limit=${limit.coerceIn(1, 200)}",
         ) { body -> json.decodeFromString<AccountArtistDetailDto>(body) }
+            .map { it.copy(tracks = it.tracks.withStreamUrls(sanitizedUrl)) }
+    }
 
     override suspend fun editAccountPlaylist(
         baseUrl: String,

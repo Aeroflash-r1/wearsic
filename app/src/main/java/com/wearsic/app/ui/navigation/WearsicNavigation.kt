@@ -54,6 +54,7 @@ import com.wearsic.app.ui.screens.VolumeScreen
 import com.wearsic.app.ui.screens.WearsicHubScreen
 import com.wearsic.app.ui.theme.LocalWearsicAccent
 import com.wearsic.app.ui.theme.LocalWearsicDynamicAccent
+import com.wearsic.app.ui.theme.WearsicDefaultAccent
 import com.wearsic.app.ui.theme.WearsicTheme
 import com.wearsic.app.ui.theme.WearsicSolarCoral
 import com.wearsic.app.ui.util.ArtworkColors
@@ -73,6 +74,27 @@ import com.wearsic.app.ui.viewmodel.WearsicPlayerViewModel
  */
 private const val SERVER_PROBE_INTERVAL_MS = 60_000L
 private const val SERVER_PROBE_BACKOFF_MS = 120_000L
+
+/**
+ * Accent precedence, pure for tests:
+ *  1. Dynamic (toggle or "Artwork (auto)" pick) with a real extracted
+ *     artwork accent -> artwork accent.
+ *  2. Any saved user accent (catalog pick OR an artwork colour saved
+ *     from the Player — both are deliberate user choices and must stick
+ *     across opens; the old Aurora-catalog gate silently dropped
+ *     artwork-saved colours back to white every cold start).
+ *  3. Default accent.
+ */
+internal fun resolveEffectiveAccent(
+    dynamicAccentWanted: Boolean,
+    artworkAccent: Color?,
+    savedAccentArgb: Int?,
+    artworkModeSelected: Boolean,
+): Color = when {
+    dynamicAccentWanted && artworkAccent != null -> artworkAccent
+    savedAccentArgb != null && !artworkModeSelected -> Color(savedAccentArgb)
+    else -> WearsicDefaultAccent
+}
 
 @Composable
 fun WearsicApp(
@@ -128,11 +150,7 @@ fun WearsicApp(
     // Legacy accents saved under the old Solar Ember palette are ignored so
     // upgrading into the Aurora Nocturne design actually looks like Aurora.
     var artworkColors by remember { mutableStateOf(ArtworkColors.Default) }
-    val auroraCatalog = com.wearsic.app.ui.theme.WearsicAppColorChoices.map { it.second.toArgb() }
-    val savedAccent = userAccent?.let { Color(it) }
-    val savedAccentIsAurora = savedAccent?.toArgb() in auroraCatalog
-    val artworkModeSelected =
-        savedAccent?.toArgb() == com.wearsic.app.ui.theme.ARTWORK_ACCENT_AUTO
+    val artworkModeSelected = userAccent == com.wearsic.app.ui.theme.ARTWORK_ACCENT_AUTO
     // Dynamic accent (Settings toggle, or the "Artwork (auto)" app colour)
     // re-themes the WHOLE app from the current track's artwork. This used
     // to be Player-only (the shell deliberately pinned the user colour and
@@ -141,10 +159,22 @@ fun WearsicApp(
     // now uses the same effective accent as the Player; artwork colours
     // are extracted at shell level below (Coil-cached, 32 px, per track).
     val dynamicAccentWanted = dynamicColorEnabled || artworkModeSelected
-    val effectiveAccent = when {
-        dynamicAccentWanted && artworkColors.fromArtwork -> artworkColors.accent
-        savedAccent != null && savedAccentIsAurora && !artworkModeSelected -> savedAccent
-        else -> com.wearsic.app.ui.theme.WearsicDefaultAccent
+    val effectiveAccent = resolveEffectiveAccent(
+        dynamicAccentWanted = dynamicAccentWanted,
+        artworkAccent = if (artworkColors.fromArtwork) artworkColors.accent else null,
+        savedAccentArgb = userAccent,
+        artworkModeSelected = artworkModeSelected,
+    )
+    // Seed cold-open dynamic accent from the last extracted artwork colour
+    // (persisted) so the first frame already carries it — previously every
+    // open flashed the default colour, then popped to the artwork colour
+    // once Coil extraction finished ("colour changes on every open").
+    val lastArtworkAccent by settingsVM.lastArtworkAccent.collectAsStateWithLifecycle()
+    LaunchedEffect(lastArtworkAccent) {
+        val argb = lastArtworkAccent ?: return@LaunchedEffect
+        if (!artworkColors.fromArtwork) {
+            artworkColors = ArtworkColors.seeded(Color(argb))
+        }
     }
 
     // Lyric results belong to one track; drop them when the track changes.
@@ -162,7 +192,11 @@ fun WearsicApp(
     val currentArtworkUrl = stablePlaybackState.currentTrack.artworkUrl
     LaunchedEffect(currentArtworkUrl, dynamicAccentWanted) {
         if (!dynamicAccentWanted) return@LaunchedEffect
-        artworkColors = loadArtworkColors(appContext, currentArtworkUrl)
+        val loaded = loadArtworkColors(appContext, currentArtworkUrl)
+        artworkColors = loaded
+        if (loaded.fromArtwork) {
+            settingsVM.setLastArtworkAccent(loaded.accent.toArgb())
+        }
     }
     LaunchedEffect(Unit) {
         com.wearsic.app.StartupDiagnostics.markUiReady(appContext)
@@ -606,7 +640,13 @@ fun WearsicApp(
                                     isDownloaded = isCurrentTrackDownloaded,
                                     isDownloading = isCurrentTrackDownloading,
                                     downloadProgress = currentTrackDownloadProgress,
-                                    onArtworkColor = { artworkColors = it },
+                                    initialArtworkColors = artworkColors,
+                                    onArtworkColor = { colors ->
+                                        artworkColors = colors
+                                        if (colors.fromArtwork) {
+                                            settingsVM.setLastArtworkAccent(colors.accent.toArgb())
+                                        }
+                                    },
                                     onSaveArtworkAccent = { color ->
                                         settingsVM.setUserAccentColor(color.toArgb())
                                     },

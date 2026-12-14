@@ -1,0 +1,92 @@
+# CodeMagic CI for Wearsic — compile and tests as separate steps.
+#
+# Connect once in the CodeMagic web UI (Add application -> GitHub repo
+# Aeroflash-r1/wearsic, workflow id `android-ci`), or just rely on the
+# identical GitHub Actions workflow (.github/workflows/android.yml),
+# which runs on every push to main with no setup.
+#
+# Optional signed release step: add these as Secure environment
+# variables in the CodeMagic app settings (never commit them):
+#   KEYSTORE_BASE64   base64 of wearsic-release.jks
+#   STORE_PASSWORD    keystore password
+#   KEY_PASSWORD      key password (same value as STORE_PASSWORD for
+#                     the current keystore — see KEYPASS-NOTE in the
+#                     offline credentials bundle)
+
+workflows:
+  android-ci:
+    name: Android CI (compile + test)
+    max_build_duration: 60
+    instance_type: linux_x4
+    environment:
+      vars:
+        PACKAGE_NAME: com.wearsic.app
+    scripts:
+      - name: Select JDK 21 + Android SDK
+        script: |
+          JAVA21=$(ls -d /usr/lib/jvm/*21* 2>/dev/null | head -1)
+          export JAVA_HOME="$JAVA21"
+          export ANDROID_HOME="${ANDROID_HOME:-$HOME/android-sdk}"
+          export ANDROID_SDK_ROOT="$ANDROID_HOME"
+          if ! command -v sdkmanager >/dev/null 2>&1; then
+            mkdir -p "$ANDROID_HOME/cmdline-tools"
+            curl -fsSL "https://dl.google.com/android/repository/commandlinetools-linux-14742923_latest.zip" -o /tmp/cmdline-tools.zip
+            unzip -q /tmp/cmdline-tools.zip -d "$ANDROID_HOME/cmdline-tools"
+            mv "$ANDROID_HOME/cmdline-tools/cmdline-tools" "$ANDROID_HOME/cmdline-tools/latest"
+          fi
+          export PATH="$JAVA_HOME/bin:$ANDROID_HOME/cmdline-tools/latest/bin:$PATH"
+          yes | sdkmanager --licenses >/dev/null 2>&1 || true
+          sdkmanager "platforms;android-36" "build-tools;36.0.0" "platform-tools"
+          java -version
+          sdkmanager --list_installed | head -20
+
+      - name: Compile (debug APK)
+        script: |
+          export JAVA_HOME=$(ls -d /usr/lib/jvm/*21* 2>/dev/null | head -1)
+          export ANDROID_HOME="${ANDROID_HOME:-$HOME/android-sdk}"
+          export ANDROID_SDK_ROOT="$ANDROID_HOME"
+          export PATH="$JAVA_HOME/bin:$ANDROID_HOME/cmdline-tools/latest/bin:$PATH"
+          ./gradlew :app:assembleDebug --console=plain --stacktrace
+
+      - name: Compile release (only if signing secrets configured)
+        script: |
+          export JAVA_HOME=$(ls -d /usr/lib/jvm/*21* 2>/dev/null | head -1)
+          export ANDROID_HOME="${ANDROID_HOME:-$HOME/android-sdk}"
+          export ANDROID_SDK_ROOT="$ANDROID_HOME"
+          export PATH="$JAVA_HOME/bin:$ANDROID_HOME/cmdline-tools/latest/bin:$PATH"
+          if [ -n "$KEYSTORE_BASE64" ]; then
+            echo "$KEYSTORE_BASE64" | base64 -d > "$CM_BUILD_DIR/release.jks"
+            KEYSTORE_PATH="$CM_BUILD_DIR/release.jks" ./gradlew :app:assembleRelease --console=plain --stacktrace
+          else
+            echo "Skipping signed release: KEYSTORE_BASE64 secret not configured"
+          fi
+
+      - name: Unit tests (app)
+        script: |
+          export JAVA_HOME=$(ls -d /usr/lib/jvm/*21* 2>/dev/null | head -1)
+          export ANDROID_HOME="${ANDROID_HOME:-$HOME/android-sdk}"
+          export ANDROID_SDK_ROOT="$ANDROID_HOME"
+          export PATH="$JAVA_HOME/bin:$ANDROID_HOME/cmdline-tools/latest/bin:$PATH"
+          ./gradlew :app:testDebugUnitTest --console=plain --stacktrace
+
+      - name: Unit tests (server)
+        script: |
+          export JAVA_HOME=$(ls -d /usr/lib/jvm/*21* 2>/dev/null | head -1)
+          export ANDROID_HOME="${ANDROID_HOME:-$HOME/android-sdk}"
+          export ANDROID_SDK_ROOT="$ANDROID_HOME"
+          export PATH="$JAVA_HOME/bin:$ANDROID_HOME/cmdline-tools/latest/bin:$PATH"
+          ./gradlew :wearsic-server:test --console=plain --stacktrace
+
+    artifacts:
+      - app/build/outputs/apk/debug/*.apk
+      - app/build/outputs/apk/release/*.apk
+    publishing:
+      junit:
+        - app/build/test-results/**/*.xml
+        - wearsic-server/build/test-results/**/*.xml
+    triggering:
+      events:
+        - push
+      branch_patterns:
+        - pattern: main
+          belongs_to: all

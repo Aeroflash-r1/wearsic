@@ -105,6 +105,37 @@ class MainActivity : ComponentActivity() {
         }
     }
 
+    /**
+     * Idle-process lifecycle (Galaxy Watch splash-freeze fix): when the UI
+     * goes away with nothing playing, the process-wide playback controller
+     * releases itself after a grace delay and the media service stops, so
+     * the next launch starts a fresh process instead of attaching to a
+     * freezer-frozen cached one (splash stuck, then auto-close). Playing
+     * playback keeps everything alive. See WearsicPlaybackController.
+     */
+    private fun playbackControllerOrNull() =
+        (application as? com.wearsic.app.WearsicApp)?.container?.playbackController
+
+    override fun onStart() {
+        super.onStart()
+        playbackControllerOrNull()?.onUiVisible()
+    }
+
+    override fun onStop() {
+        playbackControllerOrNull()?.onUiHidden()
+        super.onStop()
+    }
+
+    override fun onDestroy() {
+        if (isFinishing) {
+            val controller = playbackControllerOrNull()
+            if (controller != null && !controller.hasActivePlayback()) {
+                controller.release()
+            }
+        }
+        super.onDestroy()
+    }
+
     override fun onNewIntent(intent: Intent) {
         super.onNewIntent(intent)
         handleOpenIntent(intent)

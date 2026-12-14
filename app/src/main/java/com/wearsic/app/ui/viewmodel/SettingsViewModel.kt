@@ -82,6 +82,16 @@ class SettingsViewModel(application: Application) : AndroidViewModel(application
     val userAccent: StateFlow<Int?> = preferencesRepository.userAccentFlow
         .stateIn(viewModelScope, SharingStarted.WhileSubscribed(5000), null)
 
+    /** Last dynamic artwork accent (ARGB), used to seed cold-open theme. */
+    val lastArtworkAccent: StateFlow<Int?> = preferencesRepository.lastArtworkAccentFlow
+        .stateIn(viewModelScope, SharingStarted.WhileSubscribed(5000), null)
+
+    fun setLastArtworkAccent(argb: Int) {
+        viewModelScope.launch {
+            preferencesRepository.setLastArtworkAccent(argb)
+        }
+    }
+
     /** Live search suggestions while typing (opt-out). */
     val searchSuggestionsEnabled: StateFlow<Boolean> = preferencesRepository.searchSuggestionsEnabledFlow
         .stateIn(viewModelScope, SharingStarted.WhileSubscribed(5000), true)
@@ -285,6 +295,14 @@ class SettingsViewModel(application: Application) : AndroidViewModel(application
     fun setUserAccentColor(argb: Int?) {
         viewModelScope.launch {
             preferencesRepository.setUserAccentColor(argb)
+            // Picking a FIXED colour (catalog pick or a saved artwork
+            // accent) means "use this colour": turn the dynamic override
+            // off, otherwise artwork kept replacing the user's pick on
+            // every track/open and the chosen theme never stuck.
+            // The Artwork(auto) sentinel keeps dynamic behaviour.
+            if (argb != null && argb != com.wearsic.app.ui.theme.ARTWORK_ACCENT_AUTO) {
+                preferencesRepository.setDynamicColorEnabled(false)
+            }
         }
     }
 

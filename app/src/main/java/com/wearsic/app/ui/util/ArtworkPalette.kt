@@ -48,6 +48,15 @@ data class ArtworkColors(
     val fromArtwork: Boolean
 ) {
     companion object {
+        /**
+         * Palette rebuilt from a previously extracted accent (persisted
+         * across process deaths). Seeds the first frame on cold open so
+         * dynamic colour starts at the last artwork hue instead of
+         * flashing the default and popping over once Coil extraction for
+         * the current track finishes.
+         */
+        fun seeded(accent: Color): ArtworkColors = fromBase(accent, fromArtwork = true)
+
         /** Fallback used when there is no artwork or it has no usable colour. */
         val Default = ArtworkColors(
             accent = Color(0xFFC9B6FF),

@@ -116,7 +116,12 @@ class WearsicDownloadManager(
     companion object {
         private const val DOWNLOAD_DIR_NAME = "wearsic_downloads"
         private const val MIN_REQUIRED_STORAGE_BYTES = 15L * 1024L * 1024L // 15 MB
-        private const val MAX_CONCURRENT_DOWNLOADS = 2
+        // 1 (was 2): a playing mix already streams, and N background
+        // downloads on top keep the WiFi radio + flash at full power —
+        // the sustained heat users feel on the wrist. Sequential
+        // downloads move the same bytes at lower peak power; manual
+        // single-track downloads are unaffected.
+        private const val MAX_CONCURRENT_DOWNLOADS = 1
     }
 
     /** How many auto-cached songs to keep; evicted oldest-first. Configurable

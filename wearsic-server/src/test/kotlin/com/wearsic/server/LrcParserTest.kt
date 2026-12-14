@@ -68,4 +68,39 @@ class LrcParserTest {
         assertFalse(parsed.complete)
         assertTrue(parsed.lines.isEmpty())
     }
+
+    @Test
+    fun `plausible timings spanning the track pass`() {
+        val lrc = (0 until 40).joinToString("\n") { i ->
+            val t = 3 + i * 4
+            "[%02d:%05.2f]line $i".format(t / 60, (t % 60).toDouble())
+        }
+        val parsed = LrcParser.parse(lrc)
+        assertTrue(parsed.complete)
+        assertTrue(LrcParser.isPlausible(parsed.lines, 170_000L))
+    }
+
+    @Test
+    fun `bunched auto-sync timings are implausible`() {
+        // Mirrors a real bad LRCLIB entry: 62 lines crammed into the first
+        // 45s of a 170s song (median gap ~0.3s). Highlighting from this
+        // puts lines ~20s ahead of the audio.
+        val lrc = (0 until 62).joinToString("\n") { i ->
+            val t = 17_780L + i * 320L
+            val mins = t / 60_000L
+            val secs = (t % 60_000L) / 1000.0
+            "[%02d:%05.2f]line $i".format(mins, secs)
+        }
+        val parsed = LrcParser.parse(lrc)
+        assertTrue(parsed.complete)
+        assertFalse(LrcParser.isPlausible(parsed.lines, 170_000L))
+        // Density alone also convicts it when duration is unknown.
+        assertFalse(LrcParser.isPlausible(parsed.lines, 0L))
+    }
+
+    @Test
+    fun `short fixtures are not judged plausible or implausible`() {
+        val parsed = LrcParser.parse("[00:01.00]hi\n[00:02.00]there\n")
+        assertTrue(LrcParser.isPlausible(parsed.lines, 240_000L))
+    }
 }

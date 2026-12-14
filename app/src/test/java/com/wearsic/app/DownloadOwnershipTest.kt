@@ -888,11 +888,12 @@ class DownloadOwnershipTest {
     }
 
     @Test
-    fun `third concurrent download queues while two are active`() = runBlocking {
+    fun `second concurrent download queues while one is active`() = runBlocking {
         // The cap decision is made synchronously inside startDownload, so the
         // state can be asserted immediately after the three calls — no sleeps,
-        // no wall-clock races. (The mid-body stall keeps the two admitted jobs
+        // no wall-clock races. (The mid-body stall keeps the admitted job
         // alive long enough for the queue state to be meaningful.)
+        // Cap is 1 (thermal: sequential downloads on a watch).
         startCdn(totalBytes = 512 * 1024, delayMidBodyMs = 600)
         val t1 = track("song_cap_1")
         val t2 = track("song_cap_2")
@@ -902,8 +903,8 @@ class DownloadOwnershipTest {
         manager.startDownload(t3)
 
         assertTrue("first download must be active", manager.isDownloading("song_cap_1"))
-        assertTrue("second download must be active", manager.isDownloading("song_cap_2"))
-        assertTrue("third must be QUEUED, not active (cap is 2)", !manager.isDownloading("song_cap_3"))
+        assertTrue("second must be QUEUED, not active (cap is 1)", !manager.isDownloading("song_cap_2"))
+        assertTrue("third must be QUEUED, not active (cap is 1)", !manager.isDownloading("song_cap_3"))
 
         awaitCompleted("song_cap_1")
         awaitCompleted("song_cap_2")

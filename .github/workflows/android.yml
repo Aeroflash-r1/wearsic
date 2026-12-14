@@ -360,6 +360,14 @@ jobs:
         timeout-minutes: 15
         run: ./gradlew :wearsic-server:test --stacktrace
 
+      - name: Upload server test reports on failure
+        if: failure()
+        uses: actions/upload-artifact@v4
+        with:
+          name: server-test-results-jdk25
+          path: wearsic-server/build/test-results/test/
+          if-no-files-found: ignore
+
       - name: Script checks on JDK 25
         run: |
           set -euo pipefail

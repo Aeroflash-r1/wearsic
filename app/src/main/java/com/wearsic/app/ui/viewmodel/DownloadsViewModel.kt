@@ -53,13 +53,20 @@ class DownloadsViewModel(application: Application) : AndroidViewModel(applicatio
     }
 
     init {
-        // Startup hygiene (once per manager instance = once per process in
-        // production, and fresh per Robolectric app/DB in tests): drop rows/
-        // bytes left behind by a killed process and retry any deferred AUTO
-        // deletions that were persisted before the process died. Runs off the
-        // main thread because it touches Room and the filesystem.
+        // Startup hygiene: drop rows/bytes left behind by a killed process and
+        // retry any deferred AUTO deletions that were persisted before the
+        // process died. Runs off the main thread because it touches Room and
+        // the filesystem.
+        //
+        // Deliberately NOT gated by a static/manager-level once flag: both
+        // the manager (via AppContainer.shared) and this ViewModel can be
+        // reused across Robolectric tests in one sandbox while each test
+        // reseeds the DB, and a "already done" latch would skip the sweep for
+        // every test after the first. The sweep is idempotent and only runs
+        // on ViewModel creation, which is once per app process in production.
         viewModelScope.launch(Dispatchers.IO) {
-            downloadManager.runStartupMaintenanceOnce()
+            downloadManager.cleanupInterruptedDownloads()
+            downloadManager.flushPendingDeletions()
         }
         // Lyrics bundling (the "Lyrics Downloads" setting): every completed
         // download fetches and caches its lyrics when the setting allows.

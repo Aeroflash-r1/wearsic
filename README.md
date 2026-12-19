@@ -39,7 +39,7 @@ confirms "Paired with server". Debug and minified side-by-side builds
 (`com.wearsic.app.test` / `.minified`) are detected automatically, and a
 keyless LAN server pairs too. `wearsic pair --reverse` uses
 `adb reverse tcp:<port> tcp:<port>` when the watch cannot reach the phone's
-Wi-Fi address.
+Wi-Fi address. Watch pairing was added in v1.0.0.
 
 Without the Wearsic CLI, any machine with adb can do the same:
 

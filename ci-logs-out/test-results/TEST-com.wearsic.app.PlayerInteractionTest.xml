@@ -1,0 +1,22 @@
+<?xml version="1.0" encoding="UTF-8"?>
+<testsuite name="com.wearsic.app.PlayerInteractionTest" tests="13" skipped="0" failures="0" errors="0" timestamp="2026-12-19T08:08:13.474Z" hostname="runnervmee2he" time="1.668">
+  <properties/>
+  <testcase name="lyrics_compactRoundFace_activeLineStaysCenteredAndClearsHeader" classname="com.wearsic.app.PlayerInteractionTest" time="0.137"/>
+  <testcase name="actionsPage_rotaryScroll_doesNotTriggerNowPlayingVolumeHud" classname="com.wearsic.app.PlayerInteractionTest" time="0.286"/>
+  <testcase name="lyrics_synced_firstMiddleAndLastLine_remainVerticallyCentered" classname="com.wearsic.app.PlayerInteractionTest" time="0.154"/>
+  <testcase name="pageSwitch_opensActions_andReturnsToTransport" classname="com.wearsic.app.PlayerInteractionTest" time="0.132"/>
+  <testcase name="pageSwitchRoundTrip_reacquiresNowPlayingRotaryVolumeFocus" classname="com.wearsic.app.PlayerInteractionTest" time="0.147"/>
+  <testcase name="nowPlaying_keepsEveryControlInsideTheRoundFace" classname="com.wearsic.app.PlayerInteractionTest" time="0.133"/>
+  <testcase name="emptyPlayer_disablesTransport" classname="com.wearsic.app.PlayerInteractionTest" time="0.082"/>
+  <testcase name="songRow_longPress_doesNotAlsoPlay" classname="com.wearsic.app.PlayerInteractionTest" time="0.077"/>
+  <testcase name="nowPlaying_keepsALongSongTitleOnOneLine" classname="com.wearsic.app.PlayerInteractionTest" time="0.078"/>
+  <testcase name="nowPlaying_rotaryScroll_showsVolumeHudInsideBounds_andAutoHides" classname="com.wearsic.app.PlayerInteractionTest" time="0.114"/>
+  <testcase name="nowPlaying_showsTitleAndArtist_withoutDuration" classname="com.wearsic.app.PlayerInteractionTest" time="0.095"/>
+  <testcase name="pageSwitch_return_diagnostic" classname="com.wearsic.app.PlayerInteractionTest" time="0.133"/>
+  <testcase name="compactRoundFace_volumePillStaysInsideInscribedWatchCircle" classname="com.wearsic.app.PlayerInteractionTest" time="0.094"/>
+  <system-out><![CDATA[PAGEDIAG t0 composed: playPause=1 favorite=0 nowplayingRoot=1 actionsRoot=0 dots=1 cd=[Show player actions]
+PAGEDIAG after click1 (actions visible): playPause=1 favorite=1 nowplayingRoot=1 actionsRoot=1 dots=1 cd=[Show now playing]
+PAGEDIAG after click2 (nowplaying visible): playPause=1 favorite=0 nowplayingRoot=1 actionsRoot=0 dots=1 cd=[Show player actions]
+]]></system-out>
+  <system-err><![CDATA[]]></system-err>
+</testsuite>

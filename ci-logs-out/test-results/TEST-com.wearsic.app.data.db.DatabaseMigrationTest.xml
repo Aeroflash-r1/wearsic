@@ -1,0 +1,8 @@
+<?xml version="1.0" encoding="UTF-8"?>
+<testsuite name="com.wearsic.app.data.db.DatabaseMigrationTest" tests="2" skipped="0" failures="0" errors="0" timestamp="2026-12-19T08:08:41.854Z" hostname="runnervmee2he" time="0.1">
+  <properties/>
+  <testcase name="v1 database migrates to v10 with the download row intact" classname="com.wearsic.app.data.db.DatabaseMigrationTest" time="0.066"/>
+  <testcase name="a fresh v10 database still creates cleanly" classname="com.wearsic.app.data.db.DatabaseMigrationTest" time="0.032"/>
+  <system-out><![CDATA[]]></system-out>
+  <system-err><![CDATA[]]></system-err>
+</testsuite>

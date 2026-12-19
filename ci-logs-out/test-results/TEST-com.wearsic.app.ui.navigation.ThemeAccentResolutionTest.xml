@@ -1,0 +1,11 @@
+<?xml version="1.0" encoding="UTF-8"?>
+<testsuite name="com.wearsic.app.ui.navigation.ThemeAccentResolutionTest" tests="5" skipped="0" failures="0" errors="0" timestamp="2026-12-19T08:08:42.635Z" hostname="runnervmee2he" time="0.015">
+  <properties/>
+  <testcase name="dynamic without artwork falls back to saved pick" classname="com.wearsic.app.ui.navigation.ThemeAccentResolutionTest" time="0.012"/>
+  <testcase name="nothing saved uses default" classname="com.wearsic.app.ui.navigation.ThemeAccentResolutionTest" time="0.002"/>
+  <testcase name="saved artwork accent outside the catalog still sticks" classname="com.wearsic.app.ui.navigation.ThemeAccentResolutionTest" time="0.0"/>
+  <testcase name="dynamic with artwork uses artwork accent" classname="com.wearsic.app.ui.navigation.ThemeAccentResolutionTest" time="0.0"/>
+  <testcase name="artwork auto sentinel without artwork uses default" classname="com.wearsic.app.ui.navigation.ThemeAccentResolutionTest" time="0.0"/>
+  <system-out><![CDATA[]]></system-out>
+  <system-err><![CDATA[]]></system-err>
+</testsuite>

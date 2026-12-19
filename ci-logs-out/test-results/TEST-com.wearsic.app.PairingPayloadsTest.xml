@@ -1,0 +1,11 @@
+<?xml version="1.0" encoding="UTF-8"?>
+<testsuite name="com.wearsic.app.PairingPayloadsTest" tests="5" skipped="0" failures="0" errors="0" timestamp="2026-12-19T08:08:13.460Z" hostname="runnervmee2he" time="0.004">
+  <properties/>
+  <testcase name="urlAndKey_areAccepted" classname="com.wearsic.app.PairingPayloadsTest" time="0.002"/>
+  <testcase name="invalidUrl_isRejected" classname="com.wearsic.app.PairingPayloadsTest" time="0.001"/>
+  <testcase name="profileEntry_allowsBlankKeyAndTrimsKey" classname="com.wearsic.app.PairingPayloadsTest" time="0.001"/>
+  <testcase name="tooShortKey_isRejected" classname="com.wearsic.app.PairingPayloadsTest" time="0.0"/>
+  <testcase name="keylessLanServer_isAccepted" classname="com.wearsic.app.PairingPayloadsTest" time="0.0"/>
+  <system-out><![CDATA[]]></system-out>
+  <system-err><![CDATA[]]></system-err>
+</testsuite>

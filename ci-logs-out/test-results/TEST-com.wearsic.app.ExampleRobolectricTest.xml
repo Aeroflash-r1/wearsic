@@ -1,0 +1,19 @@
+<?xml version="1.0" encoding="UTF-8"?>
+<testsuite name="com.wearsic.app.ExampleRobolectricTest" tests="13" skipped="0" failures="0" errors="0" timestamp="2026-12-19T08:08:03.096Z" hostname="runnervmee2he" time="4.576">
+  <properties/>
+  <testcase name="testWearsicPlaybackControllerRelease" classname="com.wearsic.app.ExampleRobolectricTest" time="0.079"/>
+  <testcase name="testAudioOutputHelperDefault" classname="com.wearsic.app.ExampleRobolectricTest" time="0.083"/>
+  <testcase name="testVolumeAndOutputScreenNavigation" classname="com.wearsic.app.ExampleRobolectricTest" time="1.302"/>
+  <testcase name="testMusicRepositoryIntegration" classname="com.wearsic.app.ExampleRobolectricTest" time="1.03"/>
+  <testcase name="testLibraryAndSearchNavigation" classname="com.wearsic.app.ExampleRobolectricTest" time="0.412"/>
+  <testcase name="testDownloadsScreenNavigation" classname="com.wearsic.app.ExampleRobolectricTest" time="0.252"/>
+  <testcase name="testMockApiClient" classname="com.wearsic.app.ExampleRobolectricTest" time="0.962"/>
+  <testcase name="testMediaItemFactoryCreation" classname="com.wearsic.app.ExampleRobolectricTest" time="0.066"/>
+  <testcase name="testSettingsScreenRendersInIsolation" classname="com.wearsic.app.ExampleRobolectricTest" time="0.091"/>
+  <testcase name="testServerUrlValidation" classname="com.wearsic.app.ExampleRobolectricTest" time="0.058"/>
+  <testcase name="testWearsicHttpApiClientSchemeValidation" classname="com.wearsic.app.ExampleRobolectricTest" time="0.075"/>
+  <testcase name="testAppNameResource" classname="com.wearsic.app.ExampleRobolectricTest" time="0.051"/>
+  <testcase name="testRoomDownloadDatabaseAndRepository" classname="com.wearsic.app.ExampleRobolectricTest" time="0.109"/>
+  <system-out><![CDATA[]]></system-out>
+  <system-err><![CDATA[]]></system-err>
+</testsuite>

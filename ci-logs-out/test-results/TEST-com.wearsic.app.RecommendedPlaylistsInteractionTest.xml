@@ -1,0 +1,7 @@
+<?xml version="1.0" encoding="UTF-8"?>
+<testsuite name="com.wearsic.app.RecommendedPlaylistsInteractionTest" tests="1" skipped="0" failures="0" errors="0" timestamp="2026-12-19T08:08:16.496Z" hostname="runnervmee2he" time="0.086">
+  <properties/>
+  <testcase name="playlistsScreenHasNoAccountSections" classname="com.wearsic.app.RecommendedPlaylistsInteractionTest" time="0.084"/>
+  <system-out><![CDATA[]]></system-out>
+  <system-err><![CDATA[]]></system-err>
+</testsuite>

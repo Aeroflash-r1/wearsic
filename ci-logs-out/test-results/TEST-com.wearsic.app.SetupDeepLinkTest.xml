@@ -1,0 +1,10 @@
+<?xml version="1.0" encoding="UTF-8"?>
+<testsuite name="com.wearsic.app.SetupDeepLinkTest" tests="4" skipped="0" failures="0" errors="0" timestamp="2026-12-19T08:08:41.738Z" hostname="runnervmee2he" time="0.004">
+  <properties/>
+  <testcase name="keyless LAN server link is valid (blank or missing key clears it)" classname="com.wearsic.app.SetupDeepLinkTest" time="0.004"/>
+  <testcase name="parses url and key from a pairing link" classname="com.wearsic.app.SetupDeepLinkTest" time="0.0"/>
+  <testcase name="rejects links without a usable url or wrong host" classname="com.wearsic.app.SetupDeepLinkTest" time="0.0"/>
+  <testcase name="parses unencoded values too" classname="com.wearsic.app.SetupDeepLinkTest" time="0.0"/>
+  <system-out><![CDATA[]]></system-out>
+  <system-err><![CDATA[]]></system-err>
+</testsuite>

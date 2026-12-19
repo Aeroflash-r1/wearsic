@@ -1,0 +1,9 @@
+<?xml version="1.0" encoding="UTF-8"?>
+<testsuite name="com.wearsic.app.media.ResolveStreamUriTest" tests="3" skipped="0" failures="0" errors="0" timestamp="2026-12-19T08:08:41.960Z" hostname="runnervmee2he" time="0.025">
+  <properties/>
+  <testcase name="blank uri without a configured server stays blank" classname="com.wearsic.app.media.ResolveStreamUriTest" time="0.024"/>
+  <testcase name="non-blank uris pass through untouched" classname="com.wearsic.app.media.ResolveStreamUriTest" time="0.0"/>
+  <testcase name="blank uri synthesizes from the configured server" classname="com.wearsic.app.media.ResolveStreamUriTest" time="0.001"/>
+  <system-out><![CDATA[]]></system-out>
+  <system-err><![CDATA[]]></system-err>
+</testsuite>

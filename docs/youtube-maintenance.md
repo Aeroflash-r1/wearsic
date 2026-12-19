@@ -9,7 +9,9 @@ future breakage is a small, contained change instead of a hunt.
 | Piece | File | What it talks to |
 | --- | --- | --- |
 | Search (YouTube Music songs/videos) | `wearsic-server/src/main/kotlin/com/wearsic/server/YTMusicService.kt` | `music.youtube.com/youtubei/v1/search` (with continuation tokens) as a guest |
+| **InnerTube client identities (versions/UAs/profiles)** | `wearsic-server/src/main/kotlin/com/wearsic/server/YoutubeClients.kt` | **edit this first when YouTube rejects a client or rotates one** |
 | Suggestions, related, album search, playlist URL, stream target | `wearsic-server/src/main/kotlin/com/wearsic/server/YoutubeGateway.kt` | InnerTube endpoints + NewPipeExtractor fallback |
+| Lean JSON parsing/ranking helpers | `wearsic-server/src/main/kotlin/com/wearsic/server/YoutubeGatewayParsing.kt` | pure functions over already-fetched bodies (visitorData, tickets, album ranking) |
 | Account (likes, mixes, home picks, artists, playlists, cookie) | `wearsic-server/src/main/kotlin/com/wearsic/server/YouTubeAccountService.kt` | the same endpoints, signed in with the cookie |
 | HTTP session / cookie storage | `wearsic-server/src/main/kotlin/com/wearsic/server/YoutubeSession.kt` | cookie header + `SAPISIDHASH` |
 | Audio stream URL | `wearsic-server/src/main/kotlin/com/wearsic/server/YoutubeGateway.kt` + `AudioProxy.kt` + NewPipeExtractor | `youtubei/v1/player` |
@@ -62,6 +64,41 @@ wearsic logs            # watch the request while you retry on the watch
 whole row (`findThumbnailRenderer`). A new nesting shape is usually fixed
 there, in one place.
 
+### Stream resolve returns LOGIN_REQUIRED / 400, or URLs die ~1 MB in
+Client identities in `YoutubeClients.kt` are the first thing to check —
+YouTube rotates/rejects them without notice:
+
+- **1 MB wall (403 at exactly 1,048,576 bytes):** iOS-client URLs die here
+  on throttled networks; VISIONOS URLs survive. `LEAN_CLIENTS` is ranked
+  for exactly this — if a new client takes over, re-probe which family's
+  URLs pull whole songs and re-order the list.
+- **LOGIN_REQUIRED:** that client needs a session `visitorData`
+  (`wantsVisitorData = true`, sourced from `sw.js_data`); without it the
+  player call is rejected before any formats come back.
+- **HTTP 400 / ciphered URLs:** the client version or UA is stale (or the
+  client was dropped upstream — ex-ANDROID/TVHTML5 already were). Bump the
+  version/UA in `YoutubeClients.kt` from a current official client, or
+  drop the profile if YouTube no longer serves it.
+- The gateway hedges (VISIONOS head start, then the rest) and rotates
+  pooled tickets per client family, so one dead client degrades latency
+  before it degrades playback — check `/health` extraction stats and the
+  server log (`Lean player … via <client>`) to see which family is answering.
+
+### Related rail empty but search/playback fine
+`parseRelatedJson` distinguishes **null** (shape not recognised → caller
+falls back to full extraction) from **empty** (shape recognised, every row
+filtered as short/playlist → real answer, no extractor spend). If the rail
+is empty *and* extraction is slow, the shape probably changed:
+
+1. `relatedRail` first tries the known nestings, then a bounded deep
+   search for a `results` array whose rows contain
+   `lockupViewModel`/`compactVideoRenderer` — keyed on row content, not
+   path, so renames usually self-heal. If even that fails it returns null
+   and the extractor path takes over (correct, just slow).
+2. Capture a fixture (§6), diff the row renderer keys, extend
+   `parseLockup`/`parseVideoRenderer` in `YoutubeGateway.kt`, and pin the
+   new shape in `RelatedRailParseTest` before fixing.
+
 ### Playback fails with a stream 403
 YouTube rotated its player. Update NewPipeExtractor:
 
@@ -105,6 +142,12 @@ sideloaded.
 
 ## 5. Keeping it healthy
 
+- **Self-heal:** the server counts consecutive extraction failures; at 6+
+  it probes a canary video, and if that also fails it checks for a signed
+  release, stages it, and restarts (10-minute cooldown, per-version attempt
+  cap). A YouTube-side breakage therefore often fixes itself within minutes
+  via the one-button `extractor-hotfix` workflow — check `wearsic health`
+  (extraction health + update state fields) before debugging by hand.
 - `wearsic doctor` after every server update.
 - Keep the account self-check in the Settings screen handy: it shows whether
   likes/mixes are actually coming back from YouTube.

@@ -234,27 +234,14 @@ class WearsicMediaService : MediaSessionService() {
      *  - device removed while playing → pause (auto-pause on disconnect;
      *    ExoPlayer's becoming-noisy handling covers wired unplug, this
      *    covers Bluetooth teardown explicitly),
-     *  - headphones connect → Spatial effect turns on (persisted, so the
-     *    Settings toggle and the DSP mirror agree).
-     * Registered once in onCreate; the initial Added burst covers
-     * devices that were already connected when the service started.
+     *  - headphones connect → NOTHING. Spatial audio is strictly opt-in
+     *    via the Settings toggle: a previous "first-connect courtesy"
+     *    auto-enabled it (persisted!) on connect, which users experienced
+     *    as the effect turning itself on. Removed entirely — the user's
+     *    explicit toggle is the only writer of the spatial setting now.
+     * Registered once in onCreate.
      */
     private val audioDeviceCallback = object : AudioDeviceCallback() {
-        override fun onAudioDevicesAdded(addedDevices: Array<out AudioDeviceInfo>) {
-            if (addedDevices.any { it.isHeadphoneLike() }) {
-                serviceScope.launch {
-                    val repository = WearsicPreferencesRepository(this@WearsicMediaService)
-                    // Auto-enable is a first-connect courtesy only: once the
-                    // user has explicitly toggled spatial (on OR off), their
-                    // choice wins forever — previously every headphone
-                    // connect (and the initial Added burst at service start)
-                    // silently flipped a user's OFF back to ON.
-                    if (!repository.spatialUserSetFlow.first()) {
-                        repository.setSpatialEnabled(true)
-                    }
-                }
-            }
-        }
 
         override fun onAudioDevicesRemoved(removedDevices: Array<out AudioDeviceInfo>) {
             if (removedDevices.any { it.isHeadphoneLike() }) {

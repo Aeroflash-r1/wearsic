@@ -69,6 +69,7 @@ detect_run() {
     fi
 }
 
+# shellcheck disable=SC1007  # CDPATH= cd is the idiom (clear CDPATH for the cd)
 CLI_DIR="$(CDPATH= cd -- "$(dirname -- "$0")" && pwd)"
 DEST="$(detect_dest)"
 RUN="$(detect_run)"
@@ -2635,8 +2636,35 @@ cmd_funnel() {
     say "Installing the Termux tailscaled build (community project:"
     say "bropines/tailscale-termux-cli)…"
     say ""
-    curl -fsSL https://raw.githubusercontent.com/bropines/tailscale-termux-cli/main/remote-install.sh | bash \
-      || die "tailscaled install failed — see https://github.com/bropines/tailscale-termux-cli"
+    # Pinned by SHA-256: this community installer previously ran via an
+    # unfiltered `curl | bash` against a mutable branch. Download, verify,
+    # then execute the exact bytes we checked. (The community build exists
+    # because official tailscaled needs /dev/net/tun or root on Android;
+    # this one runs userspace networking in Termux.)
+    local _ts_expected="a68b8dbb24f1bfd61d392bee8d39ba8919859cedf0b41481aaa737007ea741de"
+    local _ts_script
+    _ts_script="$(mktemp "${TMPDIR:-/tmp}/wearsic-ts-install.XXXXXX")" \
+      || die "could not create a temp file for the tailscaled installer"
+    curl -fsSL https://raw.githubusercontent.com/bropines/tailscale-termux-cli/main/remote-install.sh -o "$_ts_script" \
+      || { rm -f "$_ts_script"; die "tailscaled installer download failed — see https://github.com/bropines/tailscale-termux-cli"; }
+    if [ "${WEARSIC_TS_ALLOW_UNPINNED:-}" != "1" ]; then
+      local _ts_actual=""
+      if command -v sha256sum >/dev/null 2>&1; then
+        _ts_actual="$(sha256sum "$_ts_script" | cut -d' ' -f1)"
+      elif command -v openssl >/dev/null 2>&1; then
+        _ts_actual="$(openssl dgst -sha256 "$_ts_script" | sed 's/.*= //')"
+      fi
+      if [ -z "$_ts_actual" ]; then
+        rm -f "$_ts_script"
+        die "no sha256sum/openssl available to verify the tailscaled installer — install coreutils (or set WEARSIC_TS_ALLOW_UNPINNED=1 to skip)"
+      fi
+      if [ "$_ts_actual" != "$_ts_expected" ]; then
+        rm -f "$_ts_script"
+        die "tailscaled installer checksum mismatch (expected $_ts_expected, got $_ts_actual) — refusing to run it; upstream may have published a new version this CLI has not pinned yet"
+      fi
+    fi
+    bash "$_ts_script" || { _ts_rc=$?; rm -f "$_ts_script"; die "tailscaled install failed (exit $_ts_rc) — see https://github.com/bropines/tailscale-termux-cli"; }
+    rm -f "$_ts_script"
     # Fresh installs need a hash-table refresh before the new binaries resolve.
     hash -r 2>/dev/null || true
     command -v tailscale >/dev/null 2>&1 \
@@ -4026,12 +4054,16 @@ cf_ensure_cloudflared() {
     fi
     err "Could not install cloudflared from the Termux repository — trying the generic Linux build"
   fi
-  local arch
+  # Pinned release + per-arch SHA-256 (from the GitHub release asset
+  # digests, verified by download): a replaced/mitm'd asset now fails the
+  # checksum below instead of being executed as the tunnel process.
+  # WEARSIC_CF_ALLOW_UNPINNED=1 skips verification (offline mirrors/tests).
+  local arch cf_sha256 cf_version="2026.12.2"
   case "$(uname -m)" in
-    aarch64|arm64)  arch="arm64" ;;
-    x86_64|amd64)   arch="amd64" ;;
-    armv7l|armv8l|arm) arch="arm" ;;
-    i386|i686)      arch="386" ;;
+    aarch64|arm64)  arch="arm64"; cf_sha256="4dcab96c353485a9b7f3919c2762f2875560553469460c821a696b6f16e2d947" ;;
+    x86_64|amd64)   arch="amd64"; cf_sha256="758796d8fdea3c095a6899865e50a7a80b99d12d63a6e0e881ac14dcb1da51c2" ;;
+    armv7l|armv8l|arm) arch="arm"; cf_sha256="e175a36a85d351d0eb2078bd1f7b7b1ce65330644ab85ce30849244f4eb60010" ;;
+    i386|i686)      arch="386";   cf_sha256="ebd67ce26bd6853563b4c1d54ab08f9a48dae125a5de07fd3274c9e1dccc85a2" ;;
     *) err "No cloudflared build for $(uname -m) — install it manually or set CLOUDFLARED_PATH"; return 1 ;;
   esac
   bin="$DEST/bin/cloudflared"
@@ -4042,7 +4074,7 @@ cf_ensure_cloudflared() {
   {
     shim_stage_begin "Cloudflare" "installing cloudflared ($arch)"
     shim_fetch_start \
-      "https://github.com/cloudflare/cloudflared/releases/latest/download/cloudflared-linux-$arch" \
+      "https://github.com/cloudflare/cloudflared/releases/download/$cf_version/cloudflared-linux-$arch" \
       "$tmp" "Cloudflare  installing cloudflared"
     SHIM_PROGRESS_HOOK=shim_fetch_progress
     shim_animate "$SHIM_FETCH_PID"
@@ -4064,6 +4096,23 @@ cf_ensure_cloudflared() {
     SHIM_PROGRESS_HOOK=""
     shim_stage_end ok "cloudflared ($arch)"
   } >&2
+  # SHA-256 verify against the pin above (the ELF-magic check below only
+  # proves "some Linux binary", not "the cloudflared we intended").
+  if [ "${WEARSIC_CF_ALLOW_UNPINNED:-}" != "1" ]; then
+    if ! command -v sha256sum >/dev/null 2>&1; then
+      rm -f "$tmp"
+      err "sha256sum not available — cannot verify the cloudflared download (install coreutils, or set WEARSIC_CF_ALLOW_UNPINNED=1)"
+      return 1
+    fi
+    local cf_actual
+    cf_actual="$(sha256sum "$tmp" | cut -d' ' -f1)"
+    if [ "$cf_actual" != "$cf_sha256" ]; then
+      rm -f "$tmp"
+      err "cloudflared checksum mismatch (expected $cf_sha256, got $cf_actual) — refusing to install"
+      err "  if you are on an offline mirror, set WEARSIC_CF_ALLOW_UNPINNED=1 to skip verification"
+      return 1
+    fi
+  fi
   local magic
   magic="$(head -c 4 "$tmp" 2>/dev/null | od -An -tx1 | tr -d ' \n')"
   if [ "$magic" != "7f454c46" ]; then
@@ -5623,7 +5672,9 @@ cf_start() {
   sub="$(cf_ensure_subdomain "$acc")" || return 1
   perm="$(cf_permanent_url "$sub")" || die "${CF_LAST_ERROR:-invalid permanent URL}"
   cfbin="$(cf_ensure_cloudflared)" || return 1
-  export PATH="$(dirname "$cfbin"):$PATH"
+  local cfbindir
+  cfbindir="$(dirname "$cfbin")"
+  export PATH="$cfbindir:$PATH"
 
   # Two independent "already running" channels: the /proc scan AND the
   # lock. The scan alone once let a second `wearsic cloudflare` past it
@@ -6355,7 +6406,8 @@ EOF
   fi
   if ! mv "$DEST/bin.new" "$DEST/bin" || ! mv "$DEST/lib.new" "$DEST/lib" || [ ! -f "$DEST/bin/wearsic-server" ]; then
     # Half-swapped: restore the previous known-good engine immediately.
-    rm -rf "$DEST/bin" "$DEST/lib"
+    [ -n "$DEST" ] || die "internal error: empty install dir — refusing to delete engine paths"
+    rm -rf "${DEST:?}/bin" "${DEST:?}/lib"
     [ -d "$DEST/bin.prev" ] && mv "$DEST/bin.prev" "$DEST/bin"
     [ -d "$DEST/lib.prev" ] && mv "$DEST/lib.prev" "$DEST/lib"
     die "the swap did not complete — the previous engine was restored"
@@ -6442,7 +6494,8 @@ EOF
   warn "the updated server did not become healthy — rolling back…"
   cmd_stop >/dev/null 2>&1 || true
   if [ -d "$DEST/bin.prev" ]; then
-    rm -rf "$DEST/bin" "$DEST/lib"
+    [ -n "$DEST" ] || die "internal error: empty install dir — refusing to delete engine paths"
+    rm -rf "${DEST:?}/bin" "${DEST:?}/lib"
     mv "$DEST/bin.prev" "$DEST/bin"
     mv "$DEST/lib.prev" "$DEST/lib"
     chmod +x "$DEST/bin/wearsic-server" 2>/dev/null
@@ -6916,6 +6969,38 @@ cmd_device() {
   done
 }
 
+# Package id of Wearsic installed on the watch. Debug/minified builds carry an
+# applicationIdSuffix (com.wearsic.app.test / .minified), so never assume the
+# release id. When several are installed pick the most recently updated one —
+# that is the build just sideloaded.
+watch_pkg_for() {
+  local serial="$1" p first="" best="" best_t="" t
+  for p in com.wearsic.app com.wearsic.app.test com.wearsic.app.minified; do
+    adb -s "$serial" shell pm path "$p" 2>/dev/null | tr -d '\r' \
+      | grep -q '^package:' || continue
+    [ -n "$first" ] || first="$p"
+    t="$(adb -s "$serial" shell dumpsys package "$p" 2>/dev/null \
+      | tr -d '\r' | sed -n 's/^[[:space:]]*lastUpdateTime=//p' | head -1)"
+    if [ -n "$t" ] && { [ -z "$best_t" ] || [ "$t" \> "$best_t" ]; }; then
+      best="$p"; best_t="$t"
+    fi
+  done
+  if [ -n "$best" ]; then printf '%s' "$best"; else printf '%s' "$first"; fi
+}
+
+# Percent-encode one value for a deep-link query string (byte-wise, UTF-8 safe).
+urlencode() {
+  local LC_ALL=C in="$1" out="" i ch n
+  for (( i = 0; i < ${#in}; i++ )); do
+    ch="${in:i:1}"
+    case "$ch" in
+      [a-zA-Z0-9.~_-]) out+="$ch" ;;
+      *) printf -v n '%d' "'$ch"; printf -v ch '%%%02X' $(( n & 0xFF )); out+="$ch" ;;
+    esac
+  done
+  printf '%s' "$out"
+}
+
 cmd_sideload() {
   local repo tag apk device download_only=0
   repo="${WEARSIC_REPO:-Aeroflash-r1/wearsic}"
@@ -7026,7 +7111,8 @@ cmd_sideload() {
       *INSTALL_FAILED_UPDATE_INCOMPATIBLE*)
         err "signature mismatch — a different build (e.g. the debug APK) is installed on the watch"
         say "Remove it first (this clears watch-side app data):"
-        say "  adb -s $serial uninstall com.wearsic.app"
+        say "  adb -s $serial shell pm list packages | grep wearsic"
+        say "  adb -s $serial uninstall <that package>"
         say "Then run this command again."
         exit 1 ;;
       *INSTALL_FAILED_VERSION_DOWNGRADE*)
@@ -7039,18 +7125,20 @@ cmd_sideload() {
         exit 1 ;;
     esac
   fi
-  local onwatch
-  onwatch="$(adb -s "$serial" shell dumpsys package com.wearsic.app 2>/dev/null \
+  local onpkg onwatch
+  onpkg="$(watch_pkg_for "$serial")"
+  [ -n "$onpkg" ] || onpkg="com.wearsic.app"
+  onwatch="$(adb -s "$serial" shell dumpsys package "$onpkg" 2>/dev/null \
     | awk -F= '/versionName=/ { print $2; exit }' | tr -d '\r')"
-  [ -n "$onwatch" ] && kv "on watch" "$onwatch"
+  [ -n "$onwatch" ] && kv "on watch" "$onwatch ($onpkg)"
   # Wear OS never surfaces the "Install unknown apps" toggle, so an app that
   # creates its own PackageInstaller session is blocked until this app-op is
   # granted. Do it during the one adb install; every later update can then be
   # installed from the watch (Settings > App Update) with no adb at all.
-  if adb -s "$serial" shell appops set com.wearsic.app REQUEST_INSTALL_PACKAGES allow >/dev/null 2>&1; then
+  if adb -s "$serial" shell appops set "$onpkg" REQUEST_INSTALL_PACKAGES allow >/dev/null 2>&1; then
     kv "self-update" "in-app installs allowed"
   else
-    note "in-app updates need (one time): adb shell appops set com.wearsic.app REQUEST_INSTALL_PACKAGES allow"
+    note "in-app updates need (one time): adb shell appops set $onpkg REQUEST_INSTALL_PACKAGES allow"
   fi
   return 0
 }
@@ -7058,10 +7146,16 @@ cmd_sideload() {
 # Send the server address + API key straight to the watch app over adb —
 # no typing a 24-character address (and a secret) on a 1.4" keyboard.
 #
-# File contract with the watch app (imported on next launch, then deleted):
-#   /sdcard/Android/data/com.wearsic.app/files/wearsic-pairing.env
+# Delivery is the watch app's `wearsic://setup` deep link (launched on the
+# watch with the right package id, including `.test` / `.minified` builds),
+# plus the legacy pairing file in that package's external files dir:
+#   /sdcard/Android/data/<package>/files/wearsic-pairing.env
 #     WEARSIC_SERVER_URL=<url>
 #     WEARSIC_API_KEY=<key>      (empty value clears the stored key)
+#
+# --reverse uses `adb reverse tcp:<port> tcp:<port>` and pairs the watch with
+# http://127.0.0.1:<port>: for watches that cannot reach this phone's Wi-Fi
+# address (client isolation, USB-only adb). It lasts while adb stays connected.
 #
 # The address is probed (/health) BEFORE it reaches the watch: "can't
 # connect" after pairing is nearly always a stopped server or a funnel that
@@ -7069,17 +7163,18 @@ cmd_sideload() {
 # looking at a keyboard. --skip-check overrides.
 cmd_pair() {
   installed
-  local url="" mode="lan" device="" skip_check=0 restart=0
+  local url="" mode="lan" device="" skip_check=0 restart=0 reverse=0 reverse_port=""
   while [ $# -gt 0 ]; do
     case "$1" in
       --funnel) mode="funnel"; shift ;;
       --lan)    mode="lan"; shift ;;
+      --reverse) reverse=1; shift ;;
       --device|-s) [ -n "${2:-}" ] || die "--device needs an adb serial (see: adb devices)"; device="$2"; shift 2 ;;
       --skip-check) skip_check=1; shift ;;
       --restart) restart=1; shift ;;
       -h|--help) usage; return 0 ;;
       http://*|https://*) url="$1"; shift ;;
-      *) die "Unknown option for 'wearsic pair': $1 (try: wearsic pair [URL] [--funnel|--lan] [--device SERIAL])" ;;
+      *) die "Unknown option for 'wearsic pair': $1 (try: wearsic pair [URL] [--funnel|--lan|--reverse] [--device SERIAL])" ;;
     esac
   done
   brand "pair"
@@ -7112,6 +7207,14 @@ cmd_pair() {
     http://[!/]*|https://[!/]*) : ;;
     *) die "the address must look like http://host:port — got: $url" ;;
   esac
+  if [ "$reverse" = "1" ] && [ "$mode" = "funnel" ]; then
+    die "--reverse pairs with the local http://127.0.0.1 address, not a funnel URL"
+  fi
+  if [ "$reverse" = "1" ]; then
+    reverse_port="$(printf '%s' "$url" | sed -n 's#^[a-z]*://[^/:]*:\([0-9][0-9]*\).*#\1#p')"
+    [ -n "$reverse_port" ] || reverse_port="$(printf '%s' "$url" | sed -n 's#^[a-z]*://[^/:]*/.*#80#p')"
+    [ -n "$reverse_port" ] || reverse_port="$(port)"
+  fi
 
   # 2. The key. A funnel address is public — same rule as cmd_funnel.
   local key; key="$(api_key)"
@@ -7182,38 +7285,77 @@ cmd_pair() {
   model="$(adb -s "$serial" shell getprop ro.product.model 2>/dev/null | tr -d '\r' | head -1)"
   [ -n "$model" ] && kv "device" "$model ($serial)"
 
-  # 6. Deliver the pairing file, then read it back: a silently truncated
-  #    push must fail HERE, not on the watch.
-  local dir="/sdcard/Android/data/com.wearsic.app/files"
-  local pfile="$dir/wearsic-pairing.env" pw
+  # Where is the watch app installed? Debug side-by-side builds use
+  # com.wearsic.app.test (or .minified); the release id may not exist at all.
+  local pkg
+  pkg="$(watch_pkg_for "$serial")"
+  if [ -z "$pkg" ]; then
+    err "Wearsic is not installed on the watch"
+    say "Install the watch APK first:  wearsic sideload --apk <Wearsic-watch-debug.apk> --device $serial"
+    exit 1
+  fi
+  kv "watch app" "$pkg"
+
+  # Optional tunnel for watches that cannot reach this phone's LAN address.
+  if [ "$reverse" = "1" ]; then
+    if adb -s "$serial" reverse "tcp:$reverse_port" "tcp:$reverse_port" >/dev/null 2>&1; then
+      ok "adb reverse tcp:$reverse_port → this phone (active while adb stays connected)"
+      url="http://127.0.0.1:$reverse_port"
+    else
+      err "adb reverse failed — keeping $url"
+    fi
+  fi
+
+  # 6. Legacy pairing file (fallback for older watch builds): best effort.
+  #    A failed push must not stop the deep link below — that is the primary
+  #    delivery path and needs no storage access at all.
+  local file_ok=0
+  local dir="/sdcard/Android/data/$pkg/files"
+  local pfile="$dir/wearsic-pairing.env" pw back
   pw="$(mktemp)"
   printf 'WEARSIC_SERVER_URL=%s\nWEARSIC_API_KEY=%s\n' "$url" "$key" > "$pw"
-  adb -s "$serial" shell mkdir -p "$dir" >/dev/null 2>&1
-  if ! adb -s "$serial" push "$pw" "$pfile" >/dev/null 2>&1; then
-    rm -f "$pw"
-    err "adb push failed — is the watch still connected? (check: adb devices)"
-    exit 1
-  fi
-  local back; back="$(adb -s "$serial" shell cat "$pfile" 2>/dev/null | tr -d '\r')"
-  if [ "$back" != "$(tr -d '\r' < "$pw")" ]; then
-    rm -f "$pw"
-    err "the pushed file did not read back correctly — try again (watch storage full?)"
-    exit 1
+  if adb -s "$serial" shell mkdir -p "$dir" >/dev/null 2>&1 \
+    && adb -s "$serial" push "$pw" "$pfile" >/dev/null 2>&1; then
+    back="$(adb -s "$serial" shell cat "$pfile" 2>/dev/null | tr -d '\r')"
+    if [ "$back" = "$(tr -d '\r' < "$pw")" ]; then
+      file_ok=1
+    else
+      # A truncated/stale file is worse than none: remove it.
+      adb -s "$serial" shell rm -f "$pfile" >/dev/null 2>&1 || true
+    fi
   fi
   rm -f "$pw"
-  ok "address + key delivered to the watch"
 
   # Deep link: open the pairing handler on the watch right now so the
-  # values apply immediately (older builds ignore it and use the file on
-  # next launch). The link is also shown for manual use (QR/browser).
-  local deep_link url_enc key_enc
-  url_enc="$(python3 -c 'import urllib.parse,sys;print(urllib.parse.quote(sys.argv[1],safe=""))' "$url" 2>/dev/null || printf %s "$url")"
-  key_enc="$(python3 -c 'import urllib.parse,sys;print(urllib.parse.quote(sys.argv[1],safe=""))' "$key" 2>/dev/null || printf %s "$key")"
-  deep_link="wearsic://setup?url=$url_enc&key=$key_enc"
-  adb -s "$serial" shell "am start -a android.intent.action.VIEW -d '$deep_link'" >/dev/null 2>&1 || true
+  # values apply immediately (and older builds still use the file on
+  # next launch). The keyless form is valid and clears any stored key.
+  local deep_link url_enc key_enc launched=0 out
+  url_enc="$(urlencode "$url")"
+  key_enc="$(urlencode "$key")"
+  if [ -n "$key" ]; then
+    deep_link="wearsic://setup?url=$url_enc&key=$key_enc"
+  else
+    deep_link="wearsic://setup?url=$url_enc"
+  fi
+  out="$(adb -s "$serial" shell "am start -a android.intent.action.VIEW -p '$pkg' -d '$deep_link'" 2>&1)" || true
+  if [ -n "$out" ] && ! printf '%s' "$out" | grep -q 'Error:'; then
+    launched=1
+  fi
+  if [ "$launched" = "1" ]; then
+    ok "pairing sent to $pkg"
+  elif [ "$file_ok" = "1" ]; then
+    warn "deep link could not open the watch app — pairing file written instead"
+    [ -n "$out" ] && printf '%s\n' "$out" | sed 's/^/      /'
+  else
+    [ -n "$out" ] && printf '%s\n' "$out" | sed 's/^/      /'
+    err "could not deliver the pairing to the watch"
+    say "  ▸ is $pkg installed and enabled?  wearsic sideload --apk <watch-apk> --device $serial"
+    say "  ▸ update the watch app if the deep-link receiver is missing"
+    exit 1
+  fi
 
   if [ "$restart" = "1" ]; then
-    adb -s "$serial" shell am force-stop com.wearsic.app >/dev/null 2>&1
+    adb -s "$serial" shell am force-stop "$pkg" >/dev/null 2>&1
     say "closed Wearsic on the watch so the next open applies the pairing"
   fi
 
@@ -7221,7 +7363,13 @@ cmd_pair() {
   #    on the watch; `wearsic url` shows it when you need it).
   printf '\n'
   kv "server" "$url"
-  kv "deep link" "wearsic://setup?url=$url_enc&key=•••• launched on watch"
+  local how="written as pairing file (open Wearsic to apply)"
+  [ "$launched" = "1" ] && how="launched on watch"
+  if [ -n "$key" ]; then
+    kv "deep link" "wearsic://setup?url=$url_enc&key=•••• $how"
+  else
+    kv "deep link" "wearsic://setup?url=$url_enc $how (no key)"
+  fi
   if [ -n "$key" ]; then
     kv "api key" "delivered — the same one 'wearsic url' shows"
   else
@@ -8030,7 +8178,7 @@ usage() {
   item "connect" "link the watch (adb)" "find + connect the watch over wireless debugging (--forget to reset)"
   item "device [delete]" "adb devices / clean up" "list adb devices, or remove stale ones (offline or changed ports)"
   item "sideload [tag]" "install the watch app" "install the release app on the watch (adb)"
-  item "pair [URL]" "send to the watch (adb)" "send address + key to the watch (adb, no typing)"
+  item "pair [URL]" "send to the watch (adb)" "send address + key to the watch (adb: --reverse, --skip-check, --device)"
 
   ICOL=16
   section "Engine" lavender

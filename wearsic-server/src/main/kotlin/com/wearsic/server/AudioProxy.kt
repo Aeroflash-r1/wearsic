@@ -609,6 +609,11 @@ class AudioProxy(
                         val outcome = client.fetchClosedChunks(
                             target.url, start + openWritten, lastByte, blockBytes = chunkBytes,
                             maxRefreshes = 8,
+                            // Rotation must not bypass the SSRF guard the
+                            // initial target passed (defense in depth: the
+                            // refresh lambda already filters, this re-checks
+                            // inside the stream loop for every future caller).
+                            urlAllowed = { upstreamGuard.isAllowed(it) },
                             emit = { buf, n ->
                                 writeFully(buf, 0, n)
                                 countWrite(n)

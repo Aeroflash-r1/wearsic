@@ -45,7 +45,7 @@ class SettingsViewModel(application: Application) : AndroidViewModel(application
 
     /** Shared with every other screen — see LibraryViewModel's note. */
     private val container = (application as? WearsicApp)?.container
-        ?: com.wearsic.app.di.AppContainer(application)
+        ?: com.wearsic.app.di.AppContainer.shared(application)
     private val preferencesRepository = container.preferencesRepository
     private val musicRepository = container.musicRepository
     private val appUpdateManager = container.appUpdateManager
@@ -213,7 +213,34 @@ class SettingsViewModel(application: Application) : AndroidViewModel(application
         preferencesRepository.serverProfilesFlow
             .stateIn(viewModelScope, SharingStarted.WhileSubscribed(5000), emptyList())
 
+    /** Outcome of a wrist-initiated pairing request / the last applied push. */
+    private val _watchPairStatus = MutableStateFlow<String?>(null)
+    val watchPairStatus: StateFlow<String?> = _watchPairStatus.asStateFlow()
+
+    /**
+     * Asks the phone for its server address + key over the Wear OS Data
+     * Layer. The phone answers automatically; the answer arrives in
+     * [PairingMessageService] and is surfaced in [watchPairStatus] via
+     * [com.wearsic.app.data.PairingEvents].
+     */
+    fun pairWithPhone() {
+        _watchPairStatus.value = "Asking your phone…"
+        viewModelScope.launch {
+            val result = com.wearsic.app.data.PairRequestClient.request(getApplication())
+            _watchPairStatus.value = if (result.sentTo > 0) {
+                "Request sent to ${result.names.joinToString()} — applying…"
+            } else {
+                result.error ?: "No phone answered"
+            }
+        }
+    }
+
     init {
+        viewModelScope.launch {
+            com.wearsic.app.data.PairingEvents.status.collect { message ->
+                if (message != null) _watchPairStatus.value = message
+            }
+        }
         // `wearsic pair` may have run while this process was already alive
         // (a watch app is rarely killed). The app-start import only covers
         // cold starts; importing on Settings entry covers warm ones, so the

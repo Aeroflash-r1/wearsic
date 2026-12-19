@@ -15,8 +15,8 @@ android {
     applicationId = "com.wearsic.app"
     minSdk = 26
     targetSdk = 36
-    versionCode = 18
-    versionName = "1.0.15"
+    versionCode = 19
+    versionName = "1.0.16"
 
     testInstrumentationRunner = "androidx.test.runner.AndroidJUnitRunner"
   }
@@ -99,12 +99,22 @@ ksp {
 // Some unused dependencies are commented out below instead of being removed.
 // This makes it easy to add them back in the future if needed.
 dependencies {
+  // Shared wire/domain/transport code (DTOs, API client, URL policy,
+  // SecretBox).
+  implementation(project(":shared"))
   implementation(platform(libs.androidx.compose.bom))
   implementation(libs.androidx.activity.compose)
   implementation(libs.androidx.wear.compose.material3)
   implementation(libs.androidx.wear.compose.foundation)
   implementation(libs.androidx.wear.compose.navigation)
   implementation(libs.androidx.wear.tiles)
+  // Pairing over the Wear OS Data Layer (PairingMessageService).
+  // GMS drags in androidx.fragment 1.1.0, which trips the fatal
+  // InvalidFragmentVersionForActivityResult release lint; the watch app
+  // uses no fragments, so drop the unused transitive dependency.
+  implementation(libs.play.services.wearable) {
+    exclude(group = "androidx.fragment", module = "fragment")
+  }
   implementation(libs.androidx.wear.tooling.preview)
   implementation(libs.androidx.media3.exoplayer)
   implementation(libs.androidx.media3.session)

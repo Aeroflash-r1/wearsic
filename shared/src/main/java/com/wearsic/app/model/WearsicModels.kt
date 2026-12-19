@@ -128,7 +128,7 @@ internal fun isPlausibleSyncedLines(lines: List<LyricLine>, durationMs: Long): B
  * times. Applied to fresh fetches AND cached Room rows (a bad entry
  * cached by an older build must not resurrect its wrong timings).
  */
-internal fun Lyrics.withPlausibleSync(durationMs: Long): Lyrics {
+fun Lyrics.withPlausibleSync(durationMs: Long): Lyrics {
     if (mode != LyricsMode.Synced) return this
     if (isPlausibleSyncedLines(lines, durationMs)) return this
     return copy(

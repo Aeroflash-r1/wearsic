@@ -3,8 +3,59 @@
 Notable changes, newest first. The format is close to
 [Keep a Changelog](https://keepachangelog.com/).
 
-The current app and server are both **1.0.15** (`app/build.gradle.kts`,
+The current app and server are both **1.0.16** (`app/build.gradle.kts`,
 `ServerVersion.kt`).
+
+## 1.0.16 - 2026-12-19
+
+### Added
+
+- **Watch pairing over adb actually works now:** `wearsic pair` and the new
+  standalone `scripts/pair-watch-adb.sh` deliver the
+  `wearsic://setup?url=…&key=…` deep link, auto-detect side-by-side builds
+  (`com.wearsic.app`, `.test`, `.minified`), accept keyless LAN servers, and
+  support `--reverse` (`adb reverse`) when the watch cannot reach the phone's
+  Wi-Fi address. The watch validates the link and confirms "Paired with
+  server"; older builds still get the pairing-file fallback.
+- Wear OS Data Layer pairing and queue handoff on the watch
+  (`PairingMessageService`, `PairRequestClient`, `HandoffClient`), server
+  profiles with failover, saved queue persistence, and the watch-side
+  "Pair with phone" action.
+- Server: `GET /api/tunnel` exposes the address recorded by
+  `wearsic cloudflare`; `GET /api/updates/manifest` plus watch/phone APK
+  download routes; pinned `cloudflared` downloader
+  (`scripts/get-cloudflared.sh`) and `wearsic cloudflare` support.
+- Server: split HTTP layer (`ServerHttp`, `YoutubeClients`,
+  `YoutubeGatewayParsing`), OkHttp transport, JDBC database layer,
+  configurable baseline security headers, and an embedded-engine entry point
+  so the same engine can run outside Termux.
+- Docker: runs as an unprivileged `wearsic` user via
+  `docker-entrypoint.sh`, uses digest-pinned base images, and
+  `docker-compose.yml` now refuses to start without `WEARSIC_API_KEY`.
+- Watch UI/offline work: compact offline indicator, cached Home/Library/
+  favorites, persistent hosting notification with Stop, improved Now Playing
+  controls (always-visible previous/next, buffering indicator, immediate
+  tap-to-play), and a spinner while lyrics load.
+
+### Fixed
+
+- Watch pairing regressions: keyless servers no longer fail validation,
+  explicit pairing activates the pushed server profile, and inbound handoff
+  actually starts playback on the watch.
+- Server streaming and range-proxy edge cases, history tracking queue
+  durability, and engine self-heal/update staging.
+- Lyrics: AI-first translation on the server when an OpenAI-compatible
+  provider is configured, with alignment-preserving fallback; implausible
+  synced timing falls back to plain lines.
+
+### Changed
+
+- Shared wire/domain/validation code moved to the `:shared` module used by
+  the watch app.
+- `codemagic.yaml` and CI now verify the pinned Android command-line tools
+  archive and run the signing-keys and watch-connect CLI test suites.
+- Performance work: faster database queries and history writes, fewer
+  allocations in audio/download paths, and reduced watch cold-start work.
 
 ## 1.0.15 - 2026-12-14
 

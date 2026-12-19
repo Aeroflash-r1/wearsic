@@ -449,7 +449,10 @@ class WearsicPreferencesRepository(private val context: Context) {
             if (raw.isNullOrBlank()) {
                 emptyList()
             } else {
-                runCatching { Json.decodeFromString<List<ServerProfile>>(raw) }
+                // Profiles embed API keys: stored SecretBox-encrypted
+                // (legacy plaintext payloads decode transparently).
+                val json = SecretBox.decodeSecret(raw)
+                runCatching { Json.decodeFromString<List<ServerProfile>>(json) }
                     .getOrElse { emptyList() }
             }
         }
@@ -459,7 +462,8 @@ class WearsicPreferencesRepository(private val context: Context) {
             if (profiles.isEmpty()) {
                 preferences.remove(KEY_SERVER_PROFILES)
             } else {
-                preferences[KEY_SERVER_PROFILES] = Json.encodeToString(profiles)
+                preferences[KEY_SERVER_PROFILES] =
+                    SecretBox.encodeSecret(Json.encodeToString(profiles))
             }
         }
     }
@@ -483,13 +487,13 @@ class WearsicPreferencesRepository(private val context: Context) {
             emit(emptyPreferences())
         }
         .map { preferences ->
-            preferences[KEY_API_KEY] ?: ""
+            SecretBox.decodeSecret(preferences[KEY_API_KEY])
         }
 
     suspend fun getApiKey(): String {
         return context.dataStore.data
             .catch { emit(emptyPreferences()) }
-            .map { preferences -> preferences[KEY_API_KEY] ?: "" }
+            .map { preferences -> SecretBox.decodeSecret(preferences[KEY_API_KEY]) }
             .first()
     }
 
@@ -512,7 +516,7 @@ class WearsicPreferencesRepository(private val context: Context) {
         }
         val cleanKey = Validation.validateApiKey(key).getOrNull() ?: return null
         editPreferences { preferences ->
-            preferences[KEY_API_KEY] = cleanKey
+            preferences[KEY_API_KEY] = SecretBox.encodeSecret(cleanKey)
         }
         return cleanKey
     }

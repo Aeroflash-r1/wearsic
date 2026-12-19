@@ -35,6 +35,7 @@
 # on every collection) — see jvm_flags_for_java below.
 set -u
 
+# shellcheck disable=SC1007  # CDPATH= cd idiom
 SCRIPT_DIR="$(CDPATH= cd -- "$(dirname -- "$0")" && pwd)"
 LOG="$SCRIPT_DIR/wearsic-server.log"
 
@@ -92,6 +93,7 @@ if [ -f "$SCRIPT_DIR/.env" ]; then
       \"*\") _env_val="${_env_val:1:${#_env_val}-2}" ;;
     esac
     printf -v "$_env_key" '%s' "$_env_val"
+    # shellcheck disable=SC2163  # indirect export by design: printf -v set $_env_key above
     export "$_env_key"
   done <"$SCRIPT_DIR/.env"
   set +a
@@ -212,9 +214,7 @@ export WEARSIC_DB_PATH="${WEARSIC_DB_PATH:-$SCRIPT_DIR/wearsic.db}"
 if ! java -version >/dev/null 2>&1; then
   _shim="${WEARSIC_JVM_SHIM:-}"
   if [ -z "$_shim" ]; then
-    for _c in "$HOME/.wearsic/libmprotect-shim.so"; do
-      [ -f "$_c" ] && { _shim="$_c"; break; }
-    done
+    [ -f "$HOME/.wearsic/libmprotect-shim.so" ] && _shim="$HOME/.wearsic/libmprotect-shim.so"
   fi
   if [ -n "$_shim" ]; then
     LD_PRELOAD="$_shim${LD_PRELOAD:+:$LD_PRELOAD}"
@@ -384,7 +384,8 @@ rollback_engine() { # $1 = machine-readable reason
     return 1
   fi
   log "ROLLING BACK to previous known-good engine ($reason)…"
-  rm -rf "$PKG_DIR/bin" "$PKG_DIR/lib" "$PKG_DIR/bin.new" "$PKG_DIR/lib.new"
+  [ -n "$PKG_DIR" ] || { log "ERROR: empty PKG_DIR — refusing to delete engine paths"; return 1; }
+  rm -rf "${PKG_DIR:?}/bin" "${PKG_DIR:?}/lib" "${PKG_DIR:?}/bin.new" "${PKG_DIR:?}/lib.new"
   mv "$PKG_DIR/bin.prev" "$PKG_DIR/bin"
   mv "$PKG_DIR/lib.prev" "$PKG_DIR/lib"
   APP="$PKG_DIR/bin/wearsic-server"

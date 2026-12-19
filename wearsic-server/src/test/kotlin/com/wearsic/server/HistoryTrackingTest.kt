@@ -4,7 +4,7 @@ import com.sun.net.httpserver.HttpServer
 import java.io.File
 import java.net.InetSocketAddress
 import java.net.URLDecoder
-import java.net.http.HttpClient
+import okhttp3.OkHttpClient
 import java.nio.file.Files
 import java.util.concurrent.CopyOnWriteArrayList
 import kotlinx.coroutines.CoroutineScope
@@ -445,7 +445,7 @@ class HistoryTrackingTest {
                 request,
                 HistoryConfig(mode = HistoryMode.LIVE, requestTimeoutMs = 5000),
                 cookie = "SAPISID=test-sapisid; SID=test-sid",
-                http = HttpClient.newHttpClient(),
+                http = OkHttpClient(),
             )
             assertEquals(204, result.status)
             assertFalse(result.authExpired)

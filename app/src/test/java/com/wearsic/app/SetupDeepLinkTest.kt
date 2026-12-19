@@ -21,11 +21,22 @@ class SetupDeepLinkTest {
     }
 
     @Test
-    fun `rejects anything that is not a complete pairing link`() {
+    fun `keyless LAN server link is valid (blank or missing key clears it)`() {
+        assertEquals(
+            "http://192.168.1.41:8080" to "",
+            parseSetupDeepLink("wearsic://setup?url=http%3A%2F%2F192.168.1.41%3A8080"),
+        )
+        assertEquals(
+            "http://192.168.1.41:8080" to "",
+            parseSetupDeepLink("wearsic://setup?url=http://192.168.1.41:8080&key="),
+        )
+    }
+
+    @Test
+    fun `rejects links without a usable url or wrong host`() {
         assertNull(parseSetupDeepLink(null))
         assertNull(parseSetupDeepLink(""))
         assertNull(parseSetupDeepLink("https://example.com/?url=http://x&key=y"))
-        assertNull(parseSetupDeepLink("wearsic://setup?url=http://x:8080")) // no key
         assertNull(parseSetupDeepLink("wearsic://setup?key=abc12345")) // no url
         assertNull(parseSetupDeepLink("wearsic://setup?url=ftp://x&key=abc12345"))
         assertNull(parseSetupDeepLink("wearsic://other?url=http://x&key=abc12345"))

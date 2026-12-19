@@ -31,6 +31,10 @@ workflows:
           if ! command -v sdkmanager >/dev/null 2>&1; then
             mkdir -p "$ANDROID_HOME/cmdline-tools"
             curl -fsSL "https://dl.google.com/android/repository/commandlinetools-linux-14742923_latest.zip" -o /tmp/cmdline-tools.zip
+            # Pinned SHA-256 of the exact archive above (computed from the
+            # dl.google.com artifact): a tampered/mirrored download fails here
+            # instead of executing tools from an unverified zip.
+            echo "04453066b540409d975c676d781da1477479dde3761310f1a7eb92a1dfb15af7  /tmp/cmdline-tools.zip" | sha256sum -c -
             unzip -q /tmp/cmdline-tools.zip -d "$ANDROID_HOME/cmdline-tools"
             mv "$ANDROID_HOME/cmdline-tools/cmdline-tools" "$ANDROID_HOME/cmdline-tools/latest"
           fi

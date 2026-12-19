@@ -27,7 +27,7 @@ import kotlinx.coroutines.launch
 class LyricsViewModel(application: Application) : AndroidViewModel(application) {
 
     private val container = (application as? com.wearsic.app.WearsicApp)?.container
-        ?: AppContainer(application)
+        ?: AppContainer.shared(application)
     private val musicRepository = container.musicRepository
     private val lyricsStore = container.lyricsStore
     private val preferencesRepository = container.preferencesRepository

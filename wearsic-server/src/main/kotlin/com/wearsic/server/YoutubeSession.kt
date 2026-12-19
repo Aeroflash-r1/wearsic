@@ -22,6 +22,19 @@ import org.slf4j.LoggerFactory
  * yields null — the caller treats it as "no cookie" instead of sending a
  * garbled credential to YouTube.
  */
+/**
+ * Stable cache-key fragment for "which cookie produced this cached page".
+ * Replaces `String.hashCode()` (32-bit): two different account cookies
+ * colliding on a home/mixes/artist cache key would serve one account's
+ * cached page under another's key. 16 hex chars of SHA-256 is ample for a
+ * cache discriminator and never embeds the credential itself.
+ */
+internal fun cookieCacheKey(cookie: String): String =
+    java.security.MessageDigest.getInstance("SHA-256")
+        .digest(cookie.toByteArray(Charsets.UTF_8))
+        .joinToString("") { "%02x".format(it) }
+        .take(16)
+
 internal object CookieCipher {
     const val PREFIX = "enc:v1:"
     const val KEY_BYTES = 32
@@ -209,7 +222,33 @@ object YoutubeSession {
                 log.error("Cookie key file ${keyFile.path} is invalid — cookie persistence disabled")
                 return null
             }
+            // Tighten an existing key file that is group/other-readable
+            // (e.g. created by an older build or a manual copy): the key
+            // decrypts the account cookie, so 0600 is the floor.
+            runCatching {
+                val perms = java.nio.file.Files.getPosixFilePermissions(keyFile.toPath())
+                val ownerOnly = setOf(
+                    java.nio.file.attribute.PosixFilePermission.OWNER_READ,
+                    java.nio.file.attribute.PosixFilePermission.OWNER_WRITE,
+                )
+                if (perms != ownerOnly) {
+                    log.warn(
+                        "cookie.key permissions were {} — tightening to owner-only (0600).",
+                        perms,
+                    )
+                    java.nio.file.Files.setPosixFilePermissions(keyFile.toPath(), ownerOnly)
+                }
+            }
             cipherKey = decoded
+            // The generated key file lives in the same state dir as
+            // wearsic.db: stealing both defeats at-rest encryption. Warn
+            // once per process (this branch runs once — the key is cached
+            // above) so operators know to move the key into the environment.
+            log.warn(
+                "Using generated cookie.key next to the database. For stronger " +
+                    "at-rest protection set WEARSIC_COOKIE_ENCRYPTION_KEY in the " +
+                    "environment so the key is not stored beside wearsic.db.",
+            )
             return decoded
         }
         return try {

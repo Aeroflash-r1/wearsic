@@ -4,8 +4,10 @@ import org.junit.jupiter.api.io.TempDir
 import java.nio.file.Path
 import kotlin.test.Test
 import kotlin.test.assertEquals
+import kotlin.test.assertFalse
 import kotlin.test.assertNotNull
 import kotlin.test.assertNull
+import kotlin.test.assertTrue
 class DatabaseTest {
 
     @TempDir
@@ -123,6 +125,27 @@ class DatabaseTest {
     fun `unknown playlist id returns null detail`() {
         val db = newDb()
         assertNull(db.getPlaylistTracks("nope"))
+    }
+
+    @Test
+    fun `rename playlist updates the name and reports missing ids`() {
+        val db = newDb()
+        val pl = db.createPlaylist("Old name")
+
+        assertTrue(db.renamePlaylist(pl.id, "New name"))
+        assertEquals("New name", db.getPlaylistTracks(pl.id)!!.name)
+        assertFalse(db.renamePlaylist("missing", "x"))
+    }
+
+    @Test
+    fun `delete playlist removes its tracks and reports missing ids`() {
+        val db = newDb()
+        val pl = db.createPlaylist("Gone")
+        db.addTrackToPlaylist(pl.id, track("t1"))
+
+        assertTrue(db.deletePlaylist(pl.id))
+        assertNull(db.getPlaylistTracks(pl.id))
+        assertFalse(db.deletePlaylist(pl.id))
     }
 
     // ---------------- Settings (cookie persistence) ----------------

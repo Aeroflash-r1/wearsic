@@ -106,6 +106,9 @@ data class PlaylistSummaryDto(
 data class CreatePlaylistRequest(val name: String)
 
 @Serializable
+data class RenamePlaylistRequest(val name: String)
+
+@Serializable
 data class ExtractionHealthDto(
     val successCount: Int = 0,
     val failureCount: Int = 0,
@@ -398,6 +401,53 @@ data class AppUpdateResponse(
 )
 
 /**
+ * One component of the unified update manifest (`GET /api/updates/manifest`).
+ * `downloadPath` is server-relative and always goes through the same /api key
+ * check as the manifest itself.
+ */
+@Serializable
+data class UpdateArtifactDto(
+    val available: Boolean = false,
+    val versionName: String? = null,
+    val versionCode: Int = 0,
+    val sizeBytes: Long = 0,
+    val sha256: String? = null,
+    val notes: String? = null,
+    val downloadPath: String? = null,
+    val error: String? = null,
+)
+
+/**
+ * Unified update view for the phone's Update Center: what the server can
+ * offer for itself, the watch and the phone in one round trip. Artifacts are
+ * still verified individually (SHA-256 + Android's APK signature check).
+ */
+@Serializable
+data class UpdateManifestResponse(
+    val schema: Int = 1,
+    val serverVersion: String,
+    val generatedAtMillis: Long,
+    val watch: UpdateArtifactDto = UpdateArtifactDto(),
+    val phone: UpdateArtifactDto = UpdateArtifactDto(),
+)
+
+/**
+ * Tunnel state advertised to the phone's remote-access card
+ * (`GET /api/tunnel`), read from the `wearsic cloudflare` CLI's
+ * `<state>/cloudflare.json`. `url` is the permanent Worker address when a
+ * Worker is deployed; `origin` is the current Quick Tunnel address (random,
+ * changes on restart). Null fields mean no tunnel has been recorded yet.
+ */
+@Serializable
+data class TunnelStatusResponse(
+    val url: String? = null,
+    val origin: String? = null,
+    val worker: String? = null,
+    val status: String? = null,
+    val updatedAtMillis: Long = 0L,
+)
+
+/**
  * Cache-admin surface (`GET /api/cache/status`, `POST /api/cache/clear`).
  * Sizes and removal counts only — never keys or values. JSON-only: these
  * admin endpoints are not Protobuf-negotiated, so no field numbers.
@@ -411,6 +461,21 @@ data class CacheStatDto(
 @Serializable
 data class CacheStatusResponse(
     val caches: Map<String, CacheStatDto> = emptyMap(),
+)
+
+/**
+ * Result of POST /api/admin/engine/update (phone "Fix server"):
+ * whether a newer signed engine exists, whether it was staged for the
+ * supervisor to apply, and the failure text when it was not.
+ */
+@Serializable
+data class EngineUpdateResponse(
+    val available: Boolean = false,
+    val version: String? = null,
+    val staged: Boolean = false,
+    val notes: String? = null,
+    val latestKnownVersion: String? = null,
+    val error: String? = null,
 )
 
 @Serializable

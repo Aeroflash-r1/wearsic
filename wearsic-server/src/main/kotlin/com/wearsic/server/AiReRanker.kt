@@ -1,11 +1,15 @@
 package com.wearsic.server
 
 import kotlinx.coroutines.CancellationException
-import kotlinx.coroutines.future.await
 import kotlinx.coroutines.withTimeoutOrNull
 import kotlinx.serialization.Serializable
 import kotlinx.serialization.encodeToString
 import kotlinx.serialization.json.Json
+import okhttp3.MediaType.Companion.toMediaType
+import okhttp3.OkHttpClient
+import okhttp3.Request
+import okhttp3.RequestBody.Companion.toRequestBody
+import java.util.concurrent.TimeUnit
 import org.slf4j.LoggerFactory
 
 /**
@@ -71,6 +75,7 @@ class AiReRanker(
         private const val CACHE_TTL_MS = 30 * 60 * 1000L
         private const val MIN_POOL = 6
         private const val PROMPT_CANDIDATES = 12
+        private const val MAX_CACHE_ENTRIES = 256
     }
 
     /** Signature -> (cachedAt, ordered ids). Only successful model ranks enter. */
@@ -88,9 +93,10 @@ class AiReRanker(
             true
         }
 
-    private val http: java.net.http.HttpClient by lazy {
-        java.net.http.HttpClient.newBuilder()
-            .connectTimeout(java.time.Duration.ofMillis(requestTimeoutMs))
+    private val http: OkHttpClient by lazy {
+        OkHttpClient.Builder()
+            .connectTimeout(requestTimeoutMs, TimeUnit.MILLISECONDS)
+            .followRedirects(false)
             .build()
     }
 
@@ -156,8 +162,27 @@ class AiReRanker(
         } ?: return fallback
 
         cache[signature] = System.currentTimeMillis() to ranked
+        pruneCache()
         val result = applyOrder(tracks, ranked)
         return if (result.isEmpty()) fallback else RerankResult(result, aiApplied = true)
+    }
+
+    /**
+     * Bounds the result cache: expired entries are dropped first, then the
+     * oldest survivors until at most [MAX_CACHE_ENTRIES] remain. Without
+     * this the map grew forever on a long-lived server (TTL entries were
+     * only ever evicted lazily by exact-key reads that never came).
+     */
+    private fun pruneCache() {
+        val now = System.currentTimeMillis()
+        cache.entries.removeIf { now - it.value.first >= CACHE_TTL_MS }
+        val excess = cache.size - MAX_CACHE_ENTRIES
+        if (excess > 0) {
+            cache.entries
+                .sortedBy { it.value.first }
+                .take(excess)
+                .forEach { cache.remove(it.key, it.value) }
+        }
     }
 
     private fun applyOrder(tracks: List<TrackDto>, orderedIds: List<String>): List<TrackDto> {
@@ -188,17 +213,16 @@ class AiReRanker(
         val (status, responseBody) = if (postChat != null) {
             postChat.invoke(chatUrl, requestBody, apiKey.orEmpty())
         } else {
-            val request = java.net.http.HttpRequest.newBuilder(java.net.URI.create(chatUrl))
-                .timeout(java.time.Duration.ofMillis(requestTimeoutMs))
+            val request = Request.Builder()
+                .url(chatUrl)
                 .header("Content-Type", "application/json")
                 .header("Authorization", "Bearer ${apiKey.orEmpty()}")
-                .POST(java.net.http.HttpRequest.BodyPublishers.ofString(requestBody))
+                .post(requestBody.toRequestBody("application/json".toMediaType()))
                 .build()
-            // Async keeps the caller's coroutine free: withTimeout can abandon
-            // the wait immediately instead of pinning a blocking IO worker
-            // until the socket's own (bounded) timeout expires.
-            val resp = http.sendAsync(request, java.net.http.HttpResponse.BodyHandlers.ofString()).await()
-            resp.statusCode() to resp.body()
+            // Cancellable OkHttp call keeps the caller's coroutine free:
+            // withTimeout can abandon the wait immediately and cancel the call.
+            val resp = http.awaitText(request, requestTimeoutMs)
+            resp.code to resp.body
         }
         if (status != 200) {
             logger.info("AI rerank HTTP {}: {}", status, responseBody.take(160))

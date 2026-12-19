@@ -1321,6 +1321,7 @@ find_local_payload() {
   local _here _cand
   SCRIPT_PATH="${BASH_SOURCE[0]:-}"
   [ -n "$SCRIPT_PATH" ] && [ -f "$SCRIPT_PATH" ] || return 0
+  # shellcheck disable=SC1007  # CDPATH= cd idiom
   _here="$(CDPATH= cd -- "$(dirname -- "$SCRIPT_PATH")" 2>/dev/null && pwd)"
   for _cand in "$_here/bin/wearsic-server" "$_here/wearsic-server/bin/wearsic-server"; do
     if [ -f "$_cand" ]; then

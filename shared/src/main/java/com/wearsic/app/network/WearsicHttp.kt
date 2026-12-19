@@ -313,18 +313,38 @@ object WearsicHttp {
     private var cacheInstalled = false
 
     /**
-     * Installs the API response disk cache. Must run before any request can
-     * be issued; [com.wearsic.app.WearsicApp.onCreate] calls this first.
+     * Installs the API response disk cache. [com.wearsic.app.WearsicApp.onCreate]
+     * calls this first, before any request can be issued.
+     *
+     * Robust to ordering accidents: if some caller already built [client],
+     * the built instance is discarded and rebuilt with the cache attached
+     * (its dispatcher/pool are shut down; in-flight calls keep their own
+     * references and finish uncached). Previously a late installCache
+     * silently left the process cache-less forever — the exact failure
+     * this used to only warn about in a comment.
      */
     fun installCache(context: Context) {
         synchronized(builder) {
             if (cacheInstalled) return
             builder.cache(Cache(File(context.cacheDir, "http_cache"), CACHE_SIZE_BYTES))
             cacheInstalled = true
+            clientInstance?.let { old ->
+                clientInstance = null
+                runCatching {
+                    old.dispatcher.executorService.shutdown()
+                    old.connectionPool.evictAll()
+                }
+            }
         }
     }
 
-    val client: OkHttpClient by lazy(LazyThreadSafetyMode.SYNCHRONIZED) { builder.build() }
+    @Volatile
+    private var clientInstance: OkHttpClient? = null
+
+    val client: OkHttpClient
+        get() = clientInstance ?: synchronized(builder) {
+            clientInstance ?: builder.build().also { clientInstance = it }
+        }
 
     /**
      * OkHttp client for artwork (Coil). Artwork hosts are third-party

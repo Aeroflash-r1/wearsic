@@ -1,15 +1,13 @@
 package com.wearsic.server
 
 import kotlinx.coroutines.runBlocking
+import okhttp3.OkHttpClient
+import okhttp3.Request
+import okhttp3.RequestBody.Companion.toRequestBody
 import org.schabi.newpipe.extractor.downloader.Downloader
 import org.schabi.newpipe.extractor.downloader.Request as NPRequest
 import org.schabi.newpipe.extractor.downloader.Response as NPResponse
 import org.slf4j.LoggerFactory
-import java.net.URI
-import java.net.http.HttpClient
-import java.net.http.HttpRequest
-import java.net.http.HttpResponse
-import java.time.Duration
 
 /**
  * Process-wide cap on concurrent NewPipeExtractor HTTP calls, split by
@@ -62,17 +60,17 @@ internal object NewPipeConcurrency {
 }
 
 /**
- * NewPipe downloader backed by ONE shared [HttpClient] on HTTP/2.
+ * NewPipe downloader backed by ONE shared [OkHttpClient] on HTTP/2.
  *
- * The previous Ktor CIO client was HTTP/1.1-only: every request to
- * www.youtube.com paid its own connection (or queued behind the per-route
- * pool), and a single `fetchPage()` scrape makes many requests to the same
- * host. HTTP/2 multiplexes them over one TLS connection — no repeated
- * TCP+TLS handshakes inside one extraction, and slow individual requests
- * stop head-of-line blocking their siblings. Raw responses are returned
- * for every status (NewPipe decides what is fatal), exactly as before.
+ * OkHttp multiplexes requests over one TLS connection (HTTP/2), so a single
+ * `fetchPage()` scrape does not pay a fresh TCP+TLS handshake per host
+ * request. Raw responses are returned for every status (NewPipe decides what
+ * is fatal), exactly as before.
+ *
+ * OkHttp rather than java.net.http: Android has no java.net.http package, so
+ * the same extractor path must run in the phone-hosted engine.
  */
-class NewPipeDownloader(private val client: HttpClient) : Downloader() {
+class NewPipeDownloader(private val client: OkHttpClient) : Downloader() {
 
     private val logger = LoggerFactory.getLogger(NewPipeDownloader::class.java)
 
@@ -81,12 +79,8 @@ class NewPipeDownloader(private val client: HttpClient) : Downloader() {
             "Mozilla/5.0 (Windows NT 10.0; Win64; x64) AppleWebKit/537.36 " +
                 "(KHTML, like Gecko) Chrome/126.0.0.0 Safari/537.36"
 
-        /** The one shared client: HTTP/2, pooled by the JDK itself. */
-        fun buildClient(): HttpClient = HttpClient.newBuilder()
-            .connectTimeout(Duration.ofSeconds(12))
-            .version(HttpClient.Version.HTTP_2)
-            .followRedirects(HttpClient.Redirect.NORMAL)
-            .build()
+        /** The one shared client: HTTP/2, pooled by OkHttp itself. */
+        fun buildClient(): OkHttpClient = ServerHttp.newNewPipeClient()
 
         private fun reasonPhrase(code: Int): String = when (code) {
             200 -> "OK"; 201 -> "Created"; 204 -> "No Content"
@@ -105,20 +99,24 @@ class NewPipeDownloader(private val client: HttpClient) : Downloader() {
         // Foreground extractions draw from the reserved pool first.
         val slot = runBlocking { NewPipeConcurrency.acquire() }
         try {
-            val builder = HttpRequest.newBuilder(URI.create(request.url()))
-                .timeout(Duration.ofSeconds(20))
+            val method = request.httpMethod()
             val data = request.dataToSend()
-            if (data != null) {
-                builder.method(request.httpMethod(), HttpRequest.BodyPublishers.ofByteArray(data))
-            } else {
-                builder.method(request.httpMethod(), HttpRequest.BodyPublishers.noBody())
+            val body = when {
+                data != null -> data.toRequestBody(null)
+                method.equals("POST", ignoreCase = true) ||
+                    method.equals("PUT", ignoreCase = true) ||
+                    method.equals("PATCH", ignoreCase = true) -> ByteArray(0).toRequestBody(null)
+                else -> null
             }
+            val builder = Request.Builder()
+                .url(request.url())
+                .method(method, body)
             var hasCookie = false
             var hasUserAgent = false
             request.headers().forEach { (name, values) ->
                 if (name.equals("Cookie", ignoreCase = true)) hasCookie = true
                 if (name.equals("User-Agent", ignoreCase = true)) hasUserAgent = true
-                values.forEach { value -> builder.header(name, value) }
+                values.forEach { value -> builder.addHeader(name, value) }
             }
             // Bot-challenge workaround: attach the authenticated session
             // cookie if one is set (WEARSIC_YOUTUBE_COOKIE or runtime-set
@@ -129,18 +127,13 @@ class NewPipeDownloader(private val client: HttpClient) : Downloader() {
             if (!hasUserAgent) {
                 builder.header("User-Agent", USER_AGENT)
             }
-            val resp = try {
-                client.send(builder.build(), HttpResponse.BodyHandlers.ofString())
-            } catch (e: InterruptedException) {
-                Thread.currentThread().interrupt()
-                throw e
-            }
+            val resp = client.executeText(builder.build(), timeoutMs = 20_000L)
             return NPResponse(
-                resp.statusCode(),
-                reasonPhrase(resp.statusCode()),
-                resp.headers().map(),
-                resp.body() ?: "",
-                resp.uri().toString(),
+                resp.code,
+                reasonPhrase(resp.code),
+                resp.headers.toMultimap(),
+                resp.body,
+                resp.finalUrl,
             )
         } finally {
             NewPipeConcurrency.release(slot)

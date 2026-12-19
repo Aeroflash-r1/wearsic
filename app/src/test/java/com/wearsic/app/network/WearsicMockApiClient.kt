@@ -377,4 +377,14 @@ class WearsicMockApiClient(private val context: Context) : WearsicApiClient {
         delay(300)
         return Result.success(Unit)
     }
+
+    override suspend fun renamePlaylist(baseUrl: String, playlistId: String, name: String): Result<Unit> {
+        delay(300)
+        return Result.success(Unit)
+    }
+
+    override suspend fun deletePlaylist(baseUrl: String, playlistId: String): Result<Unit> {
+        delay(300)
+        return Result.success(Unit)
+    }
 }

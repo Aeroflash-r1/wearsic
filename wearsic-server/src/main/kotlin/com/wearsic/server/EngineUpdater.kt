@@ -320,6 +320,14 @@ class EngineUpdater(
                 }
                 return@mapNotNull null
             }
+            // Download URLs come from API JSON: only GitHub asset hosts are
+            // ever fetched (see isAllowedGithubDownloadUrl).
+            if (!isAllowedGithubDownloadUrl(url) ||
+                !isAllowedGithubDownloadUrl(checksumUrl) ||
+                !isAllowedGithubDownloadUrl(sigUrl)
+            ) {
+                return@mapNotNull null
+            }
             rel to RemoteUpdate(
                 version = version,
                 zipUrl = url,
@@ -581,6 +589,30 @@ class EngineUpdater(
         const val EMERGENCY_PUBLIC_KEY_BASE64: String = "ag9Oe3u0+uXIQVg/nHscngAfaHx1/ydrYtAkKgdB900="
         val DEFAULT_PUBLIC_KEYS_BASE64: List<String> =
             listOf(PUBLIC_KEY_BASE64, EMERGENCY_PUBLIC_KEY_BASE64)
+
+        private val GITHUB_DOWNLOAD_HOSTS = setOf(
+            "github.com",
+            "objects.githubusercontent.com",
+            "codeload.github.com",
+            "githubusercontent.com",
+        )
+
+        /**
+         * Host allowlist for release-asset URLs taken from GitHub API JSON.
+         * The asset URLs are data from a network response: without this
+         * check a compromised/mitm'd API response could point the updater
+         * at an arbitrary host (the download is size-capped and the Ed25519
+         * signature still gates staging, but the server should never fetch
+         * update bytes from an unrelated origin in the first place).
+         * HTTPS only; exact host or a true subdomain of an allowed host.
+         */
+        fun isAllowedGithubDownloadUrl(raw: String): Boolean {
+            val uri = runCatching { java.net.URI(raw.trim()) }.getOrNull() ?: return false
+            if (!uri.scheme.equals("https", ignoreCase = true)) return false
+            val host = uri.host?.lowercase() ?: return false
+            return host in GITHUB_DOWNLOAD_HOSTS ||
+                GITHUB_DOWNLOAD_HOSTS.any { host.endsWith(".$it") }
+        }
         // Upper sanity bound for a staged package: a hostile or runaway
         // release asset must not be able to fill the phone's disk before the
         // checksum step runs. Real packages are ~30MB; 4 GiB covers any

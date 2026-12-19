@@ -12,7 +12,9 @@ import kotlinx.coroutines.SupervisorJob
 import kotlinx.coroutines.launch
 
 class WearsicApp : Application(), ImageLoaderFactory {
-    val container: AppContainer by lazy { AppContainer(applicationContext) }
+    // Via shared() so ViewModel fallbacks (non-WearsicApp Application in
+    // previews/tests) resolve to this same instance — see AppContainer.shared.
+    val container: AppContainer by lazy { AppContainer.shared(applicationContext) }
     private val appScope = CoroutineScope(SupervisorJob() + Dispatchers.IO)
 
     /**

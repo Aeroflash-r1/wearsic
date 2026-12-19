@@ -113,6 +113,18 @@
             </intent-filter>
         </activity>
 
+        <!-- One-tap pairing from the phone app over the Wear OS Data
+             Layer (/wearsic/pairing). The phone pushes server URL + key;
+             this applies them with the same validation as manual entry. -->
+        <service
+            android:name=".data.PairingMessageService"
+            android:exported="true">
+            <intent-filter>
+                <action android:name="com.google.android.gms.wearable.MESSAGE_RECEIVED" />
+                <data android:scheme="wear" android:host="*" android:pathPrefix="/wearsic" />
+            </intent-filter>
+        </service>
+
         <!-- Result of the self-update install session. Not exported: the
              PendingIntent the system answers is explicit and addressed to
              this app. -->

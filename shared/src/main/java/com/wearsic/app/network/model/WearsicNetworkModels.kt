@@ -495,3 +495,18 @@ data class AccountLibraryResponseDto(
     val id: String = "",
     val ok: Boolean = false,
 )
+
+/**
+ * GET /api/tunnel — the public tunnel address the server's `wearsic
+ * cloudflare` CLI last recorded. `url` is the permanent Worker address when
+ * deployed; `origin` is the current Quick Tunnel hostname (random, changes
+ * on restart). Both null means no tunnel has been recorded yet.
+ */
+@Serializable
+data class TunnelStatusDto(
+    val url: String? = null,
+    val origin: String? = null,
+    val worker: String? = null,
+    val status: String? = null,
+    val updatedAtMillis: Long = 0L,
+)

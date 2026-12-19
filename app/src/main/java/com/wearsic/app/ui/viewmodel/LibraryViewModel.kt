@@ -51,7 +51,7 @@ class LibraryViewModel(application: Application) : AndroidViewModel(application)
      * hosts — unit tests — working.
      */
     private val container = (application as? WearsicApp)?.container
-        ?: com.wearsic.app.di.AppContainer(application)
+        ?: com.wearsic.app.di.AppContainer.shared(application)
     private val musicRepository = container.musicRepository
     private val recentRepository = container.recentRepository
     private val favoriteRepository = container.favoriteRepository

@@ -18,7 +18,7 @@ These samples are rewritten by the release tooling, so don't edit them by
 hand:
 
 ```json
-{ "status": "ok", "version": "1.0.15", "engineVersion": "1.0.15" }
+{ "status": "ok", "version": "1.0.16", "engineVersion": "1.0.16" }
 ```
 
 Tracks use the same shape everywhere:
@@ -150,6 +150,8 @@ An empty pool answers `404`.
 | GET | `/api/playlists` | List playlists (`PlaylistSummaryDto`) |
 | POST | `/api/playlists` | Create one (`{ "name": "…" }`) → `201` |
 | GET | `/api/playlists/{id}` | Tracks in a playlist |
+| PATCH | `/api/playlists/{id}` | Rename (`{ "name": "…" }`) → `204`; `404` unknown id |
+| DELETE | `/api/playlists/{id}` | Delete the playlist and its tracks → `204`; `404` unknown id |
 | POST | `/api/playlists/{id}/tracks` | Add a track → `201` |
 | DELETE | `/api/playlists/{id}/tracks/{videoId}` | Remove a track → `204`; `*` is rejected with `400` |
 
@@ -206,8 +208,30 @@ Both endpoints are key-gated, even when the rest of the server is open
 |---|---|---|
 | GET | `/api/app/version` | `available`, `versionName`, `versionCode`, `sizeBytes`, `sha256`, `notes`, `error` |
 | GET | `/api/app/download` | Serves the APK; sends `X-Wearsic-Sha256` and `Content-Disposition` |
+| GET | `/api/updates/manifest` | Unified view: `serverVersion`, `watch`, `phone` (each with version, sha256, size, `downloadPath`) |
+| GET | `/api/updates/phone/download` | Serves the phone APK from `<state>/phone/`; sends `X-Wearsic-Sha256` |
+| GET | `/api/tunnel` | Tunnel address recorded by the `wearsic cloudflare` CLI: `url` (Worker), `origin` (Quick Tunnel), `worker`, `status`, `updatedAtMillis`; nulls when none. `Cache-Control: no-store` |
 
-Both sit behind the normal `/api` key check.
+Both app-download routes sit behind the normal `/api` key check. The watch
+APK comes from `<state>/app/` or the newest GitHub release; the phone APK is
+an optional deployment artifact dropped into `<state>/phone/` (optionally
+with a `<apk>.json` sidecar for `versionCode`/`notes`). Clients read the
+manifest, download over the same authenticated connection, verify SHA-256,
+and hand the APK to Android's installer.
+
+`GET /api/tunnel` reads `<state>/cloudflare.json` (written by the CLI's
+supervisor); a missing or corrupt file answers 200 with null fields.
+
+## Device pairing (Wear OS Data Layer)
+
+Not HTTP — messages between the phone and watch apps over the Data Layer:
+
+| Path | Sender | Payload | Receiver behaviour |
+|---|---|---|---|
+| `/wearsic/pairing` | phone | `"<url>\n<key>"` UTF-8 (blank key allowed for keyless LAN servers) | watch sets server URL + key |
+| `/wearsic/v1/profiles` | phone | `WatchProfilesPayload` JSON (LAN + public profiles, `activate`) | watch upserts profiles and switches when `activate` |
+| `/wearsic/v1/pair-request` | watch | empty | phone replies to that node with the two messages above |
+| `/wearsic/v1/handoff` | either | `HandoffPayload` JSON | receiver queues the tracks at `index`/`positionMs`, pauses when `playing=false` |
 
 ## Listening history (opt-in)
 

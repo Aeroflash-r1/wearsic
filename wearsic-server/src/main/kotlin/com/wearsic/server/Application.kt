@@ -41,6 +41,7 @@ import io.ktor.server.response.respondBytes
 import io.ktor.util.reflect.typeInfo
 import io.ktor.server.routing.delete
 import io.ktor.server.routing.get
+import io.ktor.server.routing.patch
 import io.ktor.server.routing.post
 import io.ktor.server.routing.route
 import io.ktor.server.routing.routing
@@ -63,6 +64,8 @@ import java.io.File
 import java.net.Inet4Address
 import java.net.NetworkInterface
 import java.security.MessageDigest
+
+private val processStartedAtNanos: Long = System.nanoTime()
 
 /** Boot-time messages (before/around the HTTP server going live). */
 private val bootLog = LoggerFactory.getLogger("boot")
@@ -117,6 +120,10 @@ private const val DASHBOARD_BOOT_TOKEN = "\"__WEARSIC_BOOT__\""
 
 /** Size of the deterministic front-door Range probe body (64 KiB). */
 private const val FRONT_DOOR_PROBE_BYTES = 64 * 1024
+
+/** Bounds for POST /lyrics/translate (see the route). A real song is ~100 lines. */
+private const val MAX_TRANSLATE_LINES = 1_000
+private const val MAX_TRANSLATE_LINE_CHARS = 5_000
 
 /**
  * Strict single-range parser for the front-door probe (`bytes=N-M`).
@@ -308,7 +315,6 @@ fun main() {
     // handshake (~0.7s on a phone). 60s spans a normal search session, so the
     // second and later searches reuse the warm connection. Must be set before
     // any HttpClient is built (the clients are lazy).
-    System.setProperty("jdk.httpclient.keepalive.timeout", "60")
     val port = System.getenv("PORT")?.toIntOrNull() ?: 8080
     val apiKey = System.getenv("WEARSIC_API_KEY")?.trim()?.takeIf { it.isNotEmpty() }
     // Hard opt-in for public exposure: a forgotten key must never silently
@@ -507,6 +513,8 @@ fun main() {
     // adb. Best-effort and independent of the engine updater: a failure only
     // makes /api/app/version report "unavailable".
     val appUpdates = AppUpdateService(streamClient, stateDir)
+    // Phone self-update source: the phone APK dropped into <state>/phone/.
+    val phoneUpdates = PhoneAppUpdateService(stateDir)
     val appUpdateScope = CoroutineScope(SupervisorJob() + Dispatchers.IO)
     if (System.getenv("WEARSIC_APP_AUTO_FETCH") != "0") {
         appUpdateScope.launch {
@@ -626,6 +634,7 @@ fun main() {
             canary = canary,
             engineUpdater = engineUpdater,
             appUpdates = appUpdates,
+            phoneUpdates = phoneUpdates,
             crashReporter = crashReporter,
             lyricsService = lyricsService,
             ytmusic = ytmusic,
@@ -633,6 +642,7 @@ fun main() {
             historyService = historyService,
             prewarmLimiter = prewarmLimiter,
             dashboardEnabled = System.getenv("WEARSIC_DASHBOARD") == "1",
+            tunnelStateDir = stateDir,
         )
         // Startup banner once the app is actually live (connectors bound),
         // so the log opens with one readable box instead of scattered lines.
@@ -697,6 +707,7 @@ fun Application.module(
     canary: ExtractionCanary? = null,
     engineUpdater: EngineUpdater? = null,
     appUpdates: AppUpdateService? = null,
+    phoneUpdates: PhoneAppUpdateService? = null,
     crashReporter: CrashReporter? = null,
     lyricsService: LyricsService = LyricsService(LrclibProvider(HttpClient(CIO))),
     // AI-first when WEARSIC_AI_* is configured (natural translation,
@@ -711,6 +722,7 @@ fun Application.module(
     historyService: HistoryTrackingService? = null,
     prewarmLimiter: RateLimiter = RateLimiter(permitsPerMinute = 240.0, burstCapacity = 60),
     dashboardEnabled: Boolean = true,
+    tunnelStateDir: java.io.File? = null,
 ) {
     install(ContentNegotiation) {
         // NOTE: encodeDefaults/explicitNulls trimming was tried and REVERTED
@@ -721,6 +733,16 @@ fun Application.module(
         json(Json { ignoreUnknownKeys = true; encodeDefaults = true })
     }
     install(CallLogging) { level = Level.INFO }
+
+    // Baseline browser-hardening headers on every response (the /setup
+    // cookie-paste page and the dashboard are the clickjacking/sniffing
+    // surface). Deliberately no CSP: the dashboard legitimately uses
+    // inline script/style, and a wrong CSP would break it silently.
+    install(io.ktor.server.plugins.defaultheaders.DefaultHeaders) {
+        header("X-Content-Type-Options", "nosniff")
+        header("X-Frame-Options", "DENY")
+        header("Referrer-Policy", "no-referrer")
+    }
 
     // Range requests for FILE responses: without this plugin, respondFile
     // (used for cached transcodes) 200s the ENTIRE file and ignores the
@@ -834,7 +856,7 @@ fun Application.module(
                 lastCrashAtMillis = crashReporter?.lastCrash()?.atMillis ?: 0,
                 upstreamRefusals = UpstreamStats.rangeRefusals.get(),
                 latency = LatencyMetrics.snapshot(),
-                uptimeMs = java.lang.management.ManagementFactory.getRuntimeMXBean().uptime,
+                uptimeMs = (System.nanoTime() - processStartedAtNanos) / 1_000_000L,
             )
         }
 
@@ -1335,6 +1357,103 @@ fun Application.module(
                 )
             }
 
+            // Unified update view for the phone's Update Center: server,
+            // watch and phone in one key-gated round trip. Every artifact is
+            // still verified individually (SHA-256, then Android's APK
+            // signature check at install time).
+            get("/updates/manifest") {
+                val watch = appUpdates?.latest()
+                val phone = phoneUpdates?.latest()
+                call.respond(
+                    UpdateManifestResponse(
+                        serverVersion = ServerVersion.VERSION,
+                        generatedAtMillis = System.currentTimeMillis(),
+                        watch = UpdateArtifactDto(
+                            available = watch != null,
+                            versionName = watch?.versionName,
+                            versionCode = watch?.versionCode ?: 0,
+                            sizeBytes = watch?.sizeBytes ?: 0,
+                            sha256 = watch?.sha256,
+                            notes = watch?.notes,
+                            downloadPath = if (watch != null) "/api/app/download" else null,
+                            error = if (watch == null) {
+                                appUpdates?.lastError ?: "No watch build is available yet"
+                            } else null,
+                        ),
+                        phone = UpdateArtifactDto(
+                            available = phone != null,
+                            versionName = phone?.versionName,
+                            versionCode = phone?.versionCode ?: 0,
+                            sizeBytes = phone?.sizeBytes ?: 0,
+                            sha256 = phone?.sha256,
+                            notes = phone?.notes,
+                            downloadPath = if (phone != null) "/api/updates/phone/download" else null,
+                            error = if (phone == null) {
+                                phoneUpdates?.lastError ?: "No phone build is available yet"
+                            } else null,
+                        ),
+                    )
+                )
+            }
+
+            get("/updates/phone/download") {
+                val release = phoneUpdates?.latest()
+                if (release == null) {
+                    call.respond(
+                        HttpStatusCode.NotFound,
+                        ErrorResponse(phoneUpdates?.lastError ?: "No phone update is available yet"),
+                    )
+                    return@get
+                }
+                call.response.header(
+                    HttpHeaders.ContentDisposition,
+                    "attachment; filename=\"Wearsic-phone-v${release.versionName}.apk\"",
+                )
+                call.response.header("X-Wearsic-Sha256", release.sha256)
+                call.response.header(HttpHeaders.CacheControl, "no-store")
+                call.respond(
+                    io.ktor.server.http.content.LocalFileContent(
+                        release.file,
+                        ContentType("application", "vnd.android.package-archive"),
+                    )
+                )
+            }
+
+            // Tunnel address advertised by the `wearsic cloudflare` CLI. The
+            // phone's remote-access card reads it after connecting, so the
+            // watch gets the public profile without retyping a URL. `url` is
+            // the permanent Worker address when one is deployed; `origin` is
+            // the current Quick Tunnel hostname (random per restart).
+            get("/tunnel") {
+                val stateFile = tunnelStateDir?.let { java.io.File(it, "cloudflare.json") }
+                val obj = runCatching {
+                    stateFile?.takeIf { it.isFile }?.readText()?.let { raw ->
+                        kotlinx.serialization.json.Json.parseToJsonElement(raw)
+                            as? kotlinx.serialization.json.JsonObject
+                    }
+                }.getOrNull()
+                fun field(name: String): String? =
+                    (obj?.get(name) as? kotlinx.serialization.json.JsonPrimitive)
+                        ?.takeIf { it.isString }
+                        ?.content
+                        ?.takeIf { it.isNotBlank() }
+                // `updated_at` is written as a JSON number (epoch seconds),
+                // unlike the quoted string fields above.
+                val updatedSeconds = (obj?.get("updated_at") as? kotlinx.serialization.json.JsonPrimitive)
+                    ?.content
+                    ?.toLongOrNull()
+                call.response.header(HttpHeaders.CacheControl, "no-store")
+                call.respond(
+                    TunnelStatusResponse(
+                        url = field("url"),
+                        origin = field("origin"),
+                        worker = field("worker"),
+                        status = field("status"),
+                        updatedAtMillis = updatedSeconds?.times(1000L) ?: 0L,
+                    )
+                )
+            }
+
             get("/stream/{videoId}") {
                 val requestedId = call.parameters["videoId"]!!
                 if (!call.checkRateLimited(streamLimiter, apiKey, "Too many stream requests; slow down and retry shortly")) {
@@ -1546,6 +1665,45 @@ fun Application.module(
                 }
             }
 
+            // ---- Phone-app control: "Fix server" ----
+            // Triggers the same signed check+stage the self-heal orchestrator
+            // would run, on demand, so the phone can repair an external
+            // server without shell access. The supervisor applies a staged
+            // update on its next restart; nothing here bypasses signature
+            // verification (EngineUpdater rejects unsigned packages).
+            post("/admin/engine/update") {
+                if (!call.checkRateLimited(cacheAdminLimiter, apiKey, "Too many update checks; slow down and retry shortly")) {
+                    return@post
+                }
+                val updater = engineUpdater
+                if (updater == null) {
+                    call.respond(HttpStatusCode.NotFound, ErrorResponse("Engine updates are not available in this build"))
+                    return@post
+                }
+                val update = updater.checkForUpdate()
+                if (update == null) {
+                    call.respond(
+                        EngineUpdateResponse(
+                            available = false,
+                            error = updater.lastCheckError ?: "Already up to date",
+                            latestKnownVersion = updater.latestKnownVersion,
+                        )
+                    )
+                    return@post
+                }
+                val staged = updater.downloadAndStage(update)
+                call.respond(
+                    EngineUpdateResponse(
+                        available = true,
+                        version = update.version,
+                        staged = staged != null,
+                        notes = update.notes,
+                        latestKnownVersion = updater.latestKnownVersion,
+                        error = if (staged == null) updater.lastCheckError ?: "Staging failed (see server log)" else null,
+                    )
+                )
+            }
+
             // Synced/plain lyrics for the player's scroll-up lyrics view. The
             // watch sends what it already has (no server-side metadata fetch);
             // the service handles provider lookup + LRC shaping + caching.
@@ -1574,6 +1732,15 @@ fun Application.module(
                 val req = call.receive<LyricsTranslateRequest>()
                 if (req.lines.isEmpty() || req.targetLang.isBlank()) {
                     call.respond(HttpStatusCode.BadRequest, ErrorResponse("Missing lines or target language"))
+                    return@post
+                }
+                // Bound the translator's work: a keyed client could otherwise
+                // force unbounded provider spend/memory with one giant body.
+                // Generous vs. any real song (~100 lines), tight vs. abuse.
+                if (req.lines.size > MAX_TRANSLATE_LINES ||
+                    req.lines.any { it.length > MAX_TRANSLATE_LINE_CHARS }
+                ) {
+                    call.respond(HttpStatusCode.BadRequest, ErrorResponse("Lyrics payload too large"))
                     return@post
                 }
                 val translated = try {
@@ -1768,11 +1935,25 @@ fun Application.module(
                 call.respond(dbCall { database.listFavorites() })
             }
             post("/favorites") {
+                // Open-mode (no API key configured) mutations share the metadata
+                // limiter: a keyed deployment is authenticated, an open one
+                // otherwise has no throttle on writes at all. Keyed traffic is
+                // untouched so bulk favorite-sync is never throttled.
+                if (apiKey == null && !call.checkRateLimited(metaLimiter, apiKey, "Too many write requests; slow down and retry shortly")) {
+                    return@post
+                }
                 val track = call.receive<TrackDto>()
                 dbCall { database.addFavorite(track) }
                 call.respond(HttpStatusCode.Created, track)
             }
             delete("/favorites/{videoId}") {
+                // Open-mode (no API key configured) mutations share the metadata
+                // limiter: a keyed deployment is authenticated, an open one
+                // otherwise has no throttle on writes at all. Keyed traffic is
+                // untouched so bulk favorite-sync is never throttled.
+                if (apiKey == null && !call.checkRateLimited(metaLimiter, apiKey, "Too many write requests; slow down and retry shortly")) {
+                    return@delete
+                }
                 dbCall { database.removeFavorite(call.parameters["videoId"]!!) }
                 call.respond(HttpStatusCode.NoContent)
             }
@@ -1782,8 +1963,45 @@ fun Application.module(
                 call.respond(dbCall { database.listPlaylists() })
             }
             post("/playlists") {
+                // Open-mode (no API key configured) mutations share the metadata
+                // limiter: a keyed deployment is authenticated, an open one
+                // otherwise has no throttle on writes at all. Keyed traffic is
+                // untouched so bulk favorite-sync is never throttled.
+                if (apiKey == null && !call.checkRateLimited(metaLimiter, apiKey, "Too many write requests; slow down and retry shortly")) {
+                    return@post
+                }
                 val req = call.receive<CreatePlaylistRequest>()
                 call.respond(HttpStatusCode.Created, dbCall { database.createPlaylist(req.name) })
+            }
+            patch("/playlists/{id}") {
+                // Open-mode mutations share the metadata limiter (same rule
+                // as create/delete-track above).
+                if (apiKey == null && !call.checkRateLimited(metaLimiter, apiKey, "Too many write requests; slow down and retry shortly")) {
+                    return@patch
+                }
+                val id = call.parameters["id"]!!
+                val name = runCatching { call.receive<RenamePlaylistRequest>().name }
+                    .getOrNull()?.trim()?.take(80)
+                if (name.isNullOrBlank()) {
+                    call.respond(HttpStatusCode.BadRequest, ErrorResponse("Playlist name required"))
+                    return@patch
+                }
+                if (dbCall { database.renamePlaylist(id, name) }) {
+                    call.respond(HttpStatusCode.NoContent)
+                } else {
+                    call.respond(HttpStatusCode.NotFound, ErrorResponse("Playlist not found"))
+                }
+            }
+            delete("/playlists/{id}") {
+                if (apiKey == null && !call.checkRateLimited(metaLimiter, apiKey, "Too many write requests; slow down and retry shortly")) {
+                    return@delete
+                }
+                val id = call.parameters["id"]!!
+                if (dbCall { database.deletePlaylist(id) }) {
+                    call.respond(HttpStatusCode.NoContent)
+                } else {
+                    call.respond(HttpStatusCode.NotFound, ErrorResponse("Playlist not found"))
+                }
             }
 
             // AI-curated playlist: builds a candidate pool from the user's
@@ -1932,11 +2150,25 @@ fun Application.module(
                 }
             }
             post("/playlists/{id}/tracks") {
+                // Open-mode (no API key configured) mutations share the metadata
+                // limiter: a keyed deployment is authenticated, an open one
+                // otherwise has no throttle on writes at all. Keyed traffic is
+                // untouched so bulk favorite-sync is never throttled.
+                if (apiKey == null && !call.checkRateLimited(metaLimiter, apiKey, "Too many write requests; slow down and retry shortly")) {
+                    return@post
+                }
                 val track = call.receive<TrackDto>()
                 dbCall { database.addTrackToPlaylist(call.parameters["id"]!!, track) }
                 call.respond(HttpStatusCode.Created, track)
             }
             delete("/playlists/{id}/tracks/{videoId}") {
+                // Open-mode (no API key configured) mutations share the metadata
+                // limiter: a keyed deployment is authenticated, an open one
+                // otherwise has no throttle on writes at all. Keyed traffic is
+                // untouched so bulk favorite-sync is never throttled.
+                if (apiKey == null && !call.checkRateLimited(metaLimiter, apiKey, "Too many write requests; slow down and retry shortly")) {
+                    return@delete
+                }
                 val videoId = call.parameters["videoId"]!!
                 // "*" is the internal "delete the whole playlist" sentinel in
                 // Database.deletePlaylistTrack. It must never be reachable

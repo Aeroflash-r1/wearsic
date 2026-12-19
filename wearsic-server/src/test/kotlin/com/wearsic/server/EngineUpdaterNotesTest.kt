@@ -82,11 +82,11 @@ class EngineUpdaterNotesTest {
               "body": "$bodyField",
               "assets": [
                 { "name": "wearsic-server-termux-$version.zip",
-                  "browser_download_url": "https://example.invalid/wearsic-server-termux-$version.zip" },
+                  "browser_download_url": "https://github.com/wearsic-server-termux-$version.zip" },
                 { "name": "wearsic-server-termux-$version.zip.sha256",
-                  "browser_download_url": "https://example.invalid/wearsic-server-termux-$version.zip.sha256" },
+                  "browser_download_url": "https://github.com/wearsic-server-termux-$version.zip.sha256" },
                 { "name": "wearsic-server-termux-$version.zip.sig",
-                  "browser_download_url": "https://example.invalid/wearsic-server-termux-$version.zip.sig" }
+                  "browser_download_url": "https://github.com/wearsic-server-termux-$version.zip.sig" }
               ]
             }
         """.trimIndent()

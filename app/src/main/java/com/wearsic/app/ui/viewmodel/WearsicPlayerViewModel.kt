@@ -4,11 +4,15 @@ import android.app.Application
 import android.content.Context
 import android.net.ConnectivityManager
 import android.os.SystemClock
+import android.widget.Toast
 import androidx.lifecycle.AndroidViewModel
 import androidx.lifecycle.viewModelScope
 import com.wearsic.app.WearsicApp
+import com.wearsic.app.data.HandoffClient
 import com.wearsic.app.data.relatedQueueFor
 import com.wearsic.app.data.db.WearsicDownloadEntity
+import com.wearsic.app.model.HandoffPayload
+import com.wearsic.app.model.HandoffTrack
 import com.wearsic.app.model.PlaybackUiState
 import com.wearsic.app.model.Track
 import com.wearsic.app.network.model.ConnectionTestState
@@ -467,6 +471,37 @@ class WearsicPlayerViewModel(
 
     fun seekForward() {
         playbackViewModel.seekForward()
+    }
+
+    /**
+     * Moves the current queue to the phone and pauses here. The receiver
+     * rebuilds stream URLs from the payload's server address, so downloaded
+     * local files never leak across devices.
+     */
+    fun handoffToPhone() {
+        val playback = uiState.value
+        if (playback.currentTrack.id.isBlank() || playback.playlist.isEmpty()) return
+        viewModelScope.launch {
+            val sent = runCatching {
+                HandoffClient.send(
+                    getApplication(),
+                    HandoffPayload(
+                        from = "watch",
+                        serverUrl = serverUrl.value,
+                        tracks = playback.playlist.map { HandoffTrack.from(it) },
+                        index = playback.currentTrackIndex.coerceIn(0, playback.playlist.lastIndex),
+                        positionMs = playback.currentPositionMs,
+                        playing = playback.isPlaying,
+                    ),
+                )
+            }.getOrDefault(0)
+            if (sent > 0) {
+                (getApplication<WearsicApp>()).container.playbackController.pause()
+                Toast.makeText(getApplication(), "Playing on phone", Toast.LENGTH_SHORT).show()
+            } else {
+                Toast.makeText(getApplication(), "No phone connected", Toast.LENGTH_SHORT).show()
+            }
+        }
     }
 
     fun seekBack() {

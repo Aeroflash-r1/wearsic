@@ -88,7 +88,7 @@ jobs:
         uses: gradle/actions/setup-gradle@v4
 
       - name: Raise Gradle daemon heap for R8
-        run: sed -i 's/-Xmx1024m/-Xmx4096m/' gradle.properties
+        run: sed -i 's/-Xmx2048m/-Xmx4096m/' gradle.properties
 
       - name: Assemble debug + release APKs
         run: ./gradlew :app:assembleDebug :app:assembleRelease --stacktrace

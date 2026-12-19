@@ -1,7 +1,10 @@
 # Wearsic server engine via Docker.
+#   echo "WEARSIC_API_KEY=$(openssl rand -hex 24)" > .env   # once
 #   docker compose up -d --build
-# Then open http://<host>:8080/setup , set WEARSIC_API_KEY (below or in
-# .env), paste your YouTube Music cookie, and pair the watch.
+# The key is REQUIRED before first start (compose refuses to boot without
+# it — an open server would also refuse the cookie routes on /setup).
+# Then open http://<host>:8080/setup, paste your YouTube Music cookie,
+# and pair the watch with the same key.
 services:
   wearsic:
     build: .
@@ -18,9 +21,10 @@ services:
       # the image only when you want a pinned/older engine.
       - wearsic-engine:/opt/wearsic
     environment:
-      # REQUIRED for anything beyond loopback: choose a long random key,
-      # then enter the same value in the watch app (and the setup page).
-      WEARSIC_API_KEY: "${WEARSIC_API_KEY:-}"
+      # REQUIRED (fail-fast): a long random key, also entered in the watch
+      # app. `${WEARSIC_API_KEY:?...}` makes compose abort with the message
+      # instead of starting an unauthenticated server on a LAN port.
+      WEARSIC_API_KEY: "${WEARSIC_API_KEY:?WEARSIC_API_KEY is not set — create a .env with WEARSIC_API_KEY=<long random key> (openssl rand -hex 24), and enter the same key in the watch app}"
       PORT: "8080"
       WEARSIC_DB_PATH: /data/wearsic.db
       WEARSIC_STATE_DIR: /data/state

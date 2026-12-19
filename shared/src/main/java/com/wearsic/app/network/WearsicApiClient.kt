@@ -42,6 +42,12 @@ interface WearsicApiClient {
     suspend fun getPlaylistTracks(baseUrl: String, playlistId: String): Result<PlaylistWithTracksDto>
     suspend fun removeTrackFromPlaylist(baseUrl: String, playlistId: String, videoId: String): Result<Unit>
 
+    /** Renames a local playlist (`PATCH /api/playlists/{id}`). */
+    suspend fun renamePlaylist(baseUrl: String, playlistId: String, name: String): Result<Unit>
+
+    /** Deletes a local playlist and its tracks (`DELETE /api/playlists/{id}`). */
+    suspend fun deletePlaylist(baseUrl: String, playlistId: String): Result<Unit>
+
     // Discovery & library expansion
     suspend fun getSuggestions(baseUrl: String, query: String): Result<List<String>>
     suspend fun getRelated(

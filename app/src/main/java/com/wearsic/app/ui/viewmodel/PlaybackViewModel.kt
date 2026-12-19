@@ -27,7 +27,7 @@ import kotlinx.coroutines.launch
 class PlaybackViewModel(application: Application) : AndroidViewModel(application) {
 
     private val playbackController =
-        ((application as? com.wearsic.app.WearsicApp)?.container ?: AppContainer(application))
+        ((application as? com.wearsic.app.WearsicApp)?.container ?: AppContainer.shared(application))
             .playbackController
 
     val uiState: StateFlow<PlaybackUiState> = playbackController.uiState
@@ -68,7 +68,7 @@ class PlaybackViewModel(application: Application) : AndroidViewModel(application
         // session so a phone-off listening stretch doesn't re-request
         // (and re-wake the radio) on every single track change.
         val container = (application as? com.wearsic.app.WearsicApp)?.container
-            ?: AppContainer(application)
+            ?: AppContainer.shared(application)
         val loudnessMissedTracks = mutableSetOf<String>()
         viewModelScope.launch {
             combine(

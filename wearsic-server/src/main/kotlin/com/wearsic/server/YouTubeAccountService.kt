@@ -4,7 +4,6 @@ import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.Deferred
 import kotlinx.coroutines.async
 import kotlinx.coroutines.coroutineScope
-import kotlinx.coroutines.future.await
 import kotlinx.serialization.Serializable
 import kotlinx.serialization.encodeToString
 import kotlinx.serialization.json.Json
@@ -14,6 +13,9 @@ import kotlinx.serialization.json.JsonObject
 import kotlinx.serialization.json.jsonArray
 import kotlinx.serialization.json.jsonObject
 import kotlinx.serialization.json.jsonPrimitive
+import okhttp3.MediaType.Companion.toMediaType
+import okhttp3.Request
+import okhttp3.RequestBody.Companion.toRequestBody
 import org.slf4j.LoggerFactory
 
 private val log = LoggerFactory.getLogger("account")
@@ -278,7 +280,7 @@ class YouTubeAccountService(
     )
 
     private suspend fun homePage(cookie: String, authUser: Int = YoutubeSession.authUser): String {
-        val key = "$authUser:${cookie.hashCode()}"
+        val key = "$authUser:${cookieCacheKey(cookie)}"
         return homePages.getOrLoad(key, HOME_PAGE_TTL_MS) {
             browse(HOME_BROWSE_ID, continuation = null, cookie = cookie, authUser = authUser)
         }
@@ -552,7 +554,7 @@ class YouTubeAccountService(
      */
     suspend fun mixes(limit: Int = 10): List<AccountMix> {
         val cookie = YoutubeSession.cookie ?: return emptyList()
-        val key = "${YoutubeSession.authUser}:${cookie.hashCode()}"
+        val key = "${YoutubeSession.authUser}:${cookieCacheKey(cookie)}"
         val page = runCatching {
             mixedForYouPages.getOrLoad(key, MIXES_PAGE_TTL_MS) {
                 browse(MIXED_FOR_YOU_BROWSE_ID, continuation = null, cookie = cookie)
@@ -1451,7 +1453,7 @@ class YouTubeAccountService(
         if (query.isEmpty()) return emptyList()
         // Name → channel ids rarely changes: reuse for a few minutes so a
         // re-open that missed the page cache does not re-pay the search.
-        val cacheKey = "${YoutubeSession.authUser}:${cookie.hashCode()}:${query.lowercase()}"
+        val cacheKey = "${YoutubeSession.authUser}:${cookieCacheKey(cookie)}:${query.lowercase()}"
         artistResolveCache.get(cacheKey)?.let { (cachedAt, ids) ->
             if (ids.isNotEmpty() && now() - cachedAt < ARTIST_RESOLVE_TTL_MS) return ids
         }
@@ -2066,7 +2068,7 @@ class YouTubeAccountService(
     }
 
     /** Shared with [YTMusicService] (see [InnerTubeHttp]) - one warm pool for all InnerTube calls. */
-    private val http: java.net.http.HttpClient get() = InnerTubeHttp.client
+    private val http: okhttp3.OkHttpClient get() = InnerTubeHttp.client
 
     private suspend fun postOnce(
         url: String,
@@ -2100,8 +2102,8 @@ class YouTubeAccountService(
         cookie: String?,
         authUser: Int = YoutubeSession.authUser,
     ): String {
-        val builder = java.net.http.HttpRequest.newBuilder(java.net.URI.create(url))
-            .timeout(java.time.Duration.ofMillis(REQUEST_TIMEOUT_MS))
+        val builder = Request.Builder()
+            .url(url)
             .header("Content-Type", "application/json")
             .header("Accept", "*/*")
             .header("Origin", "https://music.youtube.com")
@@ -2118,14 +2120,14 @@ class YouTubeAccountService(
                 builder.header("Authorization", auth)
             }
         }
-        val req = builder.POST(java.net.http.HttpRequest.BodyPublishers.ofString(body)).build()
-        val resp = http.sendAsync(req, java.net.http.HttpResponse.BodyHandlers.ofString()).await()
-        if (resp.statusCode() != 200) {
-            throw java.io.IOException("YouTube Music returned HTTP ${resp.statusCode()}")
+        val req = builder.post(body.toRequestBody("application/json".toMediaType())).build()
+        val resp = http.awaitText(req, REQUEST_TIMEOUT_MS)
+        if (resp.code != 200) {
+            throw java.io.IOException("YouTube Music returned HTTP ${resp.code}")
         }
-        val body = resp.body()
-        FixtureDumper.dump(FixtureDumper.kindFromUrl(url), body)
-        return body
+        val responseBody = resp.body
+        FixtureDumper.dump(FixtureDumper.kindFromUrl(url), responseBody)
+        return responseBody
     }
 
     private fun cache(status: AccountStatus) {

@@ -12,7 +12,6 @@ import kotlinx.coroutines.SupervisorJob
 import kotlinx.coroutines.cancel
 import kotlinx.coroutines.channels.Channel
 import kotlinx.coroutines.delay
-import kotlinx.coroutines.future.await
 import kotlinx.coroutines.launch
 import kotlinx.coroutines.runInterruptible
 import kotlinx.coroutines.sync.Mutex
@@ -41,10 +40,10 @@ import org.schabi.newpipe.extractor.exceptions.PrivateContentException
 import org.schabi.newpipe.extractor.stream.AudioStream
 import org.schabi.newpipe.extractor.stream.StreamInfoItem
 import org.slf4j.LoggerFactory
-import java.net.URI
-import java.net.http.HttpRequest
-import java.net.http.HttpResponse
-import java.time.Duration
+import okhttp3.MediaType.Companion.toMediaType
+import okhttp3.OkHttpClient
+import okhttp3.Request as OkRequest
+import okhttp3.RequestBody.Companion.toRequestBody
 import java.time.LocalDate
 import java.time.ZoneOffset
 import kotlinx.serialization.json.intOrNull
@@ -136,16 +135,16 @@ class YoutubeGateway(
     @Volatile
     private var lastModeFlipAtMs: Long = 0L
 
-    /** Shared JDK HTTP client for the lean player fast path (own pool). */
-    private val leanHttp: java.net.http.HttpClient by lazy {
-        java.net.http.HttpClient.newBuilder()
-            .connectTimeout(Duration.ofMillis(LEAN_HTTP_TIMEOUT_MS))
-            .followRedirects(java.net.http.HttpClient.Redirect.NEVER)
-            .build()
+    /** Shared OkHttp client for the lean player fast path (own pool). */
+    private val leanHttp: OkHttpClient by lazy {
+        ServerHttp.newInnerTubeClient(LEAN_HTTP_TIMEOUT_MS)
     }
 
     companion object {
         private const val MAX_RESULTS = 10
+
+        /** Depth bound for the related-rail deep search (see findResultsArray). */
+        private const val MAX_SHAPE_SEARCH_DEPTH = 16
         // When at least this many related candidates share the seed's artist,
         // off-artist candidates are dropped entirely (search/queue accuracy).
         private const val MIN_SAME_ARTIST_FILTER = 5
@@ -263,9 +262,6 @@ class YoutubeGateway(
          * primary is worth absorbing.
          */
         private const val LEAN_PREFERRED_WAIT_MS: Long = 1400L
-        private const val IOS_CLIENT_VERSION = "21.03.2"
-        private const val IOS_USER_AGENT =
-            "com.google.ios.youtube/21.03.2 (iPhone16,2; U; CPU iOS 18_7_2 like Mac OS X; en_US)"
         private const val IOS_PLAYER_URL =
             "https://www.youtube.com/youtubei/v1/player?prettyPrint=false"
         /** WEB_REMIX player, used only to obtain history tracking URLs. */
@@ -285,85 +281,6 @@ class YoutubeGateway(
         /** Duration badge text ("3:59", "1:02:03") on a lockup thumbnail. */
         private val LENGTH_TEXT_RE = Regex("""^(\d+:)?\d{1,3}:\d{2}$""")
 
-        /**
-         * InnerTube client identities for the lean fast path.
-         *
-         * VISIONOS FIRST: live-verified, its resolved URLs stream whole songs
-         * where `c=IOS` URLs die at EXACTLY 1 MB (403) on throttled networks
-         * — same CDN host, same itag, same IP: a VISIONOS URL pulled 2 MB+
-         * clean in under a second while the IOS one refused byte 1048576.
-         * That 1 MB wall IS the "stalls at 1:04" bug (1 MB ≈ 64 s at
-         * 128 kbps). VISIONOS also needs the session visitor id (see
-         * [currentVisitorData]) or it answers LOGIN_REQUIRED.
-         *
-         * The remaining clients are rotation sources: each mints URLs from
-         * its own family, and the proxy rotates across pooled tickets
-         * byte-exact when one refuses mid-song.
-         */
-        private data class LeanClientProfile(
-            val clientName: String,
-            val clientVersion: String,
-            val clientIdHeader: String,
-            val userAgent: String,
-            val contextFields: String,
-            /**
-             * Client needs the session visitor id in its payload. Only
-             * VISIONOS does (IOS works cookie-less without one), and keeping
-             * it to that single branch lets the visitor-id fetch overlap the
-             * other clients' POSTs instead of serializing in front of them.
-             */
-            val wantsVisitorData: Boolean = false,
-        )
-
-        private val LEAN_CLIENTS: List<LeanClientProfile> = listOf(
-            LeanClientProfile(
-                clientName = "VISIONOS", clientVersion = "1.02", clientIdHeader = "",
-                userAgent = VISIONOS_USER_AGENT,
-                contextFields = """"deviceModel":"RealityDevice14,1","deviceMake":"Apple","osName":"visionOS","osVersion":"25.6.0.0",""",
-                wantsVisitorData = true,
-            ),
-            LeanClientProfile(
-                clientName = "IOS", clientVersion = IOS_CLIENT_VERSION, clientIdHeader = "5",
-                userAgent = IOS_USER_AGENT,
-                contextFields = """"deviceModel":"iPhone16,2","deviceMake":"Apple","osName":"iOS","osVersion":"18.7.2",""",
-            ),
-            LeanClientProfile(
-                clientName = "ANDROID_VR", clientVersion = "1.60.19", clientIdHeader = "28",
-                userAgent = "com.google.android.apps.youtube.vr.oculus/1.60.19 (Linux; U; Android 12; GB) gzip",
-                contextFields = """"deviceModel":"Quest 3","deviceMake":"Oculus","osName":"Android","osVersion":"12","androidSdkVersion":32,""",
-            ),
-        )
-
-        // Ex-ANDROID (HTTP 400 / ciphered URLs only) and TVHTML5 (YouTube: "no
-        // longer supported in this application or device") were dropped after
-        // live probing — they only added latency to every resolve.
-
-        private const val WEB_CLIENT_VERSION = "2.20250101.00.00"
-        private const val WEB_USER_AGENT =
-            "Mozilla/5.0 (Windows NT 10.0; Win64; x64; rv:88.0) Gecko/20100101 Firefox/88.0"
-
-        /**
-         * InnerTube identities for the lean `next` (related rail) read — a
-         * DIFFERENT question from [LEAN_CLIENTS], which is ranked by stream
-         * URL survival. Measured live: WEB answers the related rail as a
-         * tidy `lockupViewModel` list in ~450KB, while IOS/ANDROID/visionOS
-         * now answer in the new "element" format — a 7MB blob whose rows
-         * carry no `lockupViewModel`, `compactVideoRenderer` or `videoId` at
-         * any depth (verified by scanning the whole payload). Asking those
-         * clients for `next` therefore cost 15x the bytes and yielded
-         * nothing, which is what made "Made for you" fall back to a full
-         * ~10s extraction for every one of its six seeds.
-         */
-        private val NEXT_CLIENTS: List<LeanClientProfile> = listOf(
-            LeanClientProfile(
-                clientName = "WEB", clientVersion = WEB_CLIENT_VERSION, clientIdHeader = "1",
-                userAgent = WEB_USER_AGENT,
-                contextFields = "",
-            ),
-        )
-
-        private const val VISIONOS_USER_AGENT =
-            "com.google.visionos.youtube/1.02 (RealityDevice14,1; U; CPU visionOS 25_6_0 like Mac OS X; en_US)"
 
         /**
          * Session visitor id source. VISIONOS (like several modern clients)
@@ -743,24 +660,24 @@ class YoutubeGateway(
                 """"clientName":"${profile.clientName}","clientVersion":"${profile.clientVersion}",""" +
                 profile.contextFields +
                 """"hl":"en","gl":"US"$visitorField},"user":{}}}"""
-            val builder = HttpRequest.newBuilder(URI.create(NEXT_URL))
-                .timeout(Duration.ofMillis(LEAN_RELATED_TIMEOUT_MS))
+            val builder = OkRequest.Builder()
+                .url(NEXT_URL)
                 .header("Content-Type", "application/json")
                 .header("Accept", "*/*")
                 .header("User-Agent", profile.userAgent)
-                .POST(HttpRequest.BodyPublishers.ofString(payload))
+                .post(payload.toRequestBody("application/json".toMediaType()))
             if (profile.clientIdHeader.isNotEmpty()) {
                 builder.header("X-YouTube-Client-Name", profile.clientIdHeader)
                 builder.header("X-YouTube-Client-Version", profile.clientVersion)
             }
             YoutubeSession.cookie?.let { builder.header("Cookie", it) }
             val body = try {
-                val resp = leanHttp.sendAsync(builder.build(), HttpResponse.BodyHandlers.ofString()).await()
-                if (resp.statusCode() != 200) {
-                    logger.info("Lean next ({}) for {}: HTTP {}", profile.clientName, videoId, resp.statusCode())
+                val resp = leanHttp.awaitText(builder.build(), LEAN_RELATED_TIMEOUT_MS)
+                if (resp.code != 200) {
+                    logger.info("Lean next ({}) for {}: HTTP {}", profile.clientName, videoId, resp.code)
                     continue
                 }
-                resp.body()
+                resp.body
             } catch (cancelled: CancellationException) {
                 throw cancelled
             } catch (t: Throwable) {
@@ -830,8 +747,46 @@ class YoutubeGateway(
                 secondary["results"]?.jsonArray?.let { return it }
             }
         }
-        return null
+        // Last resort: YouTube renamed/moved the nesting again. Bounded
+        // deep search for a "results" array whose rows look like videos —
+        // a shape change then degrades to this instead of silently paying
+        // the 10s extractor fallback on every related call. Null here
+        // still means "shape not recognised" to the caller.
+        return findResultsArray(root, depth = 0)
     }
+
+    /**
+     * First `results` array (depth-first, bounded) whose elements look
+     * like video rows. Deliberately keyed on row CONTENT, not path: paths
+     * are exactly what YouTube keeps renaming.
+     */
+    private fun findResultsArray(node: JsonElement, depth: Int): JsonArray? {
+        if (depth > MAX_SHAPE_SEARCH_DEPTH) return null
+        return when (node) {
+            is JsonObject -> {
+                (node["results"] as? JsonArray)
+                    ?.takeIf { looksLikeVideoRows(it) }
+                    ?.let { return it }
+                for (child in node.values) {
+                    findResultsArray(child, depth + 1)?.let { return it }
+                }
+                null
+            }
+            is JsonArray -> {
+                for (child in node) {
+                    findResultsArray(child, depth + 1)?.let { return it }
+                }
+                null
+            }
+            else -> null
+        }
+    }
+
+    private fun looksLikeVideoRows(array: JsonArray): Boolean =
+        array.isNotEmpty() && array.any { element ->
+            val obj = element as? JsonObject ?: return@any false
+            "lockupViewModel" in obj || "compactVideoRenderer" in obj || "videoRenderer" in obj
+        }
 
     /**
      * One row of the modern `lockupViewModel` list (what WEB returns for
@@ -1696,15 +1651,15 @@ fun orderByDominantArtist(tracks: List<TrackDto>): List<TrackDto> {
         return visitorFetchMutex.withLock {
         withContext(Dispatchers.IO) {
             val fetched = fetchVisitorData {
-                val req = HttpRequest.newBuilder(URI.create(VISITOR_DATA_URL))
-                    .timeout(Duration.ofMillis(LEAN_HTTP_TIMEOUT_MS))
+                val req = OkRequest.Builder()
+                    .url(VISITOR_DATA_URL)
                     .header("User-Agent", VISIONOS_USER_AGENT)
                     .header("Accept", "*/*")
                     .header("Accept-Language", "en-US,en;q=0.9")
-                    .GET()
+                    .get()
                     .build()
-                val resp = leanHttp.sendAsync(req, HttpResponse.BodyHandlers.ofString()).await()
-                resp.statusCode() to resp.body()
+                val resp = leanHttp.awaitText(req, LEAN_HTTP_TIMEOUT_MS)
+                resp.code to resp.body
             }
             if (fetched != null) {
                 visitorData = fetched
@@ -1922,14 +1877,14 @@ fun orderByDominantArtist(tracks: List<TrackDto>): List<TrackDto> {
                 """"clientName":"WEB_REMIX","clientVersion":"$clientVersion",""" +
                 """"hl":"en","gl":"US"}},"playbackContext":{"contentPlaybackContext":{""" +
                 """"signatureTimestamp":$signatureTimestamp}}}"""
-        val builder = HttpRequest.newBuilder(URI.create(WEB_REMIX_PLAYER_URL))
-            .timeout(Duration.ofMillis(LEAN_HTTP_TIMEOUT_MS))
+        val builder = OkRequest.Builder()
+            .url(WEB_REMIX_PLAYER_URL)
             .header("Content-Type", "application/json")
             .header("Accept", "*/*")
             .header("User-Agent", HISTORY_USER_AGENT)
             .header("Origin", "https://music.youtube.com")
             .header("X-Goog-AuthUser", YoutubeSession.authUser.toString())
-            .POST(HttpRequest.BodyPublishers.ofString(payload))
+            .post(payload.toRequestBody("application/json".toMediaType()))
         visitor?.let { builder.header("X-Goog-Visitor-Id", it) }
         YoutubeSession.cookie?.let { cookie ->
             builder.header("Cookie", cookie)
@@ -1937,18 +1892,18 @@ fun orderByDominantArtist(tracks: List<TrackDto>): List<TrackDto> {
                 ?.let { builder.header("Authorization", it) }
         }
         val resp = try {
-            leanHttp.sendAsync(builder.build(), HttpResponse.BodyHandlers.ofString()).await()
+            leanHttp.awaitText(builder.build(), LEAN_HTTP_TIMEOUT_MS)
         } catch (cancelled: CancellationException) {
             throw cancelled
         } catch (t: Throwable) {
             logger.info("Tracking resolve (WEB_REMIX) failed for {}: {}", videoId, t.message)
             return null
         }
-        if (resp.statusCode() != 200) {
-            logger.info("Tracking resolve (WEB_REMIX) for {}: HTTP {}", videoId, resp.statusCode())
+        if (resp.code != 200) {
+            logger.info("Tracking resolve (WEB_REMIX) for {}: HTTP {}", videoId, resp.code)
             return null
         }
-        val root = runCatching { Json.parseToJsonElement(resp.body()).jsonObject }.getOrNull() ?: return null
+        val root = runCatching { Json.parseToJsonElement(resp.body).jsonObject }.getOrNull() ?: return null
         val tracking = root["playbackTracking"]?.jsonObject ?: return null
         fun base(name: String): String? =
             tracking[name]?.jsonObject?.get("baseUrl")?.jsonPrimitive?.contentOrNull
@@ -1974,12 +1929,12 @@ fun orderByDominantArtist(tracks: List<TrackDto>): List<TrackDto> {
                 """"clientName":"${profile.clientName}","clientVersion":"${profile.clientVersion}",""" +
                 profile.contextFields +
                 """"hl":"en","gl":"US"$visitorField},"user":{}}}"""
-        val builder = HttpRequest.newBuilder(URI.create(IOS_PLAYER_URL))
-            .timeout(Duration.ofMillis(LEAN_HTTP_TIMEOUT_MS))
+        val builder = OkRequest.Builder()
+            .url(IOS_PLAYER_URL)
             .header("Content-Type", "application/json")
             .header("Accept", "*/*")
             .header("User-Agent", profile.userAgent)
-            .POST(HttpRequest.BodyPublishers.ofString(payload))
+            .post(payload.toRequestBody("application/json".toMediaType()))
         if (profile.clientIdHeader.isNotEmpty()) {
             // VISIONOS is not addressed by the classic client-name headers —
             // live-verified call sends none (UA + context only).
@@ -1999,10 +1954,10 @@ fun orderByDominantArtist(tracks: List<TrackDto>): List<TrackDto> {
             YouTubeAccountService.sapisidHash(cookie, "https://music.youtube.com", System.currentTimeMillis())
                 ?.let { builder.header("Authorization", it) }
         }
-        val resp = leanHttp.sendAsync(builder.build(), HttpResponse.BodyHandlers.ofString()).await()
-        if (resp.statusCode() != 200) return emptyList()
-        FixtureDumper.dump("player", resp.body())
-        val root = Json.parseToJsonElement(resp.body()).jsonObject
+        val resp = leanHttp.awaitText(builder.build(), LEAN_HTTP_TIMEOUT_MS)
+        if (resp.code != 200) return emptyList()
+        FixtureDumper.dump("player", resp.body)
+        val root = Json.parseToJsonElement(resp.body).jsonObject
         val playability = root["playabilityStatus"]?.jsonObject
         if (playability?.get("status")?.jsonPrimitive?.contentOrNull != "OK") {
             // A stale visitor id is the usual reason for LOGIN_REQUIRED on an
@@ -2217,264 +2172,3 @@ fun orderByDominantArtist(tracks: List<TrackDto>): List<TrackDto> {
         }
 }
 
-/**
- * Extracts the session visitor id from YouTube's `sw.js_data` blob — a
- * `)]}'`-prefixed JSON array in which the id is the first long string
- * starting with "Cg". Real ids contain URL-encoded bytes (e.g. `%2F`), so
- * the only shape checks are the prefix, a sane length, and no whitespace.
- * Null when absent.
- */
-internal fun visitorDataFrom(body: String): String? {
-    val start = body.indexOf('[')
-    if (start < 0) return null
-    val root = runCatching { Json.parseToJsonElement(body.substring(start)) }.getOrNull() ?: return null
-    fun find(e: JsonElement): String? = when (e) {
-        is JsonArray -> e.firstNotNullOfOrNull { find(it) }
-        is JsonPrimitive -> e.contentOrNull?.takeIf { s ->
-            s.startsWith("Cg") && s.length >= 30 && s.none { it.isWhitespace() }
-        }
-        else -> null
-    }
-    return find(root)
-}
-
-/**
- * Pops the next rotation ticket from [queue] honouring byte-compatibility.
- *
- * - The same itag ALWAYS wins: byte offsets only encode the same timeline
- *   within the identical encoding, so a resumed stream must never switch
- *   itags (that would jump the audio to a different position).
- * - When [requireCompatible] is set and no same-itag ticket exists, the
- *   queue is left untouched and null is returned: the caller aborts
- *   instead of corrupting a live stream. Itag 0 (extractor-resolved
- *   targets) falls back to container MIME equality — the best available
- *   handle — before giving up.
- * - Without the compatibility requirement (nothing streamed yet), any
- *   ticket is acceptable.
- */
-internal fun selectCompatibleTicket(
-    queue: ArrayDeque<YoutubeGateway.LeanAudio>,
-    preferItag: Int,
-    preferMime: String?,
-    requireCompatible: Boolean,
-): YoutubeGateway.LeanAudio? {
-    if (preferItag != 0) {
-        val idx = queue.indexOfFirst { it.itag == preferItag }
-        if (idx >= 0) return queue.removeAt(idx)
-    }
-    if (requireCompatible) {
-        if (preferItag == 0 && preferMime != null) {
-            val prefix = preferMime.substringBefore(';').trim()
-            val idx = queue.indexOfFirst { it.mimeType.substringBefore(';').trim() == prefix }
-            if (idx >= 0) return queue.removeAt(idx)
-        }
-        return null
-    }
-    return queue.removeFirstOrNull()
-}
-
-/**
- * Merges tickets from [fresh] into [existing], skipping URLs already known
- * and never exceeding [maxSize]. Appends by default; [prepend] puts the
- * fresh tickets at the HEAD (in their original order) so the next pop
- * prefers them — used for extractor tickets, which are the proven-unwalled
- * rotation source on throttled networks. Returns how many were added.
- */
-internal fun mergeTickets(
-    existing: ArrayDeque<YoutubeGateway.LeanAudio>,
-    fresh: List<YoutubeGateway.LeanAudio>,
-    maxSize: Int,
-    prepend: Boolean = false,
-): Int {
-    if (fresh.isEmpty()) return 0
-    val known = existing.mapTo(HashSet()) { it.url }
-    var added = 0
-    for (t in if (prepend) fresh.asReversed() else fresh) {
-        if (existing.size >= maxSize) break
-        if (!known.add(t.url)) continue
-        if (prepend) existing.addFirst(t) else existing.addLast(t)
-        added++
-    }
-    return added
-}
-
-/**
- * Client families whose raw URLs are live-verified to stream WHOLE songs
- * (no ~1 MB transfer wall): VISIONOS player URLs and extractor-built URLs
- * (which carry the deobfuscated `n`). Everything else (IOS, ANDROID_VR,
- * unknown) is wall-prone and gets the background extractor-ticket warm when
- * played.
- */
-private fun isWallSafeClient(client: String): Boolean =
-    client.equals("VISIONOS", ignoreCase = true) || client.equals("extractor", ignoreCase = true)
-
-/**
- * The target the proxy streams from — one audio file, resolved from either a
- * lean player response, the extractor, or a rotation ticket.
- */
-data class StreamTarget(
-    val url: String,
-    val mimeType: String,
-    val itag: Int = 0,
-    /**
-     * Known byte length (0 = unknown). Lean resolutions carry it from the
-     * player response so the proxy does not pay a length-probe round trip
-     * before the first byte; extractor resolutions probe as before.
-     */
-    val contentLength: Long = 0L,
-    /**
-     * True when this URL's client family is known to hit the CDN's ~1 MB
-     * transfer wall mid-song (IOS/VR/unknown). VISIONOS URLs are
-     * live-verified wall-free and must NOT trigger the extractor warm —
-     * that background extraction competes with the playback download and
-     * showed up as slow tap-to-play on a real watch.
-     */
-    val needsExtractorWarm: Boolean = false,
-)
-
-/** Cache entry: the resolved CDN URL plus its expiry (URLs expire upstream). */
-data class CachedStreamTarget(val target: StreamTarget, val expiresAtMillis: Long)
-
-/** Extracts an 11-char YouTube video id from a full watch/short URL. */
-internal fun extractVideoId(url: String?): String? {
-    if (url.isNullOrBlank()) return null
-    Regex("[?&]v=([a-zA-Z0-9_-]{11})").find(url)?.let { return it.groupValues[1] }
-    Regex("youtu\\.be/([a-zA-Z0-9_-]{11})").find(url)?.let { return it.groupValues[1] }
-    Regex("/shorts/([a-zA-Z0-9_-]{11})").find(url)?.let { return it.groupValues[1] }
-    return null
-}
-
-/**
- * Picks the SHARPEST thumbnail from NewPipeExtractor's Image list (the
- * largest one). The old min-height pick grabbed the 60px icon, which the
- * watch then displayed upscaled — the single biggest source of the
- * "blurry, cheap" artwork look.
- */
-internal fun bestThumbnailUrl(thumbnails: List<Image>?): String? =
-    thumbnails?.maxByOrNull { it.height.takeIf { h -> h > 0 } ?: 0 }?.url
-        ?: thumbnails?.firstOrNull()?.url
-
-/** Splits [text] into lowercase alphanumeric tokens ("AC/DC — Live!" -> ac dc live). */
-private fun queryTokens(text: String): Set<String> =
-    text.lowercase()
-        .split(Regex("[^a-z0-9]+"))
-        .filter { it.isNotBlank() }
-        .toSet()
-
-/**
- * True when [album]'s uploader matches the query meaningfully enough to
- * count as an "uploader-side hit" for the album search.
- *
- * An uploader that merely ECHOES the query (same normalized token set as
- * the query — e.g. "Starboy" by "Starboy") adds no signal: it is usually
- * the same-named auto-single page or a publisher named after the song.
- * It must not be treated as a real artist match, because doing so would
- * suppress the dominant-artist cross-reference and bury the canonical
- * album under the namesake.
- */
-internal fun hasMeaningfulUploaderMatch(keyTokens: Set<String>, album: AlbumDto): Boolean {
-    val u = queryTokens(album.uploader)
-    if (u.isEmpty()) return false
-    if (!keyTokens.any { it in u }) return false
-    // Degenerate: uploader == query. Not meaningful.
-    if (u.size == keyTokens.size && u.containsAll(keyTokens)) return false
-    return true
-}
-
-/**
- * Album search relevance ranking.
- *
- * YouTube's "music_albums" search is name-fuzzy and happily returns
- * same-named albums by completely different artists/publishers. Ranking:
- *
- *  1. If ANY result contains every query token across name + uploader
- *     (e.g. "Thriller Michael Jackson"), those fully-matching albums are the
- *     answer set — the wrong-artist namesakes are dropped entirely.
- *  2. Otherwise fall back to partial scoring (name matches weigh more than
- *     uploader matches, exact normalized name match leads) and trim results
- *     that share no token at all with the query.
- *  3. If NOTHING matches the query (fuzzy/other-script queries), keep the
- *     original order — never nuke the result page over an imperfect query.
- *  4. Among score ties, an uploader that echoes the query word-for-word is
- *     demoted (same-named auto-single pages carry no artist identity).
- */
-internal fun rankAlbums(
-    query: String,
-    albums: List<AlbumDto>,
-    dominantArtist: String? = null,
-): List<AlbumDto> {
-    val qTokens = queryTokens(query)
-    if (albums.isEmpty() || qTokens.isEmpty()) return albums
-
-    fun nameTokensOf(a: AlbumDto) = queryTokens(a.name)
-    fun uploaderTokensOf(a: AlbumDto) = queryTokens(a.uploader)
-    fun scoreOf(a: AlbumDto): Int {
-        val name = nameTokensOf(a)
-        val uploader = uploaderTokensOf(a)
-        var score = qTokens.count { it in name } * 2 + qTokens.count { it in uploader }
-        if (name == qTokens) score += 4 // exact normalized album-name match
-        return score
-    }
-
-    val fullyMatching = albums.filter { a ->
-        val all = nameTokensOf(a) + uploaderTokensOf(a)
-        qTokens.all { it in all }
-    }
-    val pool = if (fullyMatching.isNotEmpty()) fullyMatching else albums
-    val best = pool.maxOf { scoreOf(it) }
-    if (best <= 0) return albums
-
-    // When the query carries an artist-ish token (people names usually are
-    // the LAST tokens), break score ties by how much of the uploader matches
-    // — that is what separates the real "Kesariya" album by Arijit Singh
-    // from same-named uploads by random publishers.
-    fun uploaderShareOf(a: AlbumDto): Float {
-        val u = uploaderTokensOf(a)
-        if (u.isEmpty()) return 0f
-        return qTokens.count { it in u }.toFloat() / u.size
-    }
-
-    // YouTube Music album search returns auto-generated SINGLE pages for a
-    // bare song-title query: the album name equals the song, there is ONE
-    // track, and the publisher is unverified. A real album is a multi-track
-    // page (and usually artist-channel verified). So among equal-score
-    // candidates: multi-track albums first, then track count, then verified
-    // uploader, then uploader-token share.
-    fun multiTrackTier(a: AlbumDto): Int = if (a.trackCount > 1) 1 else 0
-
-    // When the track search found a dominant artist, albums whose uploader
-    // carries that artist's tokens are tier 1 — that is how the REAL
-    // "Kesariya" album by Arijit Singh beats a dozen same-named auto-singles.
-    val artistTokens = dominantArtist?.let(::queryTokens).orEmpty()
-    fun artistTier(a: AlbumDto): Int {
-        if (artistTokens.isEmpty()) return 0
-        val u = uploaderTokensOf(a)
-        // ALL artist tokens must be present in the uploader: "Arijit Singh"
-        // should match the official album but NOT "Suraaj Singh" or
-        // "Shashwat Singh" (shared surname token only).
-        return if (u.isNotEmpty() && artistTokens.all { it in u }) 1 else 0
-    }
-
-    // A same-named auto-single page's uploader literally repeats the query
-    // ("Starboy" by "Starboy"). It carries no artist identity — demote it
-    // ahead of the uploader-share tiebreak so a distinct uploader wins ties.
-    fun echoUploaderPenalty(a: AlbumDto): Int =
-        if (uploaderTokensOf(a) == qTokens) 1 else 0
-
-    return pool
-        .filter { scoreOf(it) > 0 }
-        .sortedWith(
-            // When a dominant artist was found (bare song-title query where
-            // every candidate is an unverified auto-single), that artist's
-            // album must lead regardless of name-length scoring — the exact-
-            // name bonus would otherwise keep letting one-track publisher
-            // junk beat the real multi-track album.
-            compareByDescending<AlbumDto> { artistTier(it) }
-                .thenByDescending { scoreOf(it) }
-                .thenByDescending { multiTrackTier(it) }
-                .thenByDescending { it.trackCount }
-                .thenByDescending { it.uploaderVerified }
-                .thenByDescending { -echoUploaderPenalty(it) }
-                .thenByDescending { uploaderShareOf(it) }
-        )
-}

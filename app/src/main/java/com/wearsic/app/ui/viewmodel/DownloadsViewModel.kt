@@ -5,7 +5,6 @@ import androidx.lifecycle.AndroidViewModel
 import androidx.lifecycle.viewModelScope
 import com.wearsic.app.WearsicApp
 import com.wearsic.app.data.db.WearsicDownloadEntity
-import com.wearsic.app.media.download.WearsicDownloadManager
 import com.wearsic.app.model.Track
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.flow.MutableStateFlow
@@ -25,9 +24,12 @@ class DownloadsViewModel(application: Application) : AndroidViewModel(applicatio
 
     /** Shared with every other screen — see LibraryViewModel's note. */
     private val container = (application as? WearsicApp)?.container
-        ?: com.wearsic.app.di.AppContainer(application)
+        ?: com.wearsic.app.di.AppContainer.shared(application)
     private val downloadRepository = container.downloadRepository
-    private val downloadManager = WearsicDownloadManager(application.applicationContext, downloadRepository)
+    // Process-wide shared instance (AppContainer): its ownership/eviction
+    // mutex must be THE lock for downloads — a per-ViewModel manager would
+    // race itself (eviction vs. promotion) under a second instance.
+    private val downloadManager = container.downloadManager
     private val musicRepository = container.musicRepository
     private val lyricsStore = container.lyricsStore
     private val preferencesRepository = container.preferencesRepository
@@ -55,9 +57,14 @@ class DownloadsViewModel(application: Application) : AndroidViewModel(applicatio
         // killed process and retry any deferred AUTO deletions that were
         // persisted before the process died. Runs off the main thread because
         // it touches Room and the filesystem.
-        viewModelScope.launch(Dispatchers.IO) {
-            downloadManager.cleanupInterruptedDownloads()
-            downloadManager.flushPendingDeletions()
+        // Once per process, not per ViewModel instance: this ViewModel can be
+        // recreated (navigation/previews) while the shared manager lives on,
+        // and re-running the filesystem/DB sweep would just waste the radio.
+        if (startupCleanupDone.compareAndSet(false, true)) {
+            viewModelScope.launch(Dispatchers.IO) {
+                downloadManager.cleanupInterruptedDownloads()
+                downloadManager.flushPendingDeletions()
+            }
         }
         // Lyrics bundling (the "Lyrics Downloads" setting): every completed
         // download fetches and caches its lyrics when the setting allows.
@@ -202,14 +209,20 @@ class DownloadsViewModel(application: Application) : AndroidViewModel(applicatio
     // ============================================================================
 
     /**
-     * Cancels in-flight download jobs and tears down the manager's scope.
-     *
-     * Public because this ViewModel is constructed directly by
-     * WearsicPlayerViewModel rather than through a ViewModelStore, so the
-     * framework never calls [onCleared] on it. Safe to call more than once.
+     * Lifecycle hook kept for WearsicPlayerViewModel's manual release chain.
+     * No longer tears anything down: the download manager is process-scoped
+     * in AppContainer, so this ViewModel clearing must not cancel it.
+     * Safe to call more than once (it is a no-op).
      */
     fun release() {
-        downloadManager.release()
+        // Deliberately NOT downloadManager.release(): the manager is now
+        // process-scoped in AppContainer (shared with any future screen),
+        // so cancelling its scope here would kill downloads for a instance
+        // that outlives this ViewModel. Process death cancels it.
+    }
+
+    companion object {
+        private val startupCleanupDone = java.util.concurrent.atomic.AtomicBoolean(false)
     }
 
     override fun onCleared() {

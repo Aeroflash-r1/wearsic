@@ -8,13 +8,13 @@ import kotlinx.serialization.json.jsonObject
 import kotlinx.serialization.json.jsonPrimitive
 import org.slf4j.LoggerFactory
 import java.io.IOException
-import java.net.URI
 import java.net.URLEncoder
-import java.net.http.HttpClient
-import java.net.http.HttpRequest
-import java.net.http.HttpResponse
 import java.nio.charset.StandardCharsets
-import java.time.Duration
+import java.util.concurrent.TimeUnit
+import okhttp3.MediaType.Companion.toMediaType
+import okhttp3.OkHttpClient
+import okhttp3.Request
+import okhttp3.RequestBody.Companion.toRequestBody
 
 /**
  * Line-preserving lyrics translation for the watch's translate toggle.
@@ -180,9 +180,10 @@ class LyricsTranslator(
         private const val FALLBACK_GROUP_LINES = 8
         private val LANG_REGEX = Regex("^[a-z]{2,3}(-[a-z0-9]{2,8})?$")
 
-        private val http: HttpClient by lazy {
-            HttpClient.newBuilder()
-                .connectTimeout(Duration.ofSeconds(8))
+        private val http: OkHttpClient by lazy {
+            OkHttpClient.Builder()
+                .connectTimeout(8, TimeUnit.SECONDS)
+                .followRedirects(false)
                 .build()
         }
 
@@ -193,16 +194,16 @@ class LyricsTranslator(
             val query = "client=gtx&sl=${URLEncoder.encode(sourceLang, StandardCharsets.UTF_8)}" +
                 "&tl=${URLEncoder.encode(targetLang, StandardCharsets.UTF_8)}" +
                 "&dt=t&q=${URLEncoder.encode(text, StandardCharsets.UTF_8)}"
-            val request = HttpRequest.newBuilder(URI.create("https://translate.googleapis.com/translate_a/single?$query"))
-                .timeout(Duration.ofSeconds(15))
+            val request = Request.Builder()
+                .url("https://translate.googleapis.com/translate_a/single?$query")
                 .header("User-Agent", "Mozilla/5.0 (Windows NT 10.0; Win64; x64; rv:88.0) Gecko/20100101 Firefox/88.0")
-                .GET()
+                .get()
                 .build()
-            val response = http.send(request, HttpResponse.BodyHandlers.ofString())
-            if (response.statusCode() != 200) {
-                throw java.io.IOException("Translation provider returned HTTP ${response.statusCode()}")
+            val response = http.awaitText(request, 15_000L)
+            if (response.code != 200) {
+                throw java.io.IOException("Translation provider returned HTTP ${response.code}")
             }
-            return parseGoogleResponse(response.body())
+            return parseGoogleResponse(response.body)
         }
 
         /** `[[["translated","original",...], ...], null, "en"]` → joined text. */
@@ -303,16 +304,16 @@ class LyricsTranslator(
             // is illegal in a URI and used to blow up this fallback.
             val langpair = URLEncoder.encode("$effectiveSource|$targetLang", StandardCharsets.UTF_8)
             val query = "q=${URLEncoder.encode(text, StandardCharsets.UTF_8)}&langpair=$langpair"
-            val request = HttpRequest.newBuilder(URI.create("https://api.mymemory.translated.net/get?$query"))
-                .timeout(Duration.ofSeconds(15))
+            val request = Request.Builder()
+                .url("https://api.mymemory.translated.net/get?$query")
                 .header("User-Agent", "Mozilla/5.0 (Windows NT 10.0; Win64; x64; rv:88.0) Gecko/20100101 Firefox/88.0")
-                .GET()
+                .get()
                 .build()
-            val response = http.send(request, HttpResponse.BodyHandlers.ofString())
-            if (response.statusCode() != 200) {
-                throw java.io.IOException("Translation fallback returned HTTP ${response.statusCode()}")
+            val response = http.awaitText(request, 15_000L)
+            if (response.code != 200) {
+                throw java.io.IOException("Translation fallback returned HTTP ${response.code}")
             }
-            val translated = parseMyMemoryResponse(response.body())
+            val translated = parseMyMemoryResponse(response.body)
                 ?: throw java.io.IOException("Translation fallback unavailable")
             return translated
         }
@@ -373,17 +374,17 @@ class LyricsTranslator(
                         AiChatMessage("user", user),
                     ),
                 )
-                val httpReq = HttpRequest.newBuilder(URI.create(chatUrl))
-                    .timeout(Duration.ofMillis(timeoutMs))
+                val httpReq = Request.Builder()
+                    .url(chatUrl)
                     .header("Content-Type", "application/json")
                     .header("Authorization", "Bearer $apiKey")
-                    .POST(HttpRequest.BodyPublishers.ofString(aiJson.encodeToString(req)))
+                    .post(aiJson.encodeToString(req).toRequestBody("application/json".toMediaType()))
                     .build()
-                val resp = http.send(httpReq, HttpResponse.BodyHandlers.ofString())
-                if (resp.statusCode() != 200) {
+                val resp = http.awaitText(httpReq, timeoutMs)
+                if (resp.code != 200) {
                     null
                 } else {
-                    val content = aiJson.decodeFromString<AiChatResponse>(resp.body())
+                    val content = aiJson.decodeFromString<AiChatResponse>(resp.body)
                         .choices.firstOrNull()?.message?.content
                     if (content == null) null else parseNumberedTranslation(content, lines.size)
                 }

@@ -164,11 +164,12 @@ abstract class WearsicDatabase : RoomDatabase() {
                         MIGRATION_8_9,
                         MIGRATION_9_10,
                     )
-                    // Safety net: a future schema change that ships without a
-                    // migration (or a DB created by a package-rename build)
-                    // must not crash on open — Room rebuilds empty and the
-                    // app re-downloads/re-creates content.
-                    .fallbackToDestructiveMigration(true)
+                    // Downgrade-only destructive fallback: installing an older
+                    // build over a newer DB rebuilds empty instead of crashing.
+                    // An UPGRADE without a migration deliberately fails loud
+                    // (developer-visible crash in testing) rather than silently
+                    // wiping favorites/recents/download metadata on a watch.
+                    .fallbackToDestructiveMigrationOnDowngrade(true)
                     .build().also { INSTANCE = it }
             }
         }

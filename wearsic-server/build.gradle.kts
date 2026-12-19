@@ -44,6 +44,8 @@ dependencies {
     // allow-list keeps audio streams out of the compressor — they are already
     // compressed and Range requests must stay byte-exact.
     implementation("io.ktor:ktor-server-compression-jvm:$ktorVersion")
+    // Baseline security headers (nosniff / frame-deny / referrer) on every response.
+    implementation("io.ktor:ktor-server-default-headers-jvm:$ktorVersion")
     implementation("io.ktor:ktor-serialization-kotlinx-json-jvm:$ktorVersion")
 
     // --- Ktor client (CIO engine — used for BOTH NewPipe extraction requests
@@ -65,6 +67,13 @@ dependencies {
 
     // --- Extraction ---
     implementation("com.github.TeamNewPipe:NewPipeExtractor:v0.26.5")
+
+    // --- HTTP client ---
+    // OkHttp (not java.net.http) is the transport for every server-side HTTP
+    // call: Android's android.jar has no java.net.http package, so the same
+    // engine module can run embedded in the phone app on ART. 4.12.1 is the
+    // exact version already shipped on the phone classpath (Media3 datasource).
+    implementation("com.squareup.okhttp3:okhttp:4.12.1")
 
     // --- Persistence ---
     // Capped at 3.46.1.0: 3.47+ mis-detects Android under a glibc JDK in

@@ -27,33 +27,55 @@ wearsic url
 
 That prints the LAN address and API key for the watch.
 
-Grab `Wearsic-v1.0.15.apk` from the
+Grab `Wearsic-v1.0.16.apk` from the
 [latest release](https://github.com/Aeroflash-r1/wearsic/releases/latest) and
-install it with `wearsic sideload v1.0.15` or `adb install -r`. Then open the
+install it with `wearsic sideload v1.0.16` or `adb install -r`. Then open the
 app, go to Settings → Server URL / API key, and enter both values.
 
-Typing all that on a watch is no fun, so `wearsic pair` can push a pairing
-file over adb instead, and `wearsic connect` finds the watch over wireless
-debugging first. The app reads the file on the next launch and deletes it.
-Watch pairing was added in v1.0.0.
+Typing all that on a watch is no fun, so `wearsic pair` sends the address +
+key over adb instead (`wearsic connect` finds the watch over wireless
+debugging first). The watch opens its Settings with the server applied and
+confirms "Paired with server". Debug and minified side-by-side builds
+(`com.wearsic.app.test` / `.minified`) are detected automatically, and a
+keyless LAN server pairs too. `wearsic pair --reverse` uses
+`adb reverse tcp:<port> tcp:<port>` when the watch cannot reach the phone's
+Wi-Fi address.
+
+Without the Wearsic CLI, any machine with adb can do the same:
+
+```bash
+scripts/pair-watch-adb.sh http://192.168.1.20:8080 <api-key>   # or --reverse
+# or the raw deep link:
+adb shell am start -a android.intent.action.VIEW \
+  -d 'wearsic://setup?url=http%3A%2F%2F192.168.1.20%3A8080&key=<api-key>'
+```
+
+To make the watch work away from home, run a tunnel (`wearsic cloudflare`
+on the server prints a permanent HTTPS address) and add that address as a
+server profile in the watch's Settings. The server exposes the recorded
+address at `GET /api/tunnel` (key-gated). `scripts/get-cloudflared.sh`
+downloads the pinned `cloudflared` binary for the current host into
+`dist/tools/` if you want to pre-provision it; `wearsic cloudflare`
+downloads its own copy when needed.
 
 If you'd rather not pipe a script into bash, download the single-file bundle
-`wearsic-server-v1.0.15.sh` from the same release, make it executable, and run
+`wearsic-server-v1.0.16.sh` from the same release, make it executable, and run
 it with the `install` argument. It does the same thing.
 
 Prefer Docker (any Linux box, NAS, or Raspberry Pi)?
 
 ```bash
+echo "WEARSIC_API_KEY=$(openssl rand -hex 24)" > .env   # once — compose requires it
 docker compose up -d --build
 ```
 
-That builds the engine image (Java + ffmpeg included) and starts it on
-port 8080 with persistent data and engine volumes — no Java/dependency
-wrangling. Signed auto-updates stay on (staged releases apply at boot,
-just like the Termux self-heal path); rebuild the image only to pin or
-downgrade. Open `http://<host>:8080/setup` for the guided setup (API
-key + YouTube Music cookie + watch pairing), or set `WEARSIC_API_KEY`
-in the compose file first.
+That builds the engine image (Java + ffmpeg included, digest-pinned bases,
+engine runs as an unprivileged user) and starts it on port 8080 with
+persistent data and engine volumes — no Java/dependency wrangling. Signed
+auto-updates stay on (staged releases apply at boot, just like the Termux
+self-heal path); rebuild the image only to pin or downgrade. Then open
+`http://<host>:8080/setup` for the guided setup (YouTube Music cookie +
+watch pairing) using the key from `.env`.
 
 To check that the server is alive:
 
@@ -62,7 +84,7 @@ curl http://localhost:8080/health
 ```
 
 ```json
-{ "status": "ok", "version": "1.0.15", "serverName": "Wearsic Engine" }
+{ "status": "ok", "version": "1.0.16", "serverName": "Wearsic Engine" }
 ```
 
 The real response carries more fields (extraction health, update state,
@@ -153,18 +175,18 @@ without notice. See `VERIFY.md` for how to confirm it works on your account.
 
 ## Releases
 
-The repository currently carries the tags `v1.0.0` through `v1.0.15`.
+The repository currently carries the tags `v1.0.0` through `v1.0.16`.
 Pushing a new tag runs the release workflow:
 
 ```bash
-git tag v1.0.15 && git push origin v1.0.15
+git tag v1.0.16 && git push origin v1.0.16
 ```
 
 A release publishes `Wearsic-v<tag>.apk` (plus `.sha256`) and the server
 archive:
 
 ```
-WEARSIC_ZIP_URL=https://github.com/Aeroflash-r1/wearsic/releases/download/v1.0.15/wearsic-server-termux-v1.0.15.zip
+WEARSIC_ZIP_URL=https://github.com/Aeroflash-r1/wearsic/releases/download/v1.0.16/wearsic-server-termux-v1.0.16.zip
 ```
 
 There is also a single-file server bundle with the same version in its name.

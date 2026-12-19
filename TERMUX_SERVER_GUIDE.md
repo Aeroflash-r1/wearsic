@@ -29,8 +29,8 @@ wearsic url
 That prints the LAN address and API key to use on the watch.
 
 If you don't want to pipe a script into bash, download
-`wearsic-server-v1.0.15.sh` from the releases page, make it executable and run
-`./wearsic-server-v1.0.15.sh install`.
+`wearsic-server-v1.0.16.sh` from the releases page, make it executable and run
+`./wearsic-server-v1.0.16.sh install`.
 
 ## Everyday commands
 
@@ -69,19 +69,38 @@ wearsic pair
 If no watch is connected yet, `wearsic connect` finds it over wireless
 debugging first (asking for the on-watch pairing code when needed).
 
-It writes `wearsic-pairing.env` into the app's external files directory. The
-app applies the file on its next launch and deletes it.
+It opens the watch app's `wearsic://setup?url=…&key=…` deep link with the
+package actually installed (release `com.wearsic.app`, debug
+`com.wearsic.app.test`, or `.minified`), so the watch lands on Settings with
+the server applied and "Paired with server". The pairing file in the app's
+external files directory is still written as a fallback for older builds.
+A keyless LAN server pairs too (`key` is omitted).
+
+For watches that cannot reach this phone's Wi-Fi address (client isolation or
+USB-only adb), `wearsic pair --reverse` sets up
+`adb reverse tcp:<port> tcp:<port>` and pairs the watch with
+`http://127.0.0.1:<port>`. It works while adb stays connected.
+
+No `wearsic` CLI on the adb machine? Use the standalone script:
+
+```bash
+scripts/pair-watch-adb.sh http://192.168.x.y:8080 <api-key>
+scripts/pair-watch-adb.sh --reverse --device <serial> http://192.168.x.y:8080
+```
+
+Don't have a key yet? Omit the key argument or pass `--key ""` for a keyless
+(and public, on shared Wi-Fi) LAN server.
 
 To install a release APK over adb:
 
 ```bash
-wearsic sideload v1.0.15
+wearsic sideload v1.0.16
 ```
 
 `wearsic status` shows the running version, so you can confirm the update:
 
 ```
-│   version     v1.0.15   │
+│   version     v1.0.16   │
 ```
 
 ## Reaching it from outside the LAN

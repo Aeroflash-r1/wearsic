@@ -28,4 +28,5 @@ dependencyResolutionManagement {
 rootProject.name = "Wearsic"
 
 include(":app")
+include(":shared")
 include(":wearsic-server")

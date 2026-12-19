@@ -8,6 +8,7 @@ import com.wearsic.app.model.TimeoutError
 import com.wearsic.app.model.UnknownError
 import com.wearsic.app.model.toWearsicError
 import com.wearsic.app.model.WearsicError
+import com.wearsic.app.network.model.TunnelStatusDto
 import com.wearsic.app.network.model.AiPlaylistRequestDto
 import com.wearsic.app.network.model.AiPlaylistResponseDto
 import com.wearsic.app.network.model.AlbumSearchResponseDto
@@ -159,6 +160,43 @@ class WearsicHttpApiClient(
             Result.failure(TimeoutError())
         } catch (e: Exception) {
             Result.failure(UnknownError(e.message ?: "Could not connect to server", e))
+        }
+    }
+
+    /**
+     * Tunnel address advertised by `GET /api/tunnel` (written by the
+     * `wearsic cloudflare` CLI). Not part of the mockable interface: only the
+     * phone's repository reads it, and "no tunnel recorded" is a normal
+     * successful answer with both fields null.
+     */
+    suspend fun tunnelStatus(baseUrl: String): Result<TunnelStatusDto> = withContext(Dispatchers.IO) {
+        val urlValidation = validateBaseUrl(baseUrl)
+        if (urlValidation.isFailure) {
+            val error = urlValidation.exceptionOrNull() as? WearsicError
+            return@withContext Result.failure(error ?: InvalidUrlError(baseUrl))
+        }
+        val sanitizedUrl = urlValidation.getOrThrow()
+        val tunnelUrl = "$sanitizedUrl/api/tunnel"
+        try {
+            val request = Request.Builder().url(tunnelUrl).get().build()
+            runInterruptible { client.newCall(request).execute() }.use { response ->
+                if (!response.isSuccessful) {
+                    return@withContext Result.failure(
+                        HttpError(tunnelUrl, response.code, "Server returned HTTP ${response.code}")
+                    )
+                }
+                val bodyString = response.body?.string() ?: ""
+                val dto = try {
+                    json.decodeFromString<TunnelStatusDto>(bodyString)
+                } catch (e: Exception) {
+                    return@withContext Result.failure(
+                        UnknownError("Server returned an unreadable tunnel status", e)
+                    )
+                }
+                Result.success(dto)
+            }
+        } catch (e: Exception) {
+            Result.failure(UnknownError(e.message ?: "Could not read tunnel status", e))
         }
     }
 
@@ -607,8 +645,72 @@ class WearsicHttpApiClient(
         }
     }
 
-    override suspend fun removeTrackFromPlaylist(baseUrl: String, playlistId: String, videoId: String): Result<Unit> = withContext(Dispatchers.IO) {
-        val urlValidation = validateBaseUrl(baseUrl)
+    override suspend fun renamePlaylist(baseUrl: String, playlistId: String, name: String): Result<Unit> =
+        withContext(Dispatchers.IO) {
+            val urlValidation = validateBaseUrl(baseUrl)
+            if (urlValidation.isFailure) {
+                val error = urlValidation.exceptionOrNull() as? WearsicError
+                return@withContext Result.failure(error ?: InvalidUrlError(baseUrl))
+            }
+            val sanitizedUrl = urlValidation.getOrThrow()
+            if (playlistId.isBlank()) {
+                return@withContext Result.failure(com.wearsic.app.model.EmptyInputError("playlist id"))
+            }
+            val nameValidation = Validation.validatePlaylistName(name)
+            if (nameValidation.isFailure) {
+                val error = nameValidation.exceptionOrNull() as? WearsicError
+                return@withContext Result.failure(error ?: com.wearsic.app.model.EmptyInputError("playlist name"))
+            }
+            val target = "$sanitizedUrl/api/playlists/${URLEncoder.encode(playlistId, "UTF-8")}"
+            try {
+                val payload = "{\"name\":${kotlinx.serialization.json.JsonPrimitive(nameValidation.getOrThrow())}}"
+                val request = Request.Builder()
+                    .url(target)
+                    .patch(payload.toRequestBody(JSON_MEDIA_TYPE))
+                    .build()
+                runInterruptible { client.newCall(request).execute() }.use { response ->
+                    if (!response.isSuccessful) {
+                        return@withContext Result.failure(
+                            HttpError(target, response.code, "Server error: HTTP ${response.code}")
+                        )
+                    }
+                    WearsicHttp.noteMutation()
+                    Result.success(Unit)
+                }
+            } catch (e: Exception) {
+                Result.failure(UnknownError(e.message ?: "Could not rename playlist", e))
+            }
+        }
+
+    override suspend fun deletePlaylist(baseUrl: String, playlistId: String): Result<Unit> =
+        withContext(Dispatchers.IO) {
+            val urlValidation = validateBaseUrl(baseUrl)
+            if (urlValidation.isFailure) {
+                val error = urlValidation.exceptionOrNull() as? WearsicError
+                return@withContext Result.failure(error ?: InvalidUrlError(baseUrl))
+            }
+            val sanitizedUrl = urlValidation.getOrThrow()
+            if (playlistId.isBlank()) {
+                return@withContext Result.failure(com.wearsic.app.model.EmptyInputError("playlist id"))
+            }
+            val target = "$sanitizedUrl/api/playlists/${URLEncoder.encode(playlistId, "UTF-8")}"
+            try {
+                val request = Request.Builder().url(target).delete().build()
+                runInterruptible { client.newCall(request).execute() }.use { response ->
+                    if (!response.isSuccessful) {
+                        return@withContext Result.failure(
+                            HttpError(target, response.code, "Server error: HTTP ${response.code}")
+                        )
+                    }
+                    WearsicHttp.noteMutation()
+                    Result.success(Unit)
+                }
+            } catch (e: Exception) {
+                Result.failure(UnknownError(e.message ?: "Could not delete playlist", e))
+            }
+        }
+
+    override suspend fun removeTrackFromPlaylist(baseUrl: String, playlistId: String, videoId: String): Result<Unit> = withContext(Dispatchers.IO) {        val urlValidation = validateBaseUrl(baseUrl)
         if (urlValidation.isFailure) {
             val error = urlValidation.exceptionOrNull() as? WearsicError
             return@withContext Result.failure(error ?: InvalidUrlError(baseUrl))
@@ -1458,33 +1560,6 @@ class WearsicHttpApiClient(
             }
         }
 
-    /**
-     * Validates a base URL and normalizes it (trims trailing slashes).
-     *
-     * A URL whose scheme is not http/https fails with a clear
-     * "Invalid URL scheme" message so callers and the connection-test UI can
-     * report the real reason instead of a generic invalid-URL error.
-     */
-    private fun validateBaseUrl(baseUrl: String): Result<String> {
-        // A blank URL is not a malformed URL: it means this watch has not been
-        // paired with a server yet. Reporting "Invalid URL: " on the first tap
-        // looked like a bug instead of telling the user what to do.
-        if (baseUrl.isBlank()) return Result.failure(ServerUrlNotConfiguredError)
-        val result = Validation.validateServerUrl(baseUrl)
-        return if (result.exceptionOrNull() is InvalidUrlError) {
-            Result.failure(InvalidUrlError("Invalid URL scheme: $baseUrl"))
-        } else {
-            result
-        }
-    }
-
-    /**
-     * Servers never send a streamUrl — it's derived from the base URL and the
-     * track's videoId (this is how the pre-serialization client built it).
-     * Without it, played tracks have an empty media URI and can't start.
-     */
-    private fun List<TrackDto>.withStreamUrls(baseUrl: String): List<TrackDto> =
-        map { it.copy(streamUrl = "$baseUrl/api/stream/${it.id}") }
 
     companion object {
         private val JSON_MEDIA_TYPE = "application/json; charset=utf-8".toMediaType()
@@ -1506,27 +1581,3 @@ class WearsicHttpApiClient(
         const val SEARCH_MAX_LIMIT = 25
     }
 }
-
-/**
- * Logs a response-decode failure before a default/empty DTO fallback is
- * returned. Without this, server contract drift (a changed response shape)
- * shows up on the watch as a silently EMPTY library/search/favorites screen
- * instead of an error — the exact failure the network-models KDoc documents
- * for an earlier breakage.
- */
-private fun logDecodeFailure(e: Exception) {
-    android.util.Log.e(
-        "WearsicHttpApi",
-        "Response decode failed — server response shape may have drifted: " +
-            "${e.javaClass.simpleName}: ${e.message ?: "no message"}"
-    )
-}
-
-/**
- * True when this response body is the Protobuf form of a list payload.
- * Decoding always branches on this (never on what we asked for), so a
- * JSON-only server paired with this watch answers JSON and is decoded
- * as JSON — mixed-version pairs keep working.
- */
-private fun Response.isProtobufBody(): Boolean =
-    header("Content-Type")?.contains("x-protobuf") == true

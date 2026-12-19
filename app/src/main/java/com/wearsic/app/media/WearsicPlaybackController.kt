@@ -31,8 +31,6 @@ import kotlinx.coroutines.flow.update
 import kotlinx.coroutines.isActive
 import kotlinx.coroutines.launch
 import kotlinx.coroutines.withTimeoutOrNull
-import org.json.JSONArray
-import org.json.JSONObject
 
 class WearsicPlaybackController(
     private val context: Context,
@@ -105,6 +103,9 @@ class WearsicPlaybackController(
     private val queuePrefs by lazy {
         context.getSharedPreferences("wearsic_playback_queue", Context.MODE_PRIVATE)
     }
+    // Queue snapshot format lives in PlaybackQueueStore (kotlinx-serialization
+    // with legacy org.json read fallback); this controller decides WHEN.
+    private val queueStore by lazy { PlaybackQueueStore(queuePrefs) }
     private var lastPersistedQueueKey: String? = null
     private var reconnectAttempts = 0
     private var playbackRetryAttempts = 0
@@ -670,63 +671,14 @@ class WearsicPlaybackController(
             state.currentTrackIndex + "|" + state.isPlaying
         if (key == lastPersistedQueueKey) return
         lastPersistedQueueKey = key
-        try {
-            val arr = JSONArray()
-            playlist.forEach { t ->
-                arr.put(
-                    JSONObject().apply {
-                        put("id", t.id)
-                        put("title", t.title)
-                        put("artist", t.artist)
-                        put("album", t.album)
-                        put("artworkUrl", t.artworkUrl ?: "")
-                        put("durationMs", t.durationMs)
-                        put("mediaUri", t.mediaUri)
-                        put("artistChannelId", t.artistChannelId ?: "")
-                    }
-                )
-            }
-            queuePrefs.edit()
-                .putString("queue", arr.toString())
-                .putInt("index", state.currentTrackIndex)
-                .putLong("positionMs", state.currentPositionMs)
-                .apply()
-        } catch (_: Exception) {
-            // Best-effort: a failed snapshot just means cold restore skips.
-        }
-    }
-
-    private data class SavedQueue(
-        val tracks: List<Track>,
-        val index: Int,
-        val positionMs: Long,
-    )
-
-    private fun loadSavedQueue(): SavedQueue? = try {
-        val raw = queuePrefs.getString("queue", null) ?: return null
-        val arr = JSONArray(raw)
-        val tracks = (0 until arr.length()).map { i ->
-            val o = arr.getJSONObject(i)
-            Track(
-                id = o.optString("id"),
-                title = o.optString("title"),
-                artist = o.optString("artist"),
-                album = o.optString("album"),
-                artworkUrl = o.optString("artworkUrl").takeIf { it.isNotEmpty() },
-                durationMs = o.optLong("durationMs"),
-                mediaUri = o.optString("mediaUri"),
-                artistChannelId = o.optString("artistChannelId").takeIf { it.isNotEmpty() },
-            )
-        }.filter { it.id.isNotBlank() && it.mediaUri.isNotBlank() }
-        if (tracks.isEmpty()) null
-        else SavedQueue(
-            tracks,
-            queuePrefs.getInt("index", 0),
-            queuePrefs.getLong("positionMs", 0L),
+        queueStore.save(
+            tracks = playlist,
+            index = state.currentTrackIndex,
+            positionMs = state.currentPositionMs,
         )
-    } catch (_: Exception) {
-        null
     }
+
+    private fun loadSavedQueue(): SavedQueue? = queueStore.load()
 
     /**
      * Cold-connect restore: a fresh session starts with an empty

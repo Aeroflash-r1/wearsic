@@ -29,7 +29,7 @@ import kotlinx.coroutines.launch
 class AccountViewModel(application: Application) : AndroidViewModel(application) {
 
     private val container = (application as? WearsicApp)?.container
-        ?: AppContainer(application)
+        ?: AppContainer.shared(application)
     private val musicRepository = container.musicRepository
     private val favoriteRepository = container.favoriteRepository
 

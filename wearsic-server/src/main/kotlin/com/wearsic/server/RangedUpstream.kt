@@ -211,6 +211,12 @@ internal suspend fun HttpClient.fetchClosedChunks(
     blockBytes: Int = 64 * 1024,
     refreshUrl: (suspend () -> String?)? = null,
     maxRefreshes: Int = 2,
+    /**
+     * Guard re-applied to every REFRESHED url (SSRF policy must not be
+     * bypassable by rotation). Default allows all for test/local callers;
+     * production streaming passes UpstreamUrlGuard.
+     */
+    urlAllowed: (String) -> Boolean = { true },
     emit: suspend (ByteArray, Int) -> Unit,
 ): ChunkedUpstream {
     require(blockBytes > 0) { "blockBytes must be positive" }
@@ -230,7 +236,7 @@ internal suspend fun HttpClient.fetchClosedChunks(
         val producer = launch(Dispatchers.IO) {
             try {
                 outcome = fetchClosedChunksSequential(
-                    url, startByte, endByteInclusive, blockBytes, refreshUrl, maxRefreshes,
+                    url, startByte, endByteInclusive, blockBytes, refreshUrl, maxRefreshes, urlAllowed,
                 ) { buf, n ->
                     val pooled = pool.poll() ?: ByteArray(blockBytes)
                     buf.copyInto(pooled, 0, 0, n)
@@ -275,6 +281,12 @@ private suspend fun HttpClient.fetchClosedChunksSequential(
     blockBytes: Int = 64 * 1024,
     refreshUrl: (suspend () -> String?)? = null,
     maxRefreshes: Int = 2,
+    /**
+     * Guard re-applied to every REFRESHED url (SSRF policy must not be
+     * bypassable by rotation). Default allows all for test/local callers;
+     * production streaming passes UpstreamUrlGuard.
+     */
+    urlAllowed: (String) -> Boolean = { true },
     emit: suspend (ByteArray, Int) -> Unit,
 ): ChunkedUpstream {
     require(blockBytes > 0) { "blockBytes must be positive" }
@@ -283,6 +295,15 @@ private suspend fun HttpClient.fetchClosedChunksSequential(
     var refreshes = 0
     var zeroStreak = 0
     var socketRetries = 2
+    // One guarded refresh path for every rotation site below: a refreshed
+    // URL is new input to this loop and re-passes the caller's SSRF guard
+    // instead of bypassing the check the initial URL went through.
+    suspend fun freshUrl(): String? {
+        if (refreshUrl == null || refreshes >= maxRefreshes) return null
+        refreshes++
+        return runCatching { refreshUrl() }.getOrNull()
+            ?.takeIf { it.isNotBlank() && urlAllowed(it) }
+    }
     while (endByteInclusive == null || pos <= endByteInclusive) {
         val chunkEnd = minOf(pos + UPSTREAM_CHUNK_BYTES - 1, endByteInclusive ?: Long.MAX_VALUE)
         var status = 0
@@ -313,10 +334,7 @@ private suspend fun HttpClient.fetchClosedChunksSequential(
             // throttle usually resolves on reconnect or a fresh URL.
             if (socketRetries > 0) {
                 socketRetries--
-                val fresh = if (refreshUrl != null && refreshes < maxRefreshes) {
-                    refreshes++
-                    runCatching { refreshUrl() }.getOrNull()?.takeIf { it.isNotBlank() }
-                } else currentUrl
+                val fresh = freshUrl() ?: currentUrl
                 if (fresh != null && fresh != currentUrl) currentUrl = fresh
                 pos += got
                 chunkLogger.info("Upstream connection died mid-chunk at byte {}, reconnecting ({} retries left)", pos, socketRetries)
@@ -334,10 +352,7 @@ private suspend fun HttpClient.fetchClosedChunksSequential(
             // clean end).
             val suspicious416 = endByteInclusive != null && pos <= endByteInclusive
             if (suspicious416) {
-                val fresh = if (refreshUrl != null && refreshes < maxRefreshes) {
-                    refreshes++
-                    runCatching { refreshUrl() }.getOrNull()?.takeIf { it.isNotBlank() }
-                } else null
+                val fresh = freshUrl()
                 if (fresh != null && fresh != currentUrl) {
                     chunkLogger.info("416 on live range at byte {} — resuming with a fresh URL", pos)
                     currentUrl = fresh
@@ -359,10 +374,7 @@ private suspend fun HttpClient.fetchClosedChunksSequential(
             // fallback — the caller's self-heal only applies pre-commit —
             // so rotate once here before surfacing Refused.
             if (pos == startByte.coerceAtLeast(0L) && got == 0L) {
-                val fresh = if (refreshUrl != null && refreshes < maxRefreshes) {
-                    refreshes++
-                    runCatching { refreshUrl() }.getOrNull()?.takeIf { it.isNotBlank() }
-                } else null
+                val fresh = freshUrl()
                 if (fresh != null && fresh != currentUrl) {
                     chunkLogger.info("Upstream refused first chunk ({}), retrying with a rotated URL", status)
                     currentUrl = fresh
@@ -374,10 +386,7 @@ private suspend fun HttpClient.fetchClosedChunksSequential(
             // at the same byte — the client's song continues instead of
             // dying halfway. Bounded: beyond the budget the stream becomes
             // an ABORTED connection, never a fake clean EOF.
-            val fresh = if (refreshUrl != null && refreshes < maxRefreshes) {
-                refreshes++
-                runCatching { refreshUrl() }.getOrNull()?.takeIf { it.isNotBlank() }
-            } else null
+            val fresh = freshUrl()
             if (fresh != null && fresh != currentUrl) {
                 chunkLogger.info("Upstream refused mid-stream ({}), resuming at byte {} with a fresh URL", status, pos)
                 currentUrl = fresh

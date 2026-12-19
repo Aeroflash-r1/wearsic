@@ -293,6 +293,18 @@ jobs:
       - name: Run .env round-trip test
         run: bash wearsic-server/tests/env-roundtrip-test.sh
 
+      # Ed25519 trust-root drift guard: EngineUpdater.kt vs install.sh vs
+      # the wearsic CLI must embed the identical primary+emergency keys.
+      - name: Run signing-keys drift test
+        run: bash wearsic-server/tests/signing-keys-test.sh
+
+      # Wireless-debugging watch discovery (mDNS + remembered endpoint).
+      # This suite existed but was wired into NO workflow — manual-only —
+      # so connect regressions could land green. It runs offline against
+      # fakes like the other CLI suites.
+      - name: Run CLI shell tests (watch connect discovery)
+        run: bash wearsic-server/tests/watch-connect-test.sh
+
       # The Worker itself is JavaScript, so it gets a real JS engine rather
       # than a grep. Pins the two properties that decide whether audio works
       # through the front door: Range must be forwarded, and the body must
@@ -526,12 +538,12 @@ jobs:
           echo "KEY_PASSWORD=ci-ephemeral" >> "$GITHUB_ENV"
 
       # R8 already crossed the 1 GiB daemon heap on the redesigned tree (the
-      # `-Xmx1024m` in gradle.properties exists because the ARM64 phone has
+      # `-Xmx2048m` in gradle.properties exists because the ARM64 phone has
       # only ~2 GiB). GitHub runners are x86_64 with plenty of RAM, so the
       # release job bumps the daemon heap BEFORE assembling — the committed
       # properties file stays device-friendly.
       - name: Raise Gradle daemon heap for the release assembly
-        run: sed -i 's/-Xmx1024m/-Xmx4096m/' gradle.properties
+        run: sed -i 's/-Xmx2048m/-Xmx4096m/' gradle.properties
 
       - name: Assemble release APK + server dist
         run: ./gradlew :app:assembleRelease :wearsic-server:installDist --stacktrace
@@ -665,6 +677,19 @@ jobs:
             -out "$APK.sig"
           [ -s "$APK.sig" ] || { echo "::error::signing produced an empty APK .sig"; exit 1; }
           ls -la "$APK.sig"
+          # Same for the single-file server bundle: it is executed directly
+          # (bash wearsic-server-<ver>.sh install), so it gets a detached
+          # Ed25519 signature + sha256 sidecar like every other artifact.
+          # Verify with: openssl pkeyutl -verify -pubin -inkey <pubkey.pem> \
+          #   -rawin -in wearsic-server-<ver>.sh -sigfile wearsic-server-<ver>.sh.sig
+          BUNDLE="dist/wearsic-server-${RELEASE_REF}.sh"
+          [ -f "$BUNDLE" ] || { echo "::error::$BUNDLE not found"; exit 1; }
+          openssl pkeyutl -sign -inkey /tmp/wearsic-sign-key.pem -rawin -in "$BUNDLE" \
+            -out "$BUNDLE.sig"
+          [ -s "$BUNDLE.sig" ] || { echo "::error::signing produced an empty bundle .sig"; exit 1; }
+          (cd dist && sha256sum "$(basename "$BUNDLE")" > "$(basename "$BUNDLE").sha256" \
+            && sha256sum -c "$(basename "$BUNDLE").sha256")
+          ls -la "$BUNDLE.sig"
 
       - name: Create GitHub Release
         # Only version tags publish a GitHub Release — plain main pushes build,
@@ -708,6 +733,10 @@ jobs:
             echo "::error::watch APK signature (.apk.sig) is missing — refusing to publish."
             exit 1
           fi
+          if [ ! -s "dist/wearsic-server-${RELEASE_REF}.sh.sig" ]; then
+            echo "::error::single-file bundle signature (.sh.sig) is missing — refusing to publish."
+            exit 1
+          fi
           # The whole publish is retried as a unit: a transient GitHub-side
           # 403 ("Resource not accessible by integration") has been seen on
           # an otherwise fully verified release. The cleanup loop runs again
@@ -741,7 +770,9 @@ jobs:
               "dist/wearsic-server-termux-${RELEASE_REF}.zip" \
               "dist/wearsic-server-termux-${RELEASE_REF}.zip.sha256" \
               "dist/wearsic-server-termux-${RELEASE_REF}.zip.sig" \
-              "dist/wearsic-server-${RELEASE_REF}.sh"
+              "dist/wearsic-server-${RELEASE_REF}.sh" \
+              "dist/wearsic-server-${RELEASE_REF}.sh.sha256" \
+              "dist/wearsic-server-${RELEASE_REF}.sh.sig"
             then
               published=1
               break

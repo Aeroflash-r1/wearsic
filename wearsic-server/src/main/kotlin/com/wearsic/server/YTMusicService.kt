@@ -1,10 +1,12 @@
 package com.wearsic.server
 
-import kotlinx.coroutines.future.await
 import kotlinx.serialization.Serializable
 import kotlinx.serialization.encodeToString
 import kotlinx.serialization.json.Json
 import kotlinx.serialization.json.JsonArray
+import okhttp3.MediaType.Companion.toMediaType
+import okhttp3.Request
+import okhttp3.RequestBody.Companion.toRequestBody
 import kotlinx.serialization.json.JsonObject
 import kotlinx.serialization.json.jsonArray
 import kotlinx.serialization.json.jsonObject
@@ -287,7 +289,7 @@ class YTMusicService(
      * every music.youtube.com call, so search warms the artist page's
      * connection instead of paying DNS + TLS again.
      */
-    private val ytmHttp: java.net.http.HttpClient get() = InnerTubeHttp.client
+    private val ytmHttp: okhttp3.OkHttpClient get() = InnerTubeHttp.client
 
     private class YtmHttpStatusException(val status: Int) :
         java.io.IOException("YTM HTTP $status")
@@ -315,8 +317,8 @@ class YTMusicService(
     }
 
     private suspend fun postInnerTubeOnce(url: String, body: String): String {
-        val builder = java.net.http.HttpRequest.newBuilder(java.net.URI.create(url))
-            .timeout(java.time.Duration.ofMillis(REQUEST_TIMEOUT_MS))
+        val builder = Request.Builder()
+            .url(url)
             .header("Content-Type", "application/json")
             .header("Accept", "*/*")
             .header("Origin", "https://music.youtube.com")
@@ -324,15 +326,15 @@ class YTMusicService(
         // Logged-in requests pass bot-walls that reject anonymous ones.
         YoutubeSession.cookie?.let { builder.header("Cookie", it) }
         val req = builder
-            .POST(java.net.http.HttpRequest.BodyPublishers.ofString(body))
+            .post(body.toRequestBody("application/json".toMediaType()))
             .build()
-        // sendAsync + cancellable await makes the orchestrator's page budget
-        // real: an abandoned search no longer occupies an IO worker for 15s.
-        val resp = ytmHttp.sendAsync(req, java.net.http.HttpResponse.BodyHandlers.ofString()).await()
-        if (resp.statusCode() != 200) throw YtmHttpStatusException(resp.statusCode())
-        val body = resp.body()
-        FixtureDumper.dump(FixtureDumper.kindFromUrl(url), body)
-        return body
+        // Cancellable OkHttp call makes the orchestrator's page budget real:
+        // an abandoned search cancels its call instead of occupying a worker.
+        val resp = ytmHttp.awaitText(req, REQUEST_TIMEOUT_MS)
+        if (resp.code != 200) throw YtmHttpStatusException(resp.code)
+        val responseBody = resp.body
+        FixtureDumper.dump(FixtureDumper.kindFromUrl(url), responseBody)
+        return responseBody
     }
 
     override fun close() {

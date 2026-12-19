@@ -325,6 +325,15 @@ class AppUpdateService(
                 .firstOrNull { it.name.equals(apk.name + ".sig", ignoreCase = true) }
                 ?.browser_download_url
 
+            // Asset URLs come from API JSON: only GitHub asset hosts are
+            // ever fetched (EngineUpdater.isAllowedGithubDownloadUrl).
+            if (!EngineUpdater.isAllowedGithubDownloadUrl(apkUrl) ||
+                !EngineUpdater.isAllowedGithubDownloadUrl(shaUrl) ||
+                (sigUrl != null && !EngineUpdater.isAllowedGithubDownloadUrl(sigUrl))
+            ) {
+                continue
+            }
+
             if (best == null || EngineUpdater.isNewerVersion(tag, best.versionName)) {
                 best = Release(
                     versionName = tag,
@@ -477,10 +486,12 @@ class AppUpdateService(
         internal const val MAX_APK_BYTES = 300L * 1024L * 1024L
 
         /**
-         * Ed25519 keys trusted for APK signatures, base64. Empty by default
-         * (no APK signing key is pinned in this build), so SHA-256-only
-         * releases keep working; operators who sign their APKs set
-         * WEARSIC_APP_SIGN_PUBLIC_KEY (comma-separated) to require it.
+         * Ed25519 keys trusted for APK signatures, base64. Unset/empty env
+         * falls back to the pinned project release keys below, so remote
+         * APKs MUST be signed by the release workflow — SHA-256-only is
+         * NOT the default. Operators publishing their own builds set
+         * WEARSIC_APP_SIGN_PUBLIC_KEY (comma-separated) to replace the
+         * trust set; there is deliberately no empty-means-unsigned mode.
          */
         val DEFAULT_PUBLIC_KEYS_BASE64: List<String> =
             System.getenv("WEARSIC_APP_SIGN_PUBLIC_KEY")

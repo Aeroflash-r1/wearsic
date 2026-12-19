@@ -20,6 +20,36 @@ import kotlinx.coroutines.flow.first
 
 class AppContainer(private val context: Context) {
 
+    companion object {
+        @Volatile
+        private var sharedInstance: AppContainer? = null
+
+        @Volatile
+        private var sharedAppContext: Context? = null
+
+        /**
+         * The ONE container process-wide. ViewModels reach the container via
+         * `(application as? WearsicApp)?.container` and fall back to this when
+         * the Application isn't a WearsicApp (previews, some tests). The
+         * fallback used to construct a fresh AppContainer, silently minting a
+         * second playback controller / download manager whose state could
+         * split-brain from the UI's. Routing every fallback through this
+         * singleton (keyed to the application context, replaced if a
+         * different app context ever appears) removes that failure mode.
+         */
+        fun shared(context: Context): AppContainer {
+            val appContext = context.applicationContext
+            sharedInstance?.takeIf { sharedAppContext === appContext }?.let { return it }
+            return synchronized(this) {
+                sharedInstance?.takeIf { sharedAppContext === appContext }
+                    ?: AppContainer(appContext).also {
+                        sharedInstance = it
+                        sharedAppContext = appContext
+                    }
+            }
+        }
+    }
+
     /**
      * The single preferences instance for the whole app. DataStore is
      * process-singleton per file, but sharing one repository (instead of each
@@ -32,6 +62,19 @@ class AppContainer(private val context: Context) {
 
     val musicRepository by lazy { WearsicMusicRepository(context, preferencesRepository, apiClient) }
     val downloadRepository by lazy { WearsicDownloadRepository(context) }
+
+    /**
+     * THE download manager for the process. Ownership/eviction decisions are
+     * serialized by this instance's mutex, so there must be exactly one:
+     * DownloadsViewModel used to construct its own, whose lock state would
+     * race a second manager's (e.g. evicting a file mid-promotion).
+     */
+    val downloadManager by lazy {
+        com.wearsic.app.media.download.WearsicDownloadManager(
+            context.applicationContext,
+            downloadRepository,
+        )
+    }
     val recentRepository by lazy { WearsicRecentRepository(context) }
     // Local-first favorites: Room-backed on the watch, with a best-effort
     // server backup push. Shared process-wide like the other repositories.

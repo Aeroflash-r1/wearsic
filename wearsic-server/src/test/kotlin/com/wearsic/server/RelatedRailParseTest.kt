@@ -69,6 +69,33 @@ class RelatedRailParseTest {
     }
 
     @Test
+    fun `renamed nesting is found by the bounded deep search`() {
+        // YouTube renames/moves the rail again: no twoColumnWatchNextResults
+        // anywhere, rows under a new key path. The deep search keys on row
+        // CONTENT (lockupViewModel under a "results" array), not the path,
+        // so this must still parse instead of degrading to extraction.
+        val renamed = """
+            {"contents":{"watchNext":{"renamedSection":{"results":[
+              {"lockupViewModel":{
+                "contentType":"LOCKUP_CONTENT_TYPE_VIDEO",
+                "contentId":"dQw4w9WgXcQ",
+                "metadata":{"lockupMetadataViewModel":{"title":{"content":"A Renamed Rail Song"}}}
+              }}
+            ]}}}}
+        """.trimIndent()
+
+        val tracks = assertNotNull(YoutubeGateway().parseRelatedJson(renamed))
+        assertEquals(1, tracks.size)
+        assertEquals("dQw4w9WgXcQ", tracks[0].videoId)
+        assertEquals("A Renamed Rail Song", tracks[0].title)
+
+        // A "results" array without video rows is NOT a rail: still null,
+        // so the caller extracts instead of serving an empty shelf.
+        val notARail = """{"contents":{"x":{"results":[{"continuationItemRenderer":{}}]}}}"""
+        assertEquals(null, YoutubeGateway().parseRelatedJson(notARail))
+    }
+
+    @Test
     fun `unrecognised body returns null so the caller can extract`() {
         assertEquals(null, YoutubeGateway().parseRelatedJson("{\"contents\":{}}"))
         assertEquals(null, YoutubeGateway().parseRelatedJson("not json"))

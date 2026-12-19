@@ -1,6 +1,7 @@
 package com.wearsic.app.ui.navigation
 
 import androidx.compose.runtime.Composable
+import androidx.compose.runtime.DisposableEffect
 import androidx.compose.runtime.CompositionLocalProvider
 import androidx.compose.runtime.LaunchedEffect
 import kotlinx.coroutines.delay
@@ -221,8 +222,32 @@ fun WearsicApp(
     LaunchedEffect(pendingSetup) {
         val (setupUrl, setupKey) = pendingSetup ?: return@LaunchedEffect
         MainActivity.pendingSetup.value = null
-        settingsVM.saveServerUrl(setupUrl)
-        settingsVM.saveApiKey(setupKey)
+        // Validate before claiming success: the repository silently drops an
+        // address/key it rejects (e.g. plain http to a public host), so an
+        // unchecked link would show "Paired" while nothing was saved.
+        val cleanUrl = com.wearsic.app.util.Validation.validateServerUrl(setupUrl).getOrNull()
+        val cleanKey = if (setupKey.isBlank()) {
+            ""
+        } else {
+            com.wearsic.app.util.Validation.validateApiKey(setupKey).getOrNull()
+        }
+        if (cleanUrl == null || cleanKey == null) {
+            val msg = if (cleanUrl == null) {
+                "Pairing rejected: invalid server address"
+            } else {
+                "Pairing rejected: API key must be 8–256 characters"
+            }
+            com.wearsic.app.data.PairingEvents.post(msg)
+            android.widget.Toast.makeText(appContext, msg, android.widget.Toast.LENGTH_SHORT).show()
+        } else {
+            settingsVM.saveServerUrl(cleanUrl)
+            settingsVM.saveApiKey(cleanKey)
+            // Surface the result in the same place Data Layer pairing reports
+            // ("Pair with phone" subtitle) and as a toast, so an adb pairing
+            // command visibly did something instead of just opening Settings.
+            com.wearsic.app.data.PairingEvents.post("Paired with server")
+            android.widget.Toast.makeText(appContext, "Paired with server", android.widget.Toast.LENGTH_SHORT).show()
+        }
         navController.navigate(Screen.Settings.route) { launchSingleTop = true }
     }
 
@@ -299,6 +324,12 @@ fun WearsicApp(
                                 val appContext = LocalContext.current
                                 val offlineState = remember(appContext) {
                                     com.wearsic.app.ui.util.OfflineState(appContext)
+                                }
+                                // Unregister the ConnectivityManager callback when
+                                // this composition leaves — previously it leaked
+                                // (and multiplied) for the life of the process.
+                                DisposableEffect(offlineState) {
+                                    onDispose { offlineState.close() }
                                 }
                                 val hasInternet by offlineState.hasInternet.collectAsStateWithLifecycle()
                                 val serverUrl by settingsVM.serverUrl.collectAsStateWithLifecycle()
@@ -631,6 +662,9 @@ fun WearsicApp(
                                         navController.navigate(Screen.Equalizer.route)
                                     },
                                     equalizerMode = equalizerModeForPlayer,
+                                    onSendToPhone = {
+                                        playerViewModel.handoffToPhone()
+                                    },
                                     onNavigateToQueue = {
                                         navController.navigate(Screen.Queue.route)
                                     },
@@ -734,6 +768,7 @@ fun WearsicApp(
                                 val spatialEnabled by settingsVM.spatialEnabled.collectAsStateWithLifecycle()
                                 val spatialRotationMs by settingsVM.spatialRotationMs.collectAsStateWithLifecycle()
                                 val equalizerMode by settingsVM.equalizerMode.collectAsStateWithLifecycle()
+                                val watchPairStatus by settingsVM.watchPairStatus.collectAsStateWithLifecycle()
 
                                 // Check once per Settings visit. The server
                                 // caches its GitHub lookup; a download that is
@@ -796,6 +831,8 @@ fun WearsicApp(
                                     onRemoveProfile = { id ->
                                         settingsVM.removeProfile(id)
                                     },
+                                    watchPairStatus = watchPairStatus,
+                                    onPairWithPhone = { settingsVM.pairWithPhone() },
                                     autoCacheEnabled = autoCacheEnabled,
                                     onAutoCacheToggled = { enabled ->
                                         settingsVM.setAutoCacheEnabled(enabled)

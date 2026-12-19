@@ -157,9 +157,10 @@ class MainActivity : ComponentActivity() {
 
 /**
  * Parses `wearsic://setup?url=<enc>&key=<enc>` into (url, key). Pure
- * string work (no android Uri) so it unit-tests on the JVM. Both values
- * are required; the URL must be http(s) — anything else is not a pairing
- * link this build should act on.
+ * string work (no android Uri) so it unit-tests on the JVM. The URL is
+ * required and must be http(s). The key is OPTIONAL: a keyless LAN server is
+ * a supported setup, so `key=` (or no key parameter at all) means "clear the
+ * stored key" — matching the pairing-message and manual-entry rules.
  */
 internal fun parseSetupDeepLink(data: String?): Pair<String, String>? {
     if (data.isNullOrBlank() || !data.startsWith("wearsic://setup")) return null
@@ -176,6 +177,6 @@ internal fun parseSetupDeepLink(data: String?): Pair<String, String>? {
     val url = params["url"]?.trim()?.trimEnd('/')?.takeIf {
         it.startsWith("http://") || it.startsWith("https://")
     } ?: return null
-    val key = params["key"]?.trim()?.takeIf { it.isNotEmpty() } ?: return null
+    val key = params["key"]?.trim() ?: ""
     return url to key
 }

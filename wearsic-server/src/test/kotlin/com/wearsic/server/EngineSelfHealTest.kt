@@ -190,9 +190,9 @@ class EngineSelfHealTest {
         // the release.
         val releasesJson = """
         [
-          {"tag_name":"v1.6.0","assets":[{"name":"wearsic-server-termux-v1.6.0.zip","browser_download_url":"http://x/1.6.0.zip"},{"name":"wearsic-server-termux-v1.6.0.zip.sha256","browser_download_url":"http://x/1.6.0.zip.sha256"},{"name":"wearsic-server-termux-v1.6.0.zip.sig","browser_download_url":"http://x/1.6.0.zip.sig"}]},
-          {"tag_name":"v1.8.1","assets":[{"name":"wearsic-server-termux-v1.8.1.zip","browser_download_url":"http://x/1.8.1.zip"},{"name":"wearsic-server-termux-v1.8.1.zip.sha256","browser_download_url":"http://x/1.8.1.zip.sha256"},{"name":"wearsic-server-termux-v1.8.1.zip.sig","browser_download_url":"http://x/1.8.1.zip.sig"}]},
-          {"tag_name":"v1.9.0","assets":[{"name":"Wearsic-v1.9.0.apk","browser_download_url":"http://x/nope"}]}
+          {"tag_name":"v1.6.0","assets":[{"name":"wearsic-server-termux-v1.6.0.zip","browser_download_url":"https://github.com/x/1.6.0.zip"},{"name":"wearsic-server-termux-v1.6.0.zip.sha256","browser_download_url":"https://github.com/x/1.6.0.zip.sha256"},{"name":"wearsic-server-termux-v1.6.0.zip.sig","browser_download_url":"https://github.com/x/1.6.0.zip.sig"}]},
+          {"tag_name":"v1.8.1","assets":[{"name":"wearsic-server-termux-v1.8.1.zip","browser_download_url":"https://github.com/x/1.8.1.zip"},{"name":"wearsic-server-termux-v1.8.1.zip.sha256","browser_download_url":"https://github.com/x/1.8.1.zip.sha256"},{"name":"wearsic-server-termux-v1.8.1.zip.sig","browser_download_url":"https://github.com/x/1.8.1.zip.sig"}]},
+          {"tag_name":"v1.9.0","assets":[{"name":"Wearsic-v1.9.0.apk","browser_download_url":"https://github.com/x/nope"}]}
         ]
         """.trimIndent()
         val (port, closer) = serve(releasesJson = releasesJson)
@@ -207,9 +207,9 @@ class EngineSelfHealTest {
             val update = updater.checkForUpdate()
             assertNotNull(update)
             assertEquals("1.8.1", update!!.version)
-            assertEquals("http://x/1.8.1.zip", update.zipUrl)
-            assertEquals("http://x/1.8.1.zip.sha256", update.sha256Url)
-            assertEquals("http://x/1.8.1.zip.sig", update.sigUrl)
+            assertEquals("https://github.com/x/1.8.1.zip", update.zipUrl)
+            assertEquals("https://github.com/x/1.8.1.zip.sha256", update.sha256Url)
+            assertEquals("https://github.com/x/1.8.1.zip.sig", update.sigUrl)
             assertEquals("1.8.1", updater.latestKnownVersion)
             assertNull(updater.lastCheckError)
         } finally {
@@ -220,7 +220,7 @@ class EngineSelfHealTest {
     @Test
     fun `checkForUpdate returns null when already current`(@TempDir tmp: File) = runTest {
         val releasesJson = """
-        [{"tag_name":"v1.7.0","assets":[{"name":"wearsic-server-termux-v1.7.0.zip","browser_download_url":"http://x/1.7.0.zip"},{"name":"wearsic-server-termux-v1.7.0.zip.sha256","browser_download_url":"http://x/1.7.0.zip.sha256"}]}]
+        [{"tag_name":"v1.7.0","assets":[{"name":"wearsic-server-termux-v1.7.0.zip","browser_download_url":"https://github.com/x/1.7.0.zip"},{"name":"wearsic-server-termux-v1.7.0.zip.sha256","browser_download_url":"https://github.com/x/1.7.0.zip.sha256"}]}]
         """.trimIndent()
         val (port, closer) = serve(releasesJson = releasesJson)
         try {
@@ -366,7 +366,7 @@ class EngineSelfHealTest {
     fun `orchestrator stages update on confirmed engine breakage`() = runTest {
         val meter = ExtractionHealthMeter()
         val canary = ExtractionCanary(probe = { false }) // canary fails too
-        val controller = FakeController(remote = RemoteUpdate("1.8.0", "http://x/zip"), stageResult = "1.8.0")
+        val controller = FakeController(remote = RemoteUpdate("1.8.0", "https://github.com/x/zip"), stageResult = "1.8.0")
 
         repeat(6) { meter.recordFailure("search: everything dies") }
         orchestrator(meter, canary, controller).tick()
@@ -393,7 +393,7 @@ class EngineSelfHealTest {
     fun `orchestrator discovery channel checks when healthy and nothing staged`() = runTest {
         val meter = ExtractionHealthMeter()
         val canary = ExtractionCanary(probe = { true })
-        val controller = FakeController(remote = RemoteUpdate("1.8.0", "http://x/zip"), stageResult = "1.8.0")
+        val controller = FakeController(remote = RemoteUpdate("1.8.0", "https://github.com/x/zip"), stageResult = "1.8.0")
 
         meter.recordSuccess()
         orchestrator(meter, canary, controller).tick()

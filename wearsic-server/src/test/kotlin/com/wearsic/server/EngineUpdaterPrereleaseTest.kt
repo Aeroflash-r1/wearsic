@@ -32,7 +32,10 @@ import kotlin.test.assertNull
 class EngineUpdaterPrereleaseTest {
 
     private fun releaseJson(tag: String, version: String, prerelease: Boolean, draft: Boolean): String {
-        val base = "http://127.0.0.1/assets/$version"
+        // Production-shaped asset URLs: discovery now enforces the GitHub
+        // host allowlist, and these fixtures only exercise parsing/filtering
+        // (the assets themselves are never downloaded here).
+        val base = "https://github.com/Aeroflash-r1/wearsic/releases/download/$tag/assets/$version"
         return """
             {
               "tag_name": "$tag",

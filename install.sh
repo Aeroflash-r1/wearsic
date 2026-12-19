@@ -3,7 +3,11 @@
 # ─────────────────────────────────────────────────────────────────────────────
 # Wearsic server — one-command installer.
 #
-#   curl -fsSL https://raw.githubusercontent.com/Aeroflash-r1/wearsic/main/install.sh | bash
+#   curl -fsSL https://aeroflash-r1.github.io/wearsic/install | bash
+#
+# (That short link is a GitHub Pages launcher for this file; the raw URL
+#  https://raw.githubusercontent.com/Aeroflash-r1/wearsic/main/install.sh
+#  works too.)
 #
 # One line does everything:
 #   · detects Termux + ARM64 and installs the dependencies (Java, curl, unzip, openssl)

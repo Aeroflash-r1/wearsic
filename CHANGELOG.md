@@ -6,6 +6,15 @@ Notable changes, newest first. The format is close to
 The current app and server are both **1.0.16** (`app/build.gradle.kts`,
 `ServerVersion.kt`).
 
+## Unreleased
+
+### Added
+
+- Short server setup command:
+  `curl -fsSL https://aeroflash-r1.github.io/wearsic/install | bash`.
+  A free GitHub Pages launcher (`gh-pages` branch) fetches and runs
+  `install.sh` from `main`; the raw URL remains available as a fallback.
+
 ## 1.0.16 - 2026-12-19
 
 ### Added

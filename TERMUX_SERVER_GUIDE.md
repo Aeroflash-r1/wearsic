@@ -15,8 +15,11 @@ it (`pkg install ffmpeg`) only if a track needs transcoding to AAC.
 Paste this into Termux:
 
 ```bash
-curl -fsSL https://raw.githubusercontent.com/Aeroflash-r1/wearsic/main/install.sh | bash
+curl -fsSL https://aeroflash-r1.github.io/wearsic/install | bash
 ```
+
+The short link runs the canonical `install.sh` from `main` (raw fallback:
+`https://raw.githubusercontent.com/Aeroflash-r1/wearsic/main/install.sh`).
 
 The script installs the dependencies, downloads the newest release and checks
 its checksum and signature, writes `.env` with a generated API key, installs

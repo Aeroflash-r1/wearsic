@@ -13,8 +13,13 @@ Set up the server first. In Termux (use the F-Droid build) or on any Linux
 machine:
 
 ```bash
-curl -fsSL https://raw.githubusercontent.com/Aeroflash-r1/wearsic/main/install.sh | bash
+curl -fsSL https://aeroflash-r1.github.io/wearsic/install | bash
 ```
+
+The short link is a tiny launcher that runs
+[`install.sh`](https://github.com/Aeroflash-r1/wearsic/blob/main/install.sh)
+from `main` (raw fallback:
+`https://raw.githubusercontent.com/Aeroflash-r1/wearsic/main/install.sh`).
 
 The script installs Java and the other tools it needs, downloads the latest
 signed release, adds the `wearsic` command to your PATH, writes a config with

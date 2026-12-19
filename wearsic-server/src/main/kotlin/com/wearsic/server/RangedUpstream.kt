@@ -184,9 +184,10 @@ internal suspend fun HttpClient.probeUpstreamLength(url: String, atByte: Long): 
                 total = parseContentRangeTotal(resp.headers[HttpHeaders.ContentRange])
             }
         }
-    } catch (e: Exception) {
-        // A cancelled request must unwind, not be mistaken for a dead URL.
-        if (e is CancellationException) throw e
+    } catch (_: Exception) {
+        // Best-effort probe: a dying upstream can make closing the response
+        // throw (even a cancellation that is not the caller's), and the
+        // caller has its own failure path. Never let that escape here.
     }
     return status to total
 }

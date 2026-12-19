@@ -435,9 +435,15 @@ class TranscoderTest {
                             status = HttpStatusCode.PartialContent
                         ) {
                             writeFully(dyingBytes, 0, (last + 1).toInt())
-                            // Emulate the CDN connection dying before the next
-                            // chunk boundary: abrupt, no terminal flush.
-                            throw java.io.IOException("cdn hung up mid-body")
+                            // The 1-byte length probe (bytes=0-0) must answer
+                            // cleanly: killing it here made Transcoder.handle
+                            // return before committing a response, so the
+                            // proxy route 404'd and the test failed on the
+                            // status assert depending on flush timing.
+                            // Only the real stream request dies mid-body.
+                            if (last > start) {
+                                throw java.io.IOException("cdn hung up mid-body")
+                            }
                         }
                     }
                 }

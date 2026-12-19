@@ -1,0 +1,81 @@
+<!doctype html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>Wearsic — server setup</title>
+<meta name="description" content="Set up the Wearsic server in one command.">
+<style>
+  :root { color-scheme: dark; --bg:#0d0f12; --panel:#161a20; --line:#2a313b; --text:#e8e6df; --muted:#a4a49e; --accent:#8fd3ff; }
+  * { box-sizing: border-box; }
+  body { margin:0; min-height:100vh; display:grid; place-items:center; padding:24px;
+         background:radial-gradient(1200px 600px at 50% -10%, #1a2531 0%, var(--bg) 60%);
+         color:var(--text); font:16px/1.6 system-ui, -apple-system, "Segoe UI", Roboto, sans-serif; }
+  main { width:min(680px, 100%); }
+  h1 { margin:0 0 4px; font-size:clamp(28px, 6vw, 42px); letter-spacing:-0.02em; }
+  p.lead { margin:0 0 28px; color:var(--muted); }
+  .cmd { display:flex; gap:8px; align-items:stretch; background:var(--panel);
+         border:1px solid var(--line); border-radius:14px; padding:10px 10px 10px 18px; }
+  .cmd code { flex:1; display:flex; align-items:center; overflow-x:auto; white-space:nowrap;
+              font:14px/1.4 ui-monospace, SFMono-Regular, Menlo, Consolas, monospace; color:var(--accent);
+              scrollbar-width:none; }
+  .cmd code::-webkit-scrollbar { display:none; }
+  .cmd button { flex:none; border:1px solid var(--line); background:#1f2630; color:var(--text);
+                border-radius:10px; padding:10px 14px; font:600 13px/1 system-ui, sans-serif; cursor:pointer; }
+  .cmd button:hover { border-color:var(--accent); }
+  .cmd button:focus-visible { outline:2px solid var(--accent); outline-offset:2px; }
+  ol { margin:28px 0 0; padding-left:22px; color:var(--muted); }
+  ol strong { color:var(--text); }
+  .note { margin-top:22px; font-size:13px; color:var(--muted); }
+  a { color:var(--accent); }
+  .links { display:flex; flex-wrap:wrap; gap:10px; margin-top:28px; }
+  .links a { text-decoration:none; color:var(--text); border:1px solid var(--line); background:var(--panel);
+             padding:9px 14px; border-radius:999px; font-size:14px; }
+  .links a:hover { border-color:var(--accent); }
+</style>
+</head>
+<body>
+<main>
+  <h1>Wearsic</h1>
+  <p class="lead">Set up the server in one command — on Termux (F-Droid) or any Linux box.</p>
+
+  <div class="cmd">
+    <code id="cmd">curl -fsSL https://aeroflash-r1.github.io/wearsic/install | bash</code>
+    <button id="copy" type="button" aria-label="Copy install command">Copy</button>
+  </div>
+
+  <ol>
+    <li>The installer adds Java and the tools it needs, downloads the latest <strong>signed</strong> release, and verifies its checksum and signature.</li>
+    <li>It writes a config with a fresh API key, installs the <strong>wearsic</strong> command, and starts the server.</li>
+    <li>Run <strong>wearsic url</strong> to print the address and key, then pair your watch.</li>
+  </ol>
+
+  <p class="note">Keeping the installer up to date: this short link always runs the canonical
+    <a href="https://github.com/Aeroflash-r1/wearsic/blob/main/install.sh">install.sh</a> from <code>main</code>.</p>
+
+  <div class="links">
+    <a href="https://github.com/Aeroflash-r1/wearsic">GitHub repository</a>
+    <a href="https://github.com/Aeroflash-r1/wearsic/releases/latest">Latest release</a>
+    <a href="https://github.com/Aeroflash-r1/wearsic/blob/main/TERMUX_SERVER_GUIDE.md">Termux guide</a>
+  </div>
+</main>
+<script>
+  const button = document.getElementById('copy');
+  button.addEventListener('click', async () => {
+    const text = document.getElementById('cmd').textContent;
+    try {
+      await navigator.clipboard.writeText(text);
+      button.textContent = 'Copied';
+    } catch {
+      const range = document.createRange();
+      range.selectNodeContents(document.getElementById('cmd'));
+      const sel = getSelection();
+      sel.removeAllRanges();
+      sel.addRange(range);
+      button.textContent = 'Selected';
+    }
+    setTimeout(() => { button.textContent = 'Copy'; }, 1600);
+  });
+</script>
+</body>
+</html>

@@ -1,0 +1,38 @@
+#!/usr/bin/env bash
+# SPDX-License-Identifier: Apache-2.0
+# ─────────────────────────────────────────────────────────────────────────────
+# Wearsic server — short install entry point.
+#
+#   curl -fsSL https://aeroflash-r1.github.io/wearsic/install | bash
+#
+# This is a tiny, auditable launcher: it fetches the canonical installer from
+# `main` and runs it. The installer verifies the server release against the
+# published SHA-256 checksum and Ed25519 signature before installing, and
+# re-running it upgrades in place without touching the database or .env.
+#
+# Optional override (used by tests):
+#   WEARSIC_INSTALL_URL   URL of the installer script to fetch
+# ─────────────────────────────────────────────────────────────────────────────
+set -euo pipefail
+
+SRC="${WEARSIC_INSTALL_URL:-https://raw.githubusercontent.com/Aeroflash-r1/wearsic/main/install.sh}"
+
+if ! command -v curl >/dev/null 2>&1; then
+  echo "wearsic installer: curl is required" >&2
+  exit 1
+fi
+
+TMP="$(mktemp "${TMPDIR:-/tmp}/wearsic-install.XXXXXX" 2>/dev/null)" || {
+  echo "wearsic installer: could not create a temporary file" >&2
+  exit 1
+}
+trap 'rm -f "$TMP"' EXIT
+
+if ! curl -fsSL --retry 3 --retry-delay 1 "$SRC" -o "$TMP"; then
+  echo "wearsic installer: could not download $SRC" >&2
+  exit 1
+fi
+
+rc=0
+bash "$TMP" "$@" || rc=$?
+exit "$rc"

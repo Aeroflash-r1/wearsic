@@ -257,7 +257,8 @@ defaults; FAKE_ADB_INSTALL=UPDATE_INCOMPATIBLE
 out="$(run sideload)"; rc=$?
 check "incompatible signature exits non-zero" "1" "$rc"
 check_has "explains the signature mismatch" "signature mismatch" "$out"
-check_has "gives the uninstall command" "uninstall com.wearsic.app" "$out"
+check_has "lists the wearsic packages to pick from" "pm list packages | grep wearsic" "$out"
+check_has "gives the uninstall command" "uninstall <that package>" "$out"
 
 echo
 if [ "$fail" -eq 0 ]; then

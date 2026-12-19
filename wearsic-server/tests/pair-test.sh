@@ -30,8 +30,12 @@ sed -n '/^json_tail() {/,/^}/p' "$CLI" > "$WORK/json.sh"
 sed -n '/^jstr() {/,/^}/p' "$CLI" >> "$WORK/json.sh"
 sed -n '/^funnel_url() {/,/^}/p' "$CLI" > "$WORK/funnel_url.sh"
 sed -n '/^cmd_pair() {/,/^}/p' "$CLI" > "$WORK/fn.sh"
+sed -n '/^watch_pkg_for() {/,/^}/p' "$CLI" >> "$WORK/fn.sh"
+sed -n '/^urlencode() {/,/^}/p' "$CLI" >> "$WORK/fn.sh"
 [ -s "$WORK/fn.sh" ] || { echo "FAIL could not extract cmd_pair from the CLI"; exit 1; }
 [ -s "$WORK/funnel_url.sh" ] || { echo "FAIL could not extract funnel_url from the CLI"; exit 1; }
+grep -q '^watch_pkg_for()' "$WORK/fn.sh" || { echo "FAIL could not extract watch_pkg_for"; exit 1; }
+grep -q '^urlencode()' "$WORK/fn.sh" || { echo "FAIL could not extract urlencode"; exit 1; }
 grep -q json_tail "$WORK/json.sh" || { echo "FAIL could not extract json_tail/jstr"; exit 1; }
 
 # Presentation helpers and the data dependencies are stubbed: this test
@@ -51,6 +55,7 @@ box_line() { echo "BOXLINE $*"; }
 box_end() { echo "BOXEND $BOX_TITLE"; }
 C_BOLD=""; C_RESET=""; C_DIM=""; C_ACC=""; C_WARN=""; C_OK=""; C_ERR=""; C_BRAND=""
 installed() { :; }
+watch_connect_quiet() { :; }
 port() { echo "8080"; }
 api_key() { printf '%s' "$FAKE_API_KEY"; }
 server_url() { printf '%s' "$FAKE_SERVER_URL"; }
@@ -83,7 +88,30 @@ case "$cmd" in
       cat)
         if [ "${FAKE_ADB_CORRUPT:-0}" = "1" ]; then echo "garbage"; else cat "$FAKE_ADB_STORE"; fi
         exit 0 ;;
-      am) exit 0 ;;
+      pm)
+        case "${2:-}" in
+          path)
+            if [ "${3:-}" = "${FAKE_PKG:-com.wearsic.app}" ]; then
+              echo "package:/data/app/${3:-com.wearsic.app}/base.apk"
+            else
+              exit 1
+            fi ;;
+        esac
+        exit 0 ;;
+      dumpsys)
+        echo "    lastUpdateTime=2026-12-01 00:00:00" ;;
+      am\ start*)
+        if [ "${FAKE_ADB_AM_FAIL:-0}" = "1" ]; then
+          echo "Error: Activity class does not exist."
+          exit 1
+        fi
+        echo "Starting: Intent { act=android.intent.action.VIEW }" ;;
+      am)
+        if [ "${2:-}" = "start" ] && [ "${FAKE_ADB_AM_FAIL:-0}" = "1" ]; then
+          echo "Error: Activity class does not exist."
+          exit 1
+        fi
+        echo "Starting: Intent { act=android.intent.action.VIEW }" ;;
     esac
     exit 0 ;;
 esac
@@ -117,13 +145,15 @@ done
 
 # --- harness ---------------------------------------------------------------
 FAKE_API_KEY=""; FAKE_SERVER_URL=""; FAKE_ADB_DEVICES=""; FAKE_ADB_PUSH_FAIL=0
-FAKE_ADB_CORRUPT=0; FAKE_CURL_RC=0; FAKE_TS_JSON=""; NO_ADB=0; NO_TAILSCALE=0
+FAKE_ADB_CORRUPT=0; FAKE_ADB_AM_FAIL=0; FAKE_PKG=""; FAKE_CURL_RC=0; FAKE_TS_JSON=""; NO_ADB=0; NO_TAILSCALE=0
 defaults() {
   FAKE_API_KEY="sekret-key-1"
   FAKE_SERVER_URL="http://192.168.1.50:8080"
   FAKE_ADB_DEVICES="SERIAL"
   FAKE_ADB_PUSH_FAIL=0
   FAKE_ADB_CORRUPT=0
+  FAKE_ADB_AM_FAIL=0
+  FAKE_PKG="com.wearsic.app"
   FAKE_CURL_RC=0
   FAKE_TS_JSON='{"BackendState":"Running","Self":{"ID":"node1","DNSName":"phone.tailnet.ts.net."},"Peer":{"p":{"DNSName":"peer.tailnet.ts.net."}}}'
   NO_ADB=0
@@ -139,7 +169,8 @@ run() { # first arg is the literal 'pair' (as typed on the CLI)
   CALLS="$WORK/calls" FAKE_ADB_STORE="$WORK/push-store" PATH="$path" \
   FAKE_API_KEY="$FAKE_API_KEY" FAKE_SERVER_URL="$FAKE_SERVER_URL" \
   FAKE_ADB_DEVICES="$FAKE_ADB_DEVICES" FAKE_ADB_PUSH_FAIL="$FAKE_ADB_PUSH_FAIL" \
-  FAKE_ADB_CORRUPT="$FAKE_ADB_CORRUPT" FAKE_CURL_RC="$FAKE_CURL_RC" \
+  FAKE_ADB_CORRUPT="$FAKE_ADB_CORRUPT" FAKE_ADB_AM_FAIL="$FAKE_ADB_AM_FAIL" \
+  FAKE_PKG="$FAKE_PKG" FAKE_CURL_RC="$FAKE_CURL_RC" \
   FAKE_TS_JSON="$FAKE_TS_JSON" \
   bash -c 'source "$1"; source "$2"; source "$3"; source "$4"; cmd_pair "${@:5}"' bash \
     "$WORK/stubs.sh" "$WORK/json.sh" "$WORK/funnel_url.sh" "$WORK/fn.sh" "$@" 2>&1
@@ -197,7 +228,9 @@ check_calls "reads the file back over adb" \
   "ADB -s SERIAL shell cat /sdcard/Android/data/com.wearsic.app/files/wearsic-pairing.env"
 check "payload is the two-line contract" \
   "$(two_line https://phone.tailnet.ts.net sekret-key-1)" "$(store)"
-check_has "confirms delivery" "OK address + key delivered to the watch" "$out"
+check_calls "opens the pairing deep link on the watch" \
+  "ADB -s SERIAL shell am start -a android.intent.action.VIEW -p 'com.wearsic.app' -d 'wearsic://setup?url=https%3A%2F%2Fphone.tailnet.ts.net&key=sekret-key-1'"
+check_has "confirms delivery" "OK pairing sent to com.wearsic.app" "$out"
 check_has "points at the last step" "Open Wearsic on the watch" "$out"
 check_no_has "never prints the key" "sekret-key-1" "$out"
 
@@ -232,6 +265,8 @@ check "funnel pairing exits 0" "0" "$rc"
 check_calls "the funnel URL is probed end-to-end" "CURL -fsS -m 15 https://phone.tailnet.ts.net/health"
 check "pushed the funnel URL" \
   "$(two_line https://phone.tailnet.ts.net sekret-key-1)" "$(store)"
+check_calls "launches the funnel deep link" \
+  "ADB -s SERIAL shell am start -a android.intent.action.VIEW -p 'com.wearsic.app' -d 'wearsic://setup?url=https%3A%2F%2Fphone.tailnet.ts.net&key=sekret-key-1'"
 
 # 6. Unreachable funnel: do NOT hand the watch a dead address.
 defaults; FAKE_CURL_RC=22
@@ -283,18 +318,55 @@ defaults; FAKE_ADB_DEVICES="AAA PICKME"
 out="$(run pair --device PICKME)"; rc=$?
 check "explicit --device pairs" "0" "$rc"
 check_calls "push targets the chosen serial" "ADB -s PICKME push"
+check_calls "deep link targets the chosen serial" "ADB -s PICKME shell am start"
 
-# 13. A failed push is a named error, never a silent success.
-defaults; FAKE_ADB_PUSH_FAIL=1
+# 13. Debug side-by-side build (.test) is detected automatically; the
+#     release id is absent so the package probe must pick the installed one.
+defaults; FAKE_PKG="com.wearsic.app.test"
 out="$(run pair)"; rc=$?
-check "failed push exits non-zero" "1" "$rc"
-check_has "says the push failed" "adb push failed" "$out"
+check "side-by-side build pairs" "0" "$rc"
+check_calls "pushes to the detected package dir" \
+  "/sdcard/Android/data/com.wearsic.app.test/files/wearsic-pairing.env"
+check_calls "deep link is scoped to the detected package" \
+  "ADB -s SERIAL shell am start -a android.intent.action.VIEW -p 'com.wearsic.app.test'"
+check_has "confirms delivery to the detected package" "OK pairing sent to com.wearsic.app.test" "$out"
 
-# 14. Truncated/blocked read-back: refuse to report success.
-defaults; FAKE_ADB_CORRUPT=1
+# 14. No wearsic package on the watch: fail with install guidance, no push.
+defaults; FAKE_PKG="com.wearsic.app.absent"
+out="$(run pair)"; rc=$?
+check "missing watch app exits non-zero" "1" "$rc"
+check_has "says the app is not installed" "Wearsic is not installed on the watch" "$out"
+check_no_calls "nothing is pushed" "push"
+
+# 15. Deep link fails but the legacy pairing file lands: still succeeds
+#     (older watch builds import the file on next launch).
+defaults; FAKE_ADB_AM_FAIL=1
+out="$(run pair)"; rc=$?
+check "file fallback exits 0" "0" "$rc"
+check "fallback still writes the payload" \
+  "$(two_line http://192.168.1.50:8080 sekret-key-1)" "$(store)"
+check_has "warns that the file was the fallback" "pairing file written instead" "$out"
+check_has "summary says it was written as a file" "written as pairing file" "$out"
+
+# 16. Both delivery paths fail: named error, non-zero exit.
+defaults; FAKE_ADB_PUSH_FAIL=1; FAKE_ADB_AM_FAIL=1
+out="$(run pair)"; rc=$?
+check "total delivery failure exits non-zero" "1" "$rc"
+check_has "says delivery failed" "could not deliver the pairing to the watch" "$out"
+
+# 17. Truncated/blocked read-back with no deep link: refuse to report success.
+defaults; FAKE_ADB_CORRUPT=1; FAKE_ADB_AM_FAIL=1
 out="$(run pair)"; rc=$?
 check "corrupt read-back exits non-zero" "1" "$rc"
-check_has "refuses an unverifiable file" "did not read back correctly" "$out"
+check_has "refuses an unverifiable file" "could not deliver the pairing to the watch" "$out"
+
+# 18. --reverse maps the phone port on the watch and pairs 127.0.0.1.
+defaults
+out="$(run pair --reverse)"; rc=$?
+check "--reverse exits 0" "0" "$rc"
+check_calls "sets up adb reverse for the server port" "ADB -s SERIAL reverse tcp:8080 tcp:8080"
+check "uses loopback address for the watch" \
+  "$(two_line http://127.0.0.1:8080 sekret-key-1)" "$(store)"
 
 # 15. Key shorter than the app's floor: refuse BEFORE it can silently fail.
 defaults; FAKE_API_KEY="short"

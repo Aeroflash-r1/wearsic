@@ -53,18 +53,13 @@ class DownloadsViewModel(application: Application) : AndroidViewModel(applicatio
     }
 
     init {
-        // Startup hygiene (once per process): drop rows/bytes left behind by a
-        // killed process and retry any deferred AUTO deletions that were
-        // persisted before the process died. Runs off the main thread because
-        // it touches Room and the filesystem.
-        // Once per process, not per ViewModel instance: this ViewModel can be
-        // recreated (navigation/previews) while the shared manager lives on,
-        // and re-running the filesystem/DB sweep would just waste the radio.
-        if (startupCleanupDone.compareAndSet(false, true)) {
-            viewModelScope.launch(Dispatchers.IO) {
-                downloadManager.cleanupInterruptedDownloads()
-                downloadManager.flushPendingDeletions()
-            }
+        // Startup hygiene (once per manager instance = once per process in
+        // production, and fresh per Robolectric app/DB in tests): drop rows/
+        // bytes left behind by a killed process and retry any deferred AUTO
+        // deletions that were persisted before the process died. Runs off the
+        // main thread because it touches Room and the filesystem.
+        viewModelScope.launch(Dispatchers.IO) {
+            downloadManager.runStartupMaintenanceOnce()
         }
         // Lyrics bundling (the "Lyrics Downloads" setting): every completed
         // download fetches and caches its lyrics when the setting allows.
@@ -217,12 +212,8 @@ class DownloadsViewModel(application: Application) : AndroidViewModel(applicatio
     fun release() {
         // Deliberately NOT downloadManager.release(): the manager is now
         // process-scoped in AppContainer (shared with any future screen),
-        // so cancelling its scope here would kill downloads for a instance
+        // so cancelling its scope here would kill downloads for an instance
         // that outlives this ViewModel. Process death cancels it.
-    }
-
-    companion object {
-        private val startupCleanupDone = java.util.concurrent.atomic.AtomicBoolean(false)
     }
 
     override fun onCleared() {

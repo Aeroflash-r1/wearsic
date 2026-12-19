@@ -25,6 +25,7 @@ import java.io.File
 import java.io.FileOutputStream
 import java.util.concurrent.ConcurrentHashMap
 import java.util.concurrent.TimeUnit
+import java.util.concurrent.atomic.AtomicBoolean
 import kotlinx.coroutines.delay
 import kotlin.coroutines.coroutineContext
 
@@ -112,6 +113,15 @@ class WearsicDownloadManager(
      * There is deliberately NO separate in-memory registry to drift or lose.
      */
     private val stateMutex = Mutex()
+
+    /**
+     * Guards the one-time startup hygiene sweep. Kept on the manager (not in
+     * DownloadsViewModel's companion): in production there is exactly one
+     * manager per process via AppContainer, while a new manager (and fresh
+     * DB/files) in tests must run its own startup sweep instead of
+     * inheriting a process-wide "already done" flag from an earlier test.
+     */
+    private val startupMaintenanceStarted = AtomicBoolean(false)
 
     companion object {
         private const val DOWNLOAD_DIR_NAME = "wearsic_downloads"
@@ -210,6 +220,17 @@ class WearsicDownloadManager(
         } catch (_: Exception) {
             // Startup cleanup is best-effort.
         }
+    }
+
+    /**
+     * Runs startup hygiene once per manager instance: drops rows/bytes left
+     * behind by a killed process (and retries deferred AUTO deletions that
+     * were persisted before the process died).
+     */
+    suspend fun runStartupMaintenanceOnce() {
+        if (!startupMaintenanceStarted.compareAndSet(false, true)) return
+        cleanupInterruptedDownloads()
+        flushPendingDeletions()
     }
 
     /**

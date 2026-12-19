@@ -389,6 +389,11 @@ class YoutubeGateway(
     /** Background scope for cache warming; never tied to one request. */
     private val warmScope = CoroutineScope(SupervisorJob() + Dispatchers.IO)
 
+    /** Cancels background warming (server shutdown / tests). */
+    fun shutdown() {
+        warmScope.cancel()
+    }
+
     /**
      * Session visitor id for the player context — VISIONOS answers
      * LOGIN_REQUIRED without it, normal playback with it (live-verified).

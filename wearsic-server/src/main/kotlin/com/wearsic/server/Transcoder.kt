@@ -32,6 +32,7 @@ import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.CoroutineStart
 import kotlinx.coroutines.Job
 import kotlinx.coroutines.SupervisorJob
+import kotlinx.coroutines.cancel
 import kotlinx.coroutines.withTimeoutOrNull
 
 /**
@@ -171,6 +172,11 @@ class Transcoder(
 
     /** Hosts background cache warms; never joined by a request. */
     private val prefetchScope = CoroutineScope(SupervisorJob() + Dispatchers.IO)
+
+    /** Cancels background warms (server shutdown / tests). */
+    fun shutdown() {
+        prefetchScope.cancel()
+    }
 
     /**
      * Foreground playback demand supplier, wired in main from the search
@@ -583,6 +589,7 @@ class Transcoder(
                                         is ChunkedUpstream.Refused -> Unit
                                     }
                                 } catch (e: Exception) {
+                                    if (e is CancellationException) throw e
                                     // Upstream died; ffmpeg sees EOF and flushes what it has.
                                 } finally {
                                     runCatching { stdin.close() }
@@ -652,7 +659,10 @@ class Transcoder(
                     }
                 }
             } catch (e: Exception) {
-                // Client disconnected/skipped, or ffmpeg failed — routine on skips.
+                // Client disconnected/skipped, or ffmpeg failed — routine on
+                // skips. Cancellation is not a failure: rethrow it so the
+                // caller's coroutine actually ends cancelled.
+                if (e is CancellationException) throw e
                 logger.info("Transcode proxy ended early: {}", e.message)
                 aborted = true
             } finally {

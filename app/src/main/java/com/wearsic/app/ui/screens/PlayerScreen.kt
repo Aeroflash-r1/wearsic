@@ -78,7 +78,6 @@ import androidx.compose.material.icons.rounded.KeyboardArrowDown
 import androidx.compose.material.icons.rounded.MusicNote
 import androidx.compose.material.icons.rounded.Pause
 import androidx.compose.material.icons.rounded.Palette
-import androidx.compose.material.icons.rounded.PhoneAndroid
 import androidx.compose.material.icons.rounded.PlayArrow
 import androidx.compose.material.icons.rounded.SkipNext
 import androidx.compose.material.icons.rounded.SkipPrevious
@@ -251,8 +250,6 @@ fun PlayerScreen(
     onTranslateLyrics: () -> Unit = {},
     /** Opens the Equalizer & loudness screen from the Actions page. */
     onOpenEqualizer: () -> Unit = {},
-    /** Sends the current queue to the paired phone (Wear OS Data Layer). */
-    onSendToPhone: () -> Unit = {},
     /** Current EQ mode (highlights the Actions entry when not Off). */
     equalizerMode: com.wearsic.app.media.audio.EqualizerMode =
         com.wearsic.app.media.audio.EqualizerMode.OFF,
@@ -540,7 +537,6 @@ fun PlayerScreen(
                             onNavigateToQueue = onNavigateToQueue,
                             onNavigateToVolume = onNavigateToVolume,
                             onOpenEqualizer = onOpenEqualizer,
-                            onSendToPhone = onSendToPhone,
                             equalizerMode = equalizerMode,
                             active = pageIndex == 1 && !lyricsMode,
                             artworkAccent = if (artworkColors.fromArtwork) artworkColors.accent else Color.Transparent,
@@ -1085,7 +1081,6 @@ private fun ActionsPage(
     artworkAccent: Color = Color.Transparent,
     onSaveAccent: ((Color) -> Unit)? = null,
     onOpenEqualizer: () -> Unit = {},
-    onSendToPhone: () -> Unit = {},
     equalizerMode: com.wearsic.app.media.audio.EqualizerMode =
         com.wearsic.app.media.audio.EqualizerMode.OFF
 ) {
@@ -1146,15 +1141,6 @@ private fun ActionsPage(
                 enabled = true,
                 onClick = onNavigateToVolume,
                 testTag = "player_output_button"
-            )
-        }
-        item {
-            ActionRow(
-                icon = Icons.Rounded.PhoneAndroid,
-                label = "Send to phone",
-                enabled = hasTrack,
-                onClick = onSendToPhone,
-                testTag = "player_send_to_phone_button"
             )
         }
         item {

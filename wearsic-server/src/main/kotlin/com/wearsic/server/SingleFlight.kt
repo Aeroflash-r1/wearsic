@@ -29,42 +29,50 @@ class SingleFlight<K : Any, V> {
 
     suspend fun run(key: K, block: suspend () -> V): V {
         val callerContext = currentCoroutineContext()
-        val existing = inFlight[key]
-
-        val entry = if (existing != null) {
-            existing.interests.incrementAndGet()
-            existing
-        } else {
-            val supervisor = SupervisorJob()
-            val deferred = CoroutineScope(
-                supervisor + callerContext.minusKey(Job)
-            ).async(start = CoroutineStart.LAZY) {
-                try {
-                    block()
-                } finally {
-                    supervisor.complete()
-                }
-            }
-            val candidate = Entry(deferred, AtomicInteger(1))
-            val winner = inFlight.putIfAbsent(key, candidate)
-            if (winner != null) {
-                deferred.cancel()
-                winner.interests.incrementAndGet()
-                winner
+        // Join-or-create is ONE atomic map operation. The previous
+        // read-then-increment shape had a race with the last waiter's
+        // cleanup: a newcomer could increment an entry whose final
+        // decrement had just reached zero, and then have the shared work
+        // cancelled underneath it. compute() serializes both sides per key.
+        val entry = inFlight.compute(key) { _, existing ->
+            if (existing != null && !existing.deferred.isCompleted) {
+                existing.interests.incrementAndGet()
+                existing
             } else {
-                candidate
+                val supervisor = SupervisorJob()
+                val deferred = CoroutineScope(
+                    supervisor + callerContext.minusKey(Job)
+                ).async(start = CoroutineStart.LAZY) {
+                    try {
+                        block()
+                    } finally {
+                        supervisor.complete()
+                    }
+                }
+                Entry(deferred, AtomicInteger(1))
             }
-        }
+        }!!
 
         entry.deferred.start()
 
+        var cancelAfter: Deferred<V>? = null
         try {
             return entry.deferred.await()
         } finally {
-            if (entry.interests.decrementAndGet() <= 0) {
-                inFlight.remove(key, entry)
-                entry.deferred.cancel()
+            inFlight.compute(key) { _, current ->
+                if (current !== entry) {
+                    current
+                } else if (entry.interests.decrementAndGet() <= 0) {
+                    // Remove first, cancel after compute() returns: cancel()
+                    // can synchronously resume waiters, and re-entering the
+                    // map from inside compute() would throw.
+                    cancelAfter = entry.deferred
+                    null
+                } else {
+                    entry
+                }
             }
+            cancelAfter?.cancel()
         }
     }
 

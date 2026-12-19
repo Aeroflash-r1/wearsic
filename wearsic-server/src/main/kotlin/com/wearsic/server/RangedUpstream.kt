@@ -184,7 +184,9 @@ internal suspend fun HttpClient.probeUpstreamLength(url: String, atByte: Long): 
                 total = parseContentRangeTotal(resp.headers[HttpHeaders.ContentRange])
             }
         }
-    } catch (_: Exception) {
+    } catch (e: Exception) {
+        // A cancelled request must unwind, not be mistaken for a dead URL.
+        if (e is CancellationException) throw e
     }
     return status to total
 }
@@ -295,6 +297,10 @@ private suspend fun HttpClient.fetchClosedChunksSequential(
     var refreshes = 0
     var zeroStreak = 0
     var socketRetries = 2
+    // One read buffer for the whole transfer: `emit` consumes it
+    // synchronously (the pipelined caller copies into its queue pool before
+    // suspending), so a per-chunk 64 KiB allocation would only add GC churn.
+    val readBuffer = ByteArray(blockBytes)
     // One guarded refresh path for every rotation site below: a refreshed
     // URL is new input to this loop and re-passes the caller's SSRF guard
     // instead of bypassing the check the initial URL went through.
@@ -314,15 +320,14 @@ private suspend fun HttpClient.fetchClosedChunksSequential(
             }.execute { resp ->                status = resp.status.value
                 if (resp.status != HttpStatusCode.PartialContent) return@execute
                 val channel = resp.bodyAsChannel()
-                val buf = ByteArray(blockBytes)
                 while (true) {
-                    val n = channel.readAvailable(buf)
+                    val n = channel.readAvailable(readBuffer)
                     if (n < 0) break
                     if (n == 0) {
                         channel.awaitContent()
                         continue
                     }
-                    emit(buf, n)
+                    emit(readBuffer, n)
                     got += n
                 }
             }

@@ -3,10 +3,10 @@
 Notable changes, newest first. The format is close to
 [Keep a Changelog](https://keepachangelog.com/).
 
-The current app and server are both **1.0.16** (`app/build.gradle.kts`,
+The current app and server are both **1.0.17** (`app/build.gradle.kts`,
 `ServerVersion.kt`).
 
-## Unreleased
+## 1.0.17 - 2026-12-19
 
 ### Added
 
@@ -14,6 +14,32 @@ The current app and server are both **1.0.16** (`app/build.gradle.kts`,
   `curl -fsSL https://aeroflash-r1.github.io/wearsic/install | bash`.
   A free GitHub Pages launcher (`gh-pages` branch) fetches and runs
   `install.sh` from `main`; the raw URL remains available as a fallback.
+
+### Changed
+
+- Watch performance/battery: listening-history queue writes and delivery
+  run off the main thread; the position ticker drops to a 5 s cadence while
+  the UI is hidden; spatial audio reuses scratch buffers and takes a
+  passthrough path when dry; the sleep timer uses the monotonic clock.
+- Server robustness: `SingleFlight` joins and cleanup are atomic (a newcomer
+  can no longer have shared work cancelled underneath it), request
+  cancellation propagates instead of being logged as an upstream failure,
+  warm scopes are cancelled on shutdown, the audio read buffer is reused,
+  and 500 responses carry a short log reference.
+- The on-device `minified` diagnostic build resolves `:shared` through its
+  release variant again.
+
+### Fixed
+
+- Playback crash (`The source buffer is this buffer`) when the audio pipeline
+  handed the spatial processor's own output buffer back as input.
+
+### Removed
+
+- Phone-only actions are no longer shown in the public watch UI: the
+  Settings "Pair with phone" row and the Now Playing "Send to phone" action.
+  The phone app is not part of public releases. Server pairing via
+  `wearsic pair` / `wearsic://setup` deep links still works.
 
 ## 1.0.16 - 2026-12-19
 

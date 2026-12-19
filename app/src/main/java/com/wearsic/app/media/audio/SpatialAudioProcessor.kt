@@ -29,6 +29,12 @@ class SpatialAudioProcessor : BaseAudioProcessor() {
     private var sampleRate = 44_100
     private var phase = 0.0
 
+    // Reused across buffers: the audio thread should not allocate (and feed
+    // the GC) once per audio buffer for the whole length of a song. Both grow
+    // to the largest buffer seen and stay there.
+    private var sampleScratch = ShortArray(0)
+    private var outputScratch = ShortArray(0)
+
     override fun onConfigure(inputAudioFormat: AudioProcessor.AudioFormat): AudioProcessor.AudioFormat {
         if (inputAudioFormat.encoding != C.ENCODING_PCM_16BIT || inputAudioFormat.channelCount != 2) {
             // NOT_SET = this processor is inactive; audio flows around it.
@@ -49,28 +55,22 @@ class SpatialAudioProcessor : BaseAudioProcessor() {
 
     override fun queueInput(inputBuffer: ByteBuffer) {
         val settings = SpatialEffectSettings
-        if (!settings.enabled) {
-            // Disabled (the default): bulk-copy the bytes untouched. The
-            // previous path allocated a ShortArray and copied sample-by-
-            // sample on the audio thread for EVERY buffer of the whole
-            // playback session — pure churn/GC heat for a complete no-op.
-            // Byte-identical output: put(ByteBuffer) copies raw bytes.
-            val out = replaceOutputBuffer(inputBuffer.remaining())
-            out.put(inputBuffer)
-            out.flip()
+        // Disabled (the default) or dry (depth 0): no audible processing is
+        // wanted, so take the byte-copy path instead of running the spatial
+        // math only to blend it away.
+        if (!settings.enabled || settings.depth <= 0f) {
+            copyThrough(inputBuffer)
             return
         }
 
         val shorts = inputBuffer.order(ByteOrder.nativeOrder()).asShortBuffer()
-        val samples = ShortArray(shorts.remaining())
-        shorts.get(samples)
+        val sampleCount = shorts.remaining()
+        if (sampleScratch.size < sampleCount) sampleScratch = ShortArray(sampleCount)
+        shorts.get(sampleScratch, 0, sampleCount)
         inputBuffer.position(inputBuffer.limit())
-        val frames = samples.size / 2
-
-        // Read the input FIRST, then write the output: the sink may hand back
-        // memory that aliases the input buffer ("The source buffer is this
-        // buffer" came from writing it into itself).
-        val output = replaceOutputBuffer(frames * 4).order(ByteOrder.nativeOrder())
+        val frames = sampleCount / 2
+        val outputSampleCount = frames * 2
+        if (outputScratch.size < outputSampleCount) outputScratch = ShortArray(outputSampleCount)
 
         val turnMs = settings.rotationMs.coerceIn(2_000L, 30_000L)
         val step = 2.0 * PI / (turnMs.toDouble() / 1000.0 * sampleRate)
@@ -85,24 +85,56 @@ class SpatialAudioProcessor : BaseAudioProcessor() {
         var gainL = cos(phase)
         var gainR = sin(phase)
 
+        var out = 0
         for (frame in 0 until frames) {
-            val left = samples[frame * 2].toFloat()
-            val right = samples[frame * 2 + 1].toFloat()
+            val left = sampleScratch[frame * 2].toFloat()
+            val right = sampleScratch[frame * 2 + 1].toFloat()
             val mid = (left + right) * 0.5f
             val side = (left - right) * 0.5f
             val wetL = mid * gainL.toFloat() + side * 0.35f
             val wetR = mid * gainR.toFloat() - side * 0.35f
             val outL = left * (1f - depth) + wetL * depth
             val outR = right * (1f - depth) + wetR * depth
-            output.putShort(outL.toInt().coerceIn(-32_768, 32_767).toShort())
-            output.putShort(outR.toInt().coerceIn(-32_768, 32_767).toShort())
+            outputScratch[out++] = outL.toInt().coerceIn(-32_768, 32_767).toShort()
+            outputScratch[out++] = outR.toInt().coerceIn(-32_768, 32_767).toShort()
             val rotatedCos = gainL * cosStep - gainR * sinStep
             gainR = gainL * sinStep + gainR * cosStep
             gainL = rotatedCos
             phase += step
             if (phase >= 2.0 * PI) phase -= 2.0 * PI
         }
+
+        // Read the input FIRST (above), then write the output: the sink may
+        // hand back memory that aliases the input buffer.
+        val output = replaceOutputBuffer(frames * 4)
+        output.order(ByteOrder.nativeOrder()).asShortBuffer().put(outputScratch, 0, outputSampleCount)
+        output.position(frames * 4)
         output.flip()
+    }
+
+    /**
+     * Byte-identical passthrough.
+     *
+     * The audio pipeline can hand this processor's own output buffer back in
+     * as the next input. BaseAudioProcessor reuses that same direct ByteBuffer
+     * in replaceOutputBuffer(), so `out.put(input)` then throws "The source
+     * buffer is this buffer" and kills playback. Save the input range; on
+     * aliasing the bytes are already in place after clear() (slide them down
+     * only when the input did not start at 0).
+     */
+    private fun copyThrough(inputBuffer: ByteBuffer) {
+        val size = inputBuffer.remaining()
+        val start = inputBuffer.position()
+        val out = replaceOutputBuffer(size)
+        if (out === inputBuffer) {
+            if (start > 0) {
+                for (i in 0 until size) out.put(i, out.get(start + i))
+            }
+            out.position(size)
+        } else {
+            out.put(inputBuffer)
+        }
+        out.flip()
     }
 }
 

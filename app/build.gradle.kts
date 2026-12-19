@@ -15,8 +15,8 @@ android {
     applicationId = "com.wearsic.app"
     minSdk = 26
     targetSdk = 36
-    versionCode = 19
-    versionName = "1.0.16"
+    versionCode = 20
+    versionName = "1.0.17"
 
     testInstrumentationRunner = "androidx.test.runner.AndroidJUnitRunner"
   }
@@ -57,6 +57,10 @@ signingConfigs {
     // applicationId lets it sit next to the release app for A/B testing.
     create("minified") {
       initWith(getByName("release"))
+      // `:shared` is an Android library with only debug/release variants;
+      // without a fallback AGP fails variant matching ("no matching variant")
+      // and this on-device diagnostic build cannot be produced at all.
+      matchingFallbacks += listOf("release")
       signingConfig = signingConfigs.getByName("debug")
       applicationIdSuffix = ".minified"
       versionNameSuffix = "-minified"

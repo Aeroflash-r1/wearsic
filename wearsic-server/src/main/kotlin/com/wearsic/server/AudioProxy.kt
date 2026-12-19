@@ -18,6 +18,7 @@ import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.SupervisorJob
+import kotlinx.coroutines.cancel
 import kotlinx.coroutines.launch
 import kotlinx.coroutines.withTimeoutOrNull
 import org.slf4j.LoggerFactory
@@ -219,6 +220,11 @@ class AudioProxy(
     /** Hosts the fire-and-forget prefetch warm probes (never joined). */
     private val warmScope = CoroutineScope(SupervisorJob() + Dispatchers.IO)
 
+    /** Cancels background warm probes (server shutdown / tests). */
+    fun shutdown() {
+        warmScope.cancel()
+    }
+
     /**
      * Foreground playback demand supplier, wired in main from the search
      * orchestrator. Warm probes check it and yield immediately: on a
@@ -289,6 +295,9 @@ class AudioProxy(
         val target = try {
             extractor.streamTarget(videoId, allowExtraction = true)
         } catch (e: Exception) {
+            // A disconnected client is not an extraction failure: let the
+            // cancellation unwind instead of answering a dead call with 503.
+            if (e is CancellationException) throw e
             // Extraction blew up (most commonly YouTube's bot-wall LOGIN_REQUIRED
             // when no cookie is set). The v1 server answered 503 with an
             // actionable message here — match that contract instead of leaking
@@ -655,6 +664,10 @@ class AudioProxy(
         } catch (e: Exception) {
             // Client disconnected/skipped mid-stream, or upstream failed —
             // not worth a scary 500, this happens routinely on track skips.
+            // Cancellation, however, must keep propagating: swallowing it
+            // leaves the request coroutine looking successful after the
+            // socket is gone.
+            if (e is CancellationException) throw e
             logger.info(
                 "Stream proxy ended early: {} (rng={} bytes={} after={}ms)",
                 e.message, rangeHeader ?: "full", written, System.currentTimeMillis() - startedAt,

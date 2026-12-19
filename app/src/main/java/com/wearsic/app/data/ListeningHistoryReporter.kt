@@ -3,6 +3,7 @@ package com.wearsic.app.data
 import com.wearsic.app.model.PlaybackUiState
 import java.io.File
 import kotlinx.coroutines.CoroutineScope
+import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.launch
 import kotlinx.coroutines.sync.Mutex
 import kotlinx.coroutines.sync.withLock
@@ -139,7 +140,9 @@ class ListeningHistoryReporter(
         val events = tracker.onState(state, nowMs())
         if (events.isEmpty()) return
         queue.enqueue(events, nowMs())
-        scope.launch { flush() }
+        // Disk write + delivery must never run on the caller (the playback
+        // controller's main-thread scope): the queue rewrites a file per batch.
+        scope.launch(Dispatchers.IO) { flush() }
     }
 
     /** Drains due events, one at a time; stops at the first failure. */

@@ -685,6 +685,9 @@ fun main() {
             runCatching { appUpdateScope.cancel() }
             runCatching { searchOrchestrator.shutdown() }
             runCatching { historyScope.cancel() }
+            runCatching { audioProxy.shutdown() }
+            runCatching { transcoder.shutdown() }
+            runCatching { gateway.shutdown() }
             runCatching { ytmusic.close() }
             runCatching { proxyClient.close() }
             runCatching { streamClient.close() }
@@ -794,8 +797,14 @@ fun Application.module(
                 is IllegalArgumentException,
                 -> mapRequestError(cause)
                 else -> {
-                    call.application.log.error("Unhandled exception on ${call.request.uri}", cause)
-                    HttpStatusCode.InternalServerError to "Internal server error"
+                    // A short reference ties the opaque 500 the watch shows
+                    // to the full stack in the server log, so a report can be
+                    // diagnosed without reproducing it blind.
+                    val ref = java.lang.Long.toHexString(
+                        System.nanoTime() xor System.currentTimeMillis()
+                    ).takeLast(8)
+                    call.application.log.error("Unhandled exception [$ref] on ${call.request.uri}", cause)
+                    HttpStatusCode.InternalServerError to "Internal server error (ref $ref)"
                 }
             }
             call.respond(status, ErrorResponse(message))

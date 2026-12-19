@@ -163,9 +163,6 @@ fun SettingsScreen(
     onSaveProfile: (String) -> Unit = {},
     onApplyProfile: (com.wearsic.app.data.ServerProfile) -> Unit = {},
     onRemoveProfile: (String) -> Unit = {},
-    /** One-tap pairing from the wrist: asks the phone to push its config. */
-    watchPairStatus: String? = null,
-    onPairWithPhone: () -> Unit = {},
     autoCacheEnabled: Boolean = true,
     onAutoCacheToggled: (Boolean) -> Unit = {},
     offlineLimitSongs: Int = 15,
@@ -712,17 +709,6 @@ fun SettingsScreen(
                         }
                     }
                 }
-            }
-
-            // One-tap pairing: the phone pushes its URL + key in reply.
-            item {
-                SettingsPillItem(
-                    title = "Pair with phone",
-                    subtitle = watchPairStatus ?: "Get server & key from phone",
-                    icon = Icons.Rounded.Watch,
-                    onClick = onPairWithPhone,
-                    testTag = "settings_pair_with_phone"
-                )
             }
 
             // Opt-in: plain HTTP to public hosts (own port-forwarded server).

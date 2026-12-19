@@ -412,7 +412,7 @@ class WearsicPlaybackController(
         if (historyFeedJob?.isActive == true) return
         val reporter = listeningHistoryReporter ?: return
         val shareFlow = shareListeningFlow ?: return
-        historyFeedJob = scope.launch {
+        historyFeedJob = scope.launch(Dispatchers.IO) {
             combine(_uiState, shareFlow) { state, enabled -> state to enabled }
                 .collect { (state, enabled) -> reporter.onState(state, enabled) }
         }
@@ -767,7 +767,7 @@ class WearsicPlaybackController(
                     idleTicks++
                     if (idleTicks >= 2) break
                 }
-                delay(2000L) // 2s cadence: smooth-enough progress, minimal wakeups
+                delay(if (uiVisible) 2000L else 5000L) // UI hidden: fewer wakeups, same media-session accuracy
             }
         }
     }

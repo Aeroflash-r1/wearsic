@@ -155,9 +155,8 @@ class PairingMessageService : WearableListenerService() {
         finish("Playing from phone")
     }
 
-    /** Shows a toast AND records the outcome for the Settings screen. */
+    /** Shows a toast with the outcome. */
     private fun finish(text: String) {
-        PairingEvents.post(text)
         Handler(Looper.getMainLooper()).post {
             Toast.makeText(applicationContext, text, Toast.LENGTH_SHORT).show()
         }

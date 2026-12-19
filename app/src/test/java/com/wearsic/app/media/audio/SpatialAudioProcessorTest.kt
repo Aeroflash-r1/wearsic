@@ -44,6 +44,53 @@ class SpatialAudioProcessorTest {
     }
 
     @Test
+    fun `disabled accepts its recycled output as the next input`() {
+        SpatialEffectSettings.enabled = false
+        val processor = SpatialAudioProcessor()
+        processor.configure(format)
+        processor.flush()
+        val samples = shortArrayOf(1000, -1000, 2000, -2000)
+        val input = ByteBuffer.allocateDirect(samples.size * 2).order(ByteOrder.nativeOrder())
+        samples.forEach { input.putShort(it) }
+        input.flip()
+
+        processor.queueInput(input)
+        val recycled = processor.getOutput()
+        // Regression: AudioProcessingPipeline can feed the processor's own
+        // output buffer back in. The old bulk-copy path called
+        // out.put(inputBuffer) on the same object and threw
+        // "The source buffer is this buffer", ending playback with an error.
+        processor.queueInput(recycled)
+        val output = processor.getOutput()
+        val result = ShortArray(output.remaining() / 2)
+        output.order(ByteOrder.nativeOrder()).asShortBuffer().get(result)
+        assertTrue(samples.contentEquals(result))
+    }
+
+    @Test
+    fun `disabled handles a recycled buffer with a non-zero position`() {
+        SpatialEffectSettings.enabled = false
+        val processor = SpatialAudioProcessor()
+        processor.configure(format)
+        processor.flush()
+        val samples = shortArrayOf(1000, -1000, 2000, -2000)
+        val input = ByteBuffer.allocateDirect(samples.size * 2).order(ByteOrder.nativeOrder())
+        samples.forEach { input.putShort(it) }
+        input.flip()
+
+        processor.queueInput(input)
+        val recycled = processor.getOutput()
+        recycled.position(2)
+        val expected = ByteArray(samples.size * 2 - 2)
+        recycled.duplicate().get(expected)
+        processor.queueInput(recycled)
+        val output = processor.getOutput()
+        val result = ByteArray(output.remaining())
+        output.get(result)
+        assertTrue(expected.contentEquals(result))
+    }
+
+    @Test
     fun `enabled rotates the stereo image`() {
         SpatialEffectSettings.enabled = true
         SpatialEffectSettings.depth = 1f
@@ -57,6 +104,35 @@ class SpatialAudioProcessorTest {
         assertEquals(-1_750, output[1].toInt())
         // The second frame has advanced phase, so the right channel moved.
         assertTrue(output[3] != output[1])
+    }
+
+    @Test
+    fun `enabled with zero depth is a passthrough`() {
+        SpatialEffectSettings.enabled = true
+        SpatialEffectSettings.depth = 0f
+        val input = shortArrayOf(1000, -1000, 2000, -2000)
+        assertTrue(input.contentEquals(process(input)))
+    }
+
+    @Test
+    fun `enabled accepts its recycled output as the next input`() {
+        SpatialEffectSettings.enabled = true
+        SpatialEffectSettings.depth = 0.5f
+        val processor = SpatialAudioProcessor()
+        processor.configure(format)
+        processor.flush()
+        val samples = shortArrayOf(10_000, 0, -3_000, 2_000)
+        val input = ByteBuffer.allocateDirect(samples.size * 2).order(ByteOrder.nativeOrder())
+        samples.forEach { input.putShort(it) }
+        input.flip()
+
+        processor.queueInput(input)
+        val recycled = processor.getOutput()
+        // Same aliasing contract as the disabled path: the pipeline may hand
+        // the processor's own output buffer back as input.
+        processor.queueInput(recycled)
+        val output = processor.getOutput()
+        assertEquals(samples.size * 2, output.remaining())
     }
 
     @Test

@@ -42,6 +42,7 @@ section() { printf '\n\033[1;35m== %s ==\033[0m\n' "$*"; }
 T="$(mktemp -d)"
 teardown() {
   [ -x "$DEST/wearsic" ] && bash "$DEST/wearsic" stop >/dev/null 2>&1
+  pkill -f "com.wearsic.server.MainKt" 2>/dev/null
   pkill -f "com.wearsic.server.ApplicationKt" 2>/dev/null
   pkill -f "$DEST/run-termux.sh" 2>/dev/null
   rm -rf "$T"

@@ -1638,6 +1638,7 @@ else
   if health_ok; then
     shim_stage_status "restarting into the new engine"
     [ -x "$DEST/wearsic" ] && bash "$DEST/wearsic" stop >/dev/null 2>&1
+    pkill -f "com.wearsic.server.MainKt" 2>/dev/null
     pkill -f "com.wearsic.server.ApplicationKt" 2>/dev/null
     sleep 1
   fi

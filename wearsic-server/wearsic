@@ -1761,7 +1761,7 @@ server_pids() {
     [ "$pid" = "$sub" ] && continue
     cmdline="$( { tr '\0' ' ' < "$d/cmdline"; } 2>/dev/null )" || continue
     case "$cmdline" in
-      *"com.wearsic.server.ApplicationKt"*) ;;
+      *"com.wearsic.server.MainKt"*|*"com.wearsic.server.ApplicationKt"*) ;;
       *) continue ;;
     esac
     case "$cmdline" in

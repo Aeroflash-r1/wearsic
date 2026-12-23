@@ -621,7 +621,7 @@ aot_train() {
   WEARSIC_DB_PATH="$tmp/train.db" \
   WEARSIC_STATE_DIR="$tmp/state" \
     java $flags -XX:AOTMode=record -XX:AOTConfiguration="$conf" -cp "$cp" \
-    com.wearsic.server.ApplicationKt >"$tmp/record.log" 2>&1
+    com.wearsic.server.MainKt >"$tmp/record.log" 2>&1
   rc=$?
   if [ "$rc" -ne 0 ] || [ ! -s "$conf" ]; then
     printf '  FAILED: the training run did not record (exit %s)\n' "$rc" >&2

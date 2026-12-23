@@ -98,7 +98,7 @@ dependencies {
 application {
     // Matches the com.wearsic.server package used by the previous compiled
     // jar, so nothing about the deployment path changes.
-    mainClass.set("com.wearsic.server.ApplicationKt")
+    mainClass.set("com.wearsic.server.MainKt")
 }
 
 // Stamp the version into the JAR manifest so a deployed install can be

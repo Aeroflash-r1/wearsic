@@ -111,6 +111,21 @@ class YouTubeAccountService(
             "Mozilla/5.0 (Windows NT 10.0; Win64; x64; rv:88.0) Gecko/20100101 Firefox/88.0"
 
         private val DURATION_REGEX = Regex("""^(\d+:)?\d{1,3}:\d{2}$""")
+        // Hot path: id validation and row-metadata checks run on every parsed
+        // row. Compile once instead of once per row.
+        private val ACC_BROWSE_ID_RE = Regex("[A-Za-z0-9_-]{2,120}")
+        private val ACC_VIDEO_ID_RE = Regex("[A-Za-z0-9_-]{5,20}")
+        private val ACC_CHANNEL_ID_RE = Regex("^UC[A-Za-z0-9_-]{20,}$")
+        private val ACC_LIST_PARAM_RE = Regex("""[?&]list=([A-Za-z0-9_-]{2,120})""")
+        private val ACC_STREAM_SUFFIX_RE = Regex("=[swh]\\d[^/]*$")
+        private val ACC_ALBUM_NOISE_RE = Regex("(?i)\\b(albums?|singles?|eps?|releases?)\\b")
+        private val ACC_VL_BROWSE_ID_RE = Regex(""""browseId"\s*:\s*"(VL[A-Za-z0-9_-]{2,120})"""")
+        private val ACC_VIEWS_PLAYS_RE =
+            Regex("""^[\d.,]+\s*[KMB]?\s+(views?|plays?)$""", RegexOption.IGNORE_CASE)
+        private val ACC_LIKES_RE =
+            Regex("""^[\d.,]+\s*[KMB]?\s+likes?$""", RegexOption.IGNORE_CASE)
+        private val ACC_DATE_DMY_RE = Regex("""^\d{1,2}\s+[A-Za-z]{3}\s+\d{4}$""")
+        private val ACC_DATE_MDY_RE = Regex("""^[A-Za-z]{3}\s+\d{1,2},\s+\d{4}$""")
 
         /**
          * Accepts any of the common cookie export shapes and returns just the
@@ -524,7 +539,7 @@ class YouTubeAccountService(
 
     /** Rewrites a yt3 avatar URL's size suffix (…=s10, …=w120-h120-…) to [px]. */
     internal fun avatarAtSize(url: String, px: Int): String {
-        val match = Regex("=[swh]\\d[^/]*$").find(url)
+        val match = ACC_STREAM_SUFFIX_RE.find(url)
         return if (match != null) url.replaceRange(match.range, "=s$px") else "$url=s$px"
     }
 
@@ -666,7 +681,7 @@ class YouTubeAccountService(
     suspend fun mixTracks(browseId: String, limit: Int = 50): List<YtmTrack> {
         // Browse ids are opaque YouTube tokens; keep them to the URL-safe
         // alphabet so a pasted value can never smuggle another request shape.
-        if (!browseId.matches(Regex("[A-Za-z0-9_-]{2,120}"))) return emptyList()
+        if (!ACC_BROWSE_ID_RE.matches(browseId)) return emptyList()
         return playlistTracks(browseId, limit)
     }
 
@@ -687,7 +702,7 @@ class YouTubeAccountService(
     internal suspend fun leanPlaylistByUrl(url: String, limit: Int = 50): LeanPlaylist? {
         val listId = parsePlaylistIdFromUrl(url) ?: return null
         val browseId = if (listId.startsWith("VL")) listId else "VL$listId"
-        if (!browseId.matches(Regex("[A-Za-z0-9_-]{2,120}"))) return null
+        if (!ACC_BROWSE_ID_RE.matches(browseId)) return null
         val body = runCatching { browse(browseId, null, YoutubeSession.cookie) }.getOrNull() ?: return null
         val root = runCatching { json.parseToJsonElement(body) }.getOrNull() ?: return null
         val pageArt = runCatching { headerThumbnail(root) }.getOrNull()
@@ -708,7 +723,7 @@ class YouTubeAccountService(
 
     /** `list=` query value from a playlist/album/watch URL, when present. */
     internal fun parsePlaylistIdFromUrl(url: String): String? =
-        Regex("""[?&]list=([A-Za-z0-9_-]{2,120})""").find(url)?.groupValues?.get(1)
+        ACC_LIST_PARAM_RE.find(url)?.groupValues?.get(1)
 
     /** Album/playlist page title from the playlist header renderer, if any. */
     internal fun parsePlaylistTitle(root: JsonElement): String? {
@@ -992,7 +1007,7 @@ class YouTubeAccountService(
      * UI honest by rolling back on false.
      */
     suspend fun rate(videoId: String, rating: String): Boolean {
-        if (!videoId.matches(Regex("[A-Za-z0-9_-]{5,20}"))) return false
+        if (!ACC_VIDEO_ID_RE.matches(videoId)) return false
         val cookie = YoutubeSession.cookie ?: return false
         val body = """{"context":{"client":{"clientName":"WEB_REMIX","clientVersion":"${YTMusicService.clientVersion()}","hl":"en","gl":"US"}},"target":{"videoId":"$videoId"}}"""
         return try {
@@ -1130,7 +1145,7 @@ class YouTubeAccountService(
     }
 
     suspend fun artistPage(channelId: String, limit: Int = 100): AccountArtistDetail? {
-        if (!channelId.matches(Regex("[A-Za-z0-9_-]{2,120}"))) return null
+        if (!ACC_BROWSE_ID_RE.matches(channelId)) return null
         val cookie = YoutubeSession.cookie ?: return null
         val out = LinkedHashMap<String, YtmTrack>()
         val albums = LinkedHashMap<String, AccountMix>()
@@ -1255,7 +1270,7 @@ class YouTubeAccountService(
             }
         }
 
-        val albumShelf = Regex("(?i)\\b(albums?|singles?|eps?|releases?)\\b")
+        val albumShelf = ACC_ALBUM_NOISE_RE
         fun walkShelves(element: kotlinx.serialization.json.JsonElement) {
             if (out.size >= limit) return
             val obj = (element as? JsonObject) ?: return
@@ -1330,14 +1345,14 @@ class YouTubeAccountService(
         val idx = body.indexOf(marker)
         if (idx < 0) return null
         val window = body.substring(idx, minOf(body.length, idx + 1500))
-        val id = Regex(""""browseId"\s*:\s*"(VL[A-Za-z0-9_-]{2,120})"""")
+        val id = ACC_VL_BROWSE_ID_RE
             .find(window)?.groupValues?.get(1) ?: return null
         return id.takeIf { !it.startsWith("VLRD") }
     }
 
     /** Channel ids are `UC` + 22 URL-safe chars; anything else is a name. */
     internal fun looksLikeChannelId(value: String): Boolean =
-        Regex("^UC[A-Za-z0-9_-]{20,}$").matches(value)
+        ACC_CHANNEL_ID_RE.matches(value)
 
     /**
      * Artist channel candidates in a YouTube Music search page, best first:
@@ -1659,8 +1674,8 @@ class YouTubeAccountService(
      */
     suspend fun editPlaylist(playlistId: String, add: List<String>, remove: List<String>): Boolean {
         val cookie = YoutubeSession.cookie ?: return false
-        val cleanAdd = add.filter { it.matches(Regex("[A-Za-z0-9_-]{5,20}")) }.distinct()
-        val cleanRemove = remove.filter { it.matches(Regex("[A-Za-z0-9_-]{5,20}")) }.distinct()
+        val cleanAdd = add.filter { ACC_VIDEO_ID_RE.matches(it) }.distinct()
+        val cleanRemove = remove.filter { ACC_VIDEO_ID_RE.matches(it) }.distinct()
         if (cleanAdd.isEmpty() && cleanRemove.isEmpty()) return false
         if (isLikedPlaylist(playlistId)) {
             var ok = true
@@ -1669,7 +1684,7 @@ class YouTubeAccountService(
             return ok
         }
         val rawId = editablePlaylistId(playlistId)
-        if (!rawId.matches(Regex("[A-Za-z0-9_-]{2,120}"))) return false
+        if (!ACC_BROWSE_ID_RE.matches(rawId)) return false
         val setIds = if (cleanRemove.isEmpty()) emptyMap() else playlistSetVideoIds(rawId)
         val actions = buildList {
             cleanAdd.forEach { add(playlistActionJson("ADD_VIDEO", it)) }
@@ -1718,7 +1733,7 @@ class YouTubeAccountService(
         val kind = type.trim().lowercase()
         if (kind !in setOf("song", "album", "playlist", "artist")) return false
         if (kind == "song") return rate(id, if (add) "LIKE" else "INDIFFERENT")
-        if (!id.matches(Regex("[A-Za-z0-9_-]{2,120}"))) return false
+        if (!ACC_BROWSE_ID_RE.matches(id)) return false
         val cookie = YoutubeSession.cookie ?: return false
         return try {
             postOnce(
@@ -1958,10 +1973,10 @@ class YouTubeAccountService(
 
     private fun isMetadata(text: String): Boolean =
         DURATION_REGEX.matches(text) ||
-            Regex("""^[\d.,]+\s*[KMB]?\s+(views?|plays?)$""", RegexOption.IGNORE_CASE).matches(text) ||
-            Regex("""^[\d.,]+\s*[KMB]?\s+likes?$""", RegexOption.IGNORE_CASE).matches(text) ||
-            Regex("""^\d{1,2}\s+[A-Za-z]{3}\s+\d{4}$""").matches(text) ||
-            Regex("""^[A-Za-z]{3}\s+\d{1,2},\s+\d{4}$""").matches(text)
+            ACC_VIEWS_PLAYS_RE.matches(text) ||
+            ACC_LIKES_RE.matches(text) ||
+            ACC_DATE_DMY_RE.matches(text) ||
+            ACC_DATE_MDY_RE.matches(text)
 
     /** Largest thumbnail URL inside the page header (album/playlist cover). */
     internal fun headerThumbnail(root: kotlinx.serialization.json.JsonElement): String? {

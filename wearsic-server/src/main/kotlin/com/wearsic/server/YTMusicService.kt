@@ -121,6 +121,12 @@ class YTMusicService(
         private const val USER_AGENT =
             "Mozilla/5.0 (Windows NT 10.0; Win64; x64; rv:88.0) Gecko/20100101 Firefox/88.0"
         private val DURATION_REGEX = Regex("""^(\d+:)?\d{1,3}:\d{2}$""")
+        // Row metadata checks run for every search row; compile them once.
+        private val VIEWS_REGEX =
+            Regex("""^[\d.,]+\s*[KMB]?\s+views?$""", RegexOption.IGNORE_CASE)
+        private val DATE_DMY_REGEX = Regex("""^\d{1,2}\s+[A-Za-z]{3}\s+\d{4}$""")
+        private val DATE_MDY_REGEX = Regex("""^[A-Za-z]{3}\s+\d{1,2},\s+\d{4}$""")
+        private val KEY_PARAM_REGEX = Regex("key=[^&\\s]*")
 
         internal fun clientVersion(): String = runCatching {
             "1." + LocalDate.now(ZoneOffset.UTC)
@@ -252,7 +258,7 @@ class YTMusicService(
             out
         }.onFailure { e ->
             if (e is kotlinx.coroutines.CancellationException) throw e
-            val safeMsg = (e.message ?: e.javaClass.simpleName).replace(Regex("key=[^&\\s]*"), "key=…")
+            val safeMsg = (e.message ?: e.javaClass.simpleName).replace(KEY_PARAM_REGEX, "key=…")
             log.debug("search failed: {}: {}", e.javaClass.simpleName, safeMsg)
         }.getOrDefault(emptyList())
         // One line per search: page counts make "Show more returned nothing"
@@ -482,9 +488,9 @@ class YTMusicService(
         // otherwise the watch shows "Jul 16, 2022" as the artist.
         fun isRowMetadata(text: String): Boolean =
             DURATION_REGEX.matches(text) ||
-                Regex("""^[\d.,]+\s*[KMB]?\s+views?$""", RegexOption.IGNORE_CASE).matches(text) ||
-                Regex("""^\d{1,2}\s+[A-Za-z]{3}\s+\d{4}$""").matches(text) ||
-                Regex("""^[A-Za-z]{3}\s+\d{1,2},\s+\d{4}$""").matches(text)
+                VIEWS_REGEX.matches(text) ||
+                DATE_DMY_REGEX.matches(text) ||
+                DATE_MDY_REGEX.matches(text)
         val linkedArtistRun = subRuns.firstOrNull { run ->
             val pageType = run.getObject("navigationEndpoint")?.getObject("browseEndpoint")
                 ?.getObject("browseEndpointContextSupportedConfigs")

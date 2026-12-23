@@ -177,11 +177,18 @@ data class StreamTarget(
 data class CachedStreamTarget(val target: StreamTarget, val expiresAtMillis: Long)
 
 /** Extracts an 11-char YouTube video id from a full watch/short URL. */
+private val VIDEO_ID_IN_URL_RES = listOf(
+    Regex("[?&]v=([a-zA-Z0-9_-]{11})"),
+    Regex("youtu\\.be/([a-zA-Z0-9_-]{11})"),
+    Regex("/shorts/([a-zA-Z0-9_-]{11})"),
+)
+private val NON_ALNUM_SPLIT_RE = Regex("[^a-z0-9]+")
+
 internal fun extractVideoId(url: String?): String? {
     if (url.isNullOrBlank()) return null
-    Regex("[?&]v=([a-zA-Z0-9_-]{11})").find(url)?.let { return it.groupValues[1] }
-    Regex("youtu\\.be/([a-zA-Z0-9_-]{11})").find(url)?.let { return it.groupValues[1] }
-    Regex("/shorts/([a-zA-Z0-9_-]{11})").find(url)?.let { return it.groupValues[1] }
+    for (re in VIDEO_ID_IN_URL_RES) {
+        re.find(url)?.let { return it.groupValues[1] }
+    }
     return null
 }
 
@@ -200,7 +207,7 @@ internal fun bestThumbnailUrl(thumbnails: List<Image>?): String? =
 // since this extraction).
 internal fun queryTokens(text: String): Set<String> =
     text.lowercase()
-        .split(Regex("[^a-z0-9]+"))
+        .split(NON_ALNUM_SPLIT_RE)
         .filter { it.isNotBlank() }
         .toSet()
 

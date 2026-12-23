@@ -17,6 +17,10 @@
         <exclude domain="database" path="wearsic_database.db-shm" />
         <exclude domain="file" path="wearsic_downloads" />
         <exclude domain="file" path="wearsic_diagnostics" />
+        <!-- Playback queue (listening history) and synced play events: personal. -->
+        <exclude domain="sharedpref" path="wearsic_playback_queue.xml" />
+        <exclude domain="file" path="history-events.jsonl" />
+        <exclude domain="file" path="history-queue.jsonl" />
     </cloud-backup>
     <device-transfer>
         <exclude domain="file" path="datastore/wearsic_settings.preferences_pb" />
@@ -26,5 +30,8 @@
         <exclude domain="database" path="wearsic_database.db-shm" />
         <exclude domain="file" path="wearsic_downloads" />
         <exclude domain="file" path="wearsic_diagnostics" />
+        <exclude domain="sharedpref" path="wearsic_playback_queue.xml" />
+        <exclude domain="file" path="history-events.jsonl" />
+        <exclude domain="file" path="history-queue.jsonl" />
     </device-transfer>
 </data-extraction-rules>

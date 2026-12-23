@@ -12,6 +12,17 @@ import kotlinx.coroutines.isActive
 import kotlinx.coroutines.launch
 import kotlinx.coroutines.withTimeoutOrNull
 
+// Precompiled: these run on EVERY search and on every scored row. Compiling
+// a Regex per call was pure per-request garbage on the hottest metadata path.
+private val SEARCH_WHITESPACE_RE = Regex("\\s+")
+private val SEARCH_PARENTHETICAL_RE = Regex("\\([^)]*\\)|\\[[^]]*\\]")
+private val SEARCH_MEDIA_SUFFIX_RE =
+    Regex("(?i)\\b(official\\s*)?(video|audio|lyrics?|music\\s*video)\\b\\s*$")
+private val SEARCH_ARTIST_SEPARATOR_RE = Regex("\\s+[-–—]\\s+")
+private val SEARCH_NON_WORD_RE = Regex("\\W+")
+private val SEARCH_NON_ALNUM_RE = Regex("[^a-z0-9]+")
+private val SEARCH_LEADING_ARTICLES = setOf("the", "a", "an")
+
 /**
  * /api/search returns YouTube Music metadata directly - official titles,
  * artists, durations and artwork with REAL YouTube videoIds. No surrogate
@@ -208,7 +219,7 @@ class MetadataSearchOrchestrator(
         LatencyMetrics.time("search.total") { searchInternal(query, limit, offset) }
 
     private suspend fun searchInternal(query: String, limit: Int, offset: Int): List<TrackDto> {
-        val normalized = query.trim().replace(Regex("\\s+"), " ")
+        val normalized = query.trim().replace(SEARCH_WHITESPACE_RE, " ")
         if (normalized.length < 2) return emptyList()
         require(normalized.length <= 200) { "Search query is too long" }
         val offsetClamped = offset.coerceAtLeast(0)
@@ -335,13 +346,16 @@ class MetadataSearchOrchestrator(
         // after a rescue had already produced a good page — seconds of extra
         // upstream per search, paid while the watch sits behind the shimmer.
         val scoreQuery = scoringQuery(normalized)
+        // Tokenising the query once per search instead of once per candidate
+        // row (bestScore + strongMatchCount + the final sort used to redo it).
+        val scoreTokens = normalizedTokens(scoreQuery)
         fun bestScore(): Float =
-            byId.values.maxOfOrNull { overlapScore(it, scoreQuery) } ?: 0f
+            byId.values.maxOfOrNull { overlapScore(it, scoreTokens) } ?: 0f
         fun goodEnough(): Boolean {
             if (byId.size < minOf(maxTake, MIN_USABLE_ROWS)) return false
             if (bestScore() >= STRONG_TOP_SCORE) return true
             return byId.size >= maxTake &&
-                strongMatchCount(byId.values, scoreQuery).let { it > 0 && it * 2 >= maxTake }
+                strongMatchCount(byId.values, scoreTokens).let { it > 0 && it * 2 >= maxTake }
         }
 
         // One compact line per search so a slow real-world search is
@@ -472,14 +486,14 @@ class MetadataSearchOrchestrator(
 
     private fun stripParentheticals(query: String): String =
         query
-            .replace(Regex("\\([^)]*\\)|\\[[^]]*\\]"), " ")
-            .replace(Regex("\\s+"), " ")
+            .replace(SEARCH_PARENTHETICAL_RE, " ")
+            .replace(SEARCH_WHITESPACE_RE, " ")
             .trim()
 
     private fun stripMediaSuffix(query: String): String =
         query
-            .replace(Regex("(?i)\\b(official\\s*)?(video|audio|lyrics?|music\\s*video)\\b\\s*$"), "")
-            .replace(Regex("\\s+"), " ")
+            .replace(SEARCH_MEDIA_SUFFIX_RE, "")
+            .replace(SEARCH_WHITESPACE_RE, " ")
             .trim()
 
     /**
@@ -497,8 +511,7 @@ class MetadataSearchOrchestrator(
         if (noSuffix.isNotEmpty() && noSuffix != noParen) out += noSuffix
         // "Lil Tjay x Pop Smoke - Mary Jane (Unreleased Audio)" -> try the
         // part after the last separator: "Mary Jane (Unreleased Audio)".
-        val separator = Regex("\\s+[-–—]\\s+")
-        val parts = noSuffix.split(separator)
+        val parts = noSuffix.split(SEARCH_ARTIST_SEPARATOR_RE)
         if (parts.size > 1) {
             val remainder = parts.last().trim()
             if (remainder.length >= 4 && remainder != noSuffix) out += remainder
@@ -507,7 +520,7 @@ class MetadataSearchOrchestrator(
         if (words.size > 2) {
             out += words.takeLast(2).joinToString(" ")
             val noLead = words
-                .filterIndexed { i, w -> !(i == 0 && w.lowercase() in setOf("the", "a", "an")) }
+                .filterIndexed { i, w -> !(i == 0 && w.lowercase() in SEARCH_LEADING_ARTICLES) }
                 .joinToString(" ")
             if (noLead != noSuffix && noLead.isNotEmpty()) out += noLead
         }
@@ -516,31 +529,32 @@ class MetadataSearchOrchestrator(
 
     /** Lowercased, non-trivial word tokens of a string. */
     private fun normalizedTokens(s: String): Set<String> =
-        s.lowercase().split(Regex("\\W+")).filter { it.length > 1 }.toSet()
+        s.lowercase().split(SEARCH_NON_WORD_RE).filter { it.length > 1 }.toSet()
 
     /**
      * Fraction of query tokens present in the track's title/artist. 1f =
      * every query word appears; 0f = no overlap.
      */
-    private fun overlapScore(t: TrackDto, q: String): Float {
-        val qt = normalizedTokens(q)
-        if (qt.isEmpty()) return 0f
+    private fun overlapScore(t: TrackDto, queryTokens: Set<String>): Float {
+        if (queryTokens.isEmpty()) return 0f
         val ht = normalizedTokens((t.title ?: "") + " " + (t.uploader ?: ""))
-        val hit = ht.count { it in qt }
-        return hit.toFloat() / qt.size
+        val hit = ht.count { it in queryTokens }
+        return hit.toFloat() / queryTokens.size
     }
 
-    private fun strongMatchCount(items: Collection<TrackDto>, q: String): Int =
-        items.count { overlapScore(it, q) >= 0.5f }
+    private fun strongMatchCount(items: Collection<TrackDto>, queryTokens: Set<String>): Int =
+        items.count { overlapScore(it, queryTokens) >= 0.5f }
 
     /** Stable relevance sort: best token overlap first, ties keep original order. */
-    private fun rankByQueryOverlap(items: List<TrackDto>, q: String): List<TrackDto> =
-        items.withIndex()
+    private fun rankByQueryOverlap(items: List<TrackDto>, q: String): List<TrackDto> {
+        val queryTokens = normalizedTokens(q)
+        return items.withIndex()
             .sortedWith(
-                compareByDescending<IndexedValue<TrackDto>> { overlapScore(it.value, q) }
+                compareByDescending<IndexedValue<TrackDto>> { overlapScore(it.value, queryTokens) }
                     .thenBy { it.index }
             )
             .map { it.value }
+    }
 
     /**
      * Warms the stream cache for already-known videoIds (album/playlist open,
@@ -842,7 +856,7 @@ class MetadataSearchOrchestrator(
     }
 
     private fun normalizeTrackText(s: String?): String =
-        (s ?: "").lowercase().replace(Regex("[^a-z0-9]+"), " ").trim().replace(Regex("\\s+"), " ")
+        (s ?: "").lowercase().replace(SEARCH_NON_ALNUM_RE, " ").trim().replace(SEARCH_WHITESPACE_RE, " ")
 
     private fun tokenOverlap(a: String, b: String): Boolean {
         if (a.isBlank() || b.isBlank()) return false

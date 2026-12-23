@@ -168,6 +168,9 @@ fun WearsicHubScreen(
                         onCreatePlaylistAndAdd = onCreatePlaylistAndAdd,
                         onAddToPlaylist = onAddTrackToPlaylist,
                         onLoadMore = onLoadMoreResults,
+                        albumResults = albumsState.albums,
+                        isSearchingAlbums = albumsState.isLoading,
+                        onOpenAlbum = { album -> onOpenAlbum(album.id, album.name) },
                         onSearchAlbums = onAlbumQueryChanged,
                         onOpenMood = onOpenMood,
                         isOffline = offlineReason != null

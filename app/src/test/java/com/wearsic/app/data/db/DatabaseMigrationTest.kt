@@ -88,12 +88,13 @@ class DatabaseMigrationTest {
                 WearsicDatabase.MIGRATION_7_8,
                 WearsicDatabase.MIGRATION_8_9,
                 WearsicDatabase.MIGRATION_9_10,
+                WearsicDatabase.MIGRATION_10_11,
             )
             .allowMainThreadQueries()
             .build()
 
     @Test
-    fun `v1 database migrates to v10 with the download row intact`() = runBlocking {
+    fun `v1 database migrates to v11 with the download row intact`() = runBlocking {
         dbFile = createV1Database()
         val db = openMigrated(dbFile)
 
@@ -105,13 +106,14 @@ class DatabaseMigrationTest {
         assertEquals("COMPLETED", row.downloadState)
         assertFalse("autoCached added by MIGRATION_2_3 must default to false", row.autoCached)
         assertFalse("pendingDeletion added by MIGRATION_3_4 must default to false", row.pendingDeletion)
+        assertFalse("pendingDeletionUser added by MIGRATION_10_11 must default to false", row.pendingDeletionUser)
 
         db.openHelper.readableDatabase.use { sqlite ->
             var version = -1
             sqlite.query("PRAGMA user_version").use { cursor ->
                 if (cursor.moveToFirst()) version = cursor.getInt(0)
             }
-            assertEquals(10, version)
+            assertEquals(11, version)
 
             val tables = mutableSetOf<String>()
             sqlite.query(

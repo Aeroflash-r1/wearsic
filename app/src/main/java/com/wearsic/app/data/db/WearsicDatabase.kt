@@ -15,7 +15,7 @@ import androidx.sqlite.db.SupportSQLiteDatabase
         WearsicLyricsEntity::class,
         PlayEventEntity::class,
     ],
-    version = 10,
+    version = 11,
     exportSchema = true,
 )
 abstract class WearsicDatabase : RoomDatabase() {
@@ -146,6 +146,16 @@ abstract class WearsicDatabase : RoomDatabase() {
             }
         }
 
+        // v11: pendingDeletionUser records WHY a deferred deletion was asked
+        // for (user delete/clear vs AUTO-eviction cleanup). Existing flags
+        // came from user-visible deletes or eviction of AUTO rows only, and
+        // default 0 is read as "auto intent" (never deletes a MANUAL row).
+        internal val MIGRATION_10_11 = object : Migration(10, 11) {
+            override fun migrate(db: SupportSQLiteDatabase) {
+                db.execSQL("ALTER TABLE downloads ADD COLUMN pendingDeletionUser INTEGER NOT NULL DEFAULT 0")
+            }
+        }
+
         fun getInstance(context: Context): WearsicDatabase {
             return INSTANCE ?: synchronized(this) {
                 INSTANCE ?: Room.databaseBuilder(
@@ -163,6 +173,7 @@ abstract class WearsicDatabase : RoomDatabase() {
                         MIGRATION_7_8,
                         MIGRATION_8_9,
                         MIGRATION_9_10,
+                        MIGRATION_10_11,
                     )
                     // Downgrade-only destructive fallback: installing an older
                     // build over a newer DB rebuilds empty instead of crashing.

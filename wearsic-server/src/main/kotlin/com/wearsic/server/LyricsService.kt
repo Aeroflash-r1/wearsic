@@ -3,6 +3,9 @@ package com.wearsic.server
 /** Cache entry with an expiry, used by [LyricsService]. */
 data class Timed<T>(val value: T, val expiresAt: Long)
 
+private val LYRICS_NON_ALNUM_RE = Regex("[^a-z0-9]+")
+private val LYRICS_WHITESPACE_RE = Regex("\\s+")
+
 /**
  * The lyrics facade the API exposes: provider lookup, LRC/plain shaping,
  * and a bounded in-memory cache.
@@ -86,5 +89,5 @@ class LyricsService(
         }
 
     private fun normalize(s: String): String =
-        s.lowercase().replace(Regex("[^a-z0-9]+"), " ").trim().replace(Regex("\\s+"), " ")
+        s.lowercase().replace(LYRICS_NON_ALNUM_RE, " ").trim().replace(LYRICS_WHITESPACE_RE, " ")
 }

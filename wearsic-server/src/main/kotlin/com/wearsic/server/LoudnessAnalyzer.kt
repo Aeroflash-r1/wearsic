@@ -1,5 +1,6 @@
 package com.wearsic.server
 
+import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.withContext
 import java.util.concurrent.TimeUnit
@@ -50,7 +51,13 @@ class LoudnessAnalyzer(
 ) {
     /** Measures [input] (local file path or https URL). Null when unparseable. */
     suspend fun measure(input: String): LoudnessMeasurement? = withContext(Dispatchers.IO) {
-        runCatching { parseLoudnormOutput(runFfmpeg(input)) }.getOrNull()
+        try {
+            parseLoudnormOutput(runFfmpeg(input))
+        } catch (e: CancellationException) {
+            throw e
+        } catch (_: Exception) {
+            null
+        }
     }
 
     companion object {
@@ -78,18 +85,42 @@ class LoudnessAnalyzer(
         internal fun ffmpegLoudnorm(input: String): String {
             val process = ProcessBuilder(
                 "ffmpeg", "-hide_banner", "-nostdin",
+                // Only network/file protocols are allowed: a redirect to an
+                // unexpected protocol cannot make ffmpeg open local devices.
+                "-protocol_whitelist", "file,http,https,tcp,tls,crypto",
                 "-t", ANALYSIS_SECONDS.toString(),
                 "-i", input,
                 "-vn",
                 "-af", "loudnorm=I=$TARGET_LUFS:TP=$CEILING_DBTP:LRA=11:print_format=json",
                 "-f", "null", "-",
             ).redirectErrorStream(true).start()
-            val output = process.inputStream.bufferedReader().use { it.readText() }
+            // Drain the output on a separate thread: reading it synchronously
+            // before waitFor() blocked forever when a stalled CDN socket kept
+            // ffmpeg alive, bypassing the timeout below.
+            val output = StringBuilder()
+            val reader = Thread({
+                try {
+                    process.inputStream.bufferedReader().use { reader ->
+                        val text = reader.readText()
+                        synchronized(output) { output.append(text) }
+                    }
+                } catch (_: Exception) {
+                    // Process killed on timeout: whatever was read is enough.
+                }
+            }, "loudnorm-stderr").apply {
+                isDaemon = true
+                start()
+            }
             if (!process.waitFor(ANALYSIS_TIMEOUT_SECONDS, TimeUnit.SECONDS)) {
                 process.destroyForcibly()
+                // Reap the killed process so it never stays a zombie, and give
+                // the reader thread a moment to reach EOF.
+                runCatching { process.waitFor(5, TimeUnit.SECONDS) }
+                runCatching { reader.join(2000) }
                 throw java.io.IOException("loudnorm analysis timed out")
             }
-            return output
+            runCatching { reader.join(5000) }
+            return synchronized(output) { output.toString() }
         }
     }
 }

@@ -1,14 +1,14 @@
 package com.wearsic.app.tile
 
-import android.app.Application
 import android.app.Service
 import android.content.Intent
 import android.os.Handler
 import android.os.IBinder
 import android.os.Looper
 import android.os.SystemClock
+import com.wearsic.app.WearsicApp
+import com.wearsic.app.di.AppContainer
 import com.wearsic.app.media.PlaybackCommandBus
-import com.wearsic.app.ui.viewmodel.PlaybackViewModel
 
 /**
  * Executes tile transport commands (play/pause/next/prev) from the
@@ -31,6 +31,13 @@ class TileCommandService : Service() {
 
     override fun onBind(intent: Intent?): IBinder? = null
 
+    override fun onDestroy() {
+        // Drop the pending stop poll so it can never keep this service (or a
+        // callback into a released context) alive after destroy.
+        mainHandler.removeCallbacksAndMessages(null)
+        super.onDestroy()
+    }
+
     override fun onStartCommand(intent: Intent?, flags: Int, startId: Int): Int {
         val action = intent?.getStringExtra(WearsicTileService.EXTRA_TILE_ACTION)
         if (action.isNullOrBlank()) {
@@ -43,9 +50,15 @@ class TileCommandService : Service() {
         if (handler != null) {
             handler(action)
         } else {
-            val viewModel = PlaybackViewModel(application as Application)
-            PlaybackCommandBus.tileActionHandler = { viewModel.handleTileAction(it) }
-            viewModel.handleTileAction(action)
+            // Use the process-wide controller directly. Constructing a
+            // PlaybackViewModel by hand left it without a ViewModelStore, so
+            // its viewModelScope never cleared and this bus handler pinned it
+            // (and its whole graph) for the life of the process.
+            val container = (application as? WearsicApp)?.container
+                ?: AppContainer.shared(application)
+            val controller = container.playbackController
+            PlaybackCommandBus.tileActionHandler = { controller.handleTileAction(it) }
+            controller.handleTileAction(action)
         }
         awaitStoreChange(before, startId)
         return START_NOT_STICKY

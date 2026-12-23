@@ -144,13 +144,21 @@ class PairingMessageService : WearableListenerService() {
         val server = payload.serverUrl.ifBlank {
             runBlocking { WearsicPreferencesRepository(applicationContext).serverUrlFlow.first() }
         }
-        val tracks = payload.tracks.map { it.toTrack(server) }.filter { it.mediaUri.isNotBlank() }
+        val rawTracks = payload.tracks.map { it.toTrack(server) }.filter { it.mediaUri.isNotBlank() }
+        val repo = (application as? com.wearsic.app.WearsicApp)?.container?.downloadRepository
+        val tracks = if (repo != null) {
+            runBlocking(kotlinx.coroutines.Dispatchers.IO) { rawTracks.map { t -> repo.getDownloadedTrack(t.id) ?: t } }
+        } else rawTracks
         if (tracks.isEmpty()) return
         val controller = (application as? WearsicApp)?.container?.playbackController ?: return
         val index = payload.index.coerceIn(0, tracks.lastIndex)
-        controller.playTracks(tracks, index)
-        if (payload.positionMs > 0L) controller.seekTo(payload.positionMs)
-        if (!payload.playing) controller.pause()
+        // The controller exposes a MediaController: all calls must run on the
+        // main thread, not on this WearableListenerService binder thread.
+        Handler(Looper.getMainLooper()).post {
+            controller.playTracks(tracks, index)
+            if (payload.positionMs > 0L) controller.seekTo(payload.positionMs)
+            if (!payload.playing) controller.pause()
+        }
         Log.i(TAG, "Handoff from phone: ${tracks.size} tracks at $index")
         finish("Playing from phone")
     }

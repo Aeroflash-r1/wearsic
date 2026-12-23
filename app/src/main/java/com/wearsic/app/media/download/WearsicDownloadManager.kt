@@ -7,14 +7,16 @@ import com.wearsic.app.data.WearsicDownloadRepository
 import com.wearsic.app.data.db.WearsicDownloadEntity
 import com.wearsic.app.model.Track
 import com.wearsic.app.model.displayMessage
+import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.Job
-import kotlinx.coroutines.NonCancellable
 import kotlinx.coroutines.SupervisorJob
 import kotlinx.coroutines.cancel
+import kotlinx.coroutines.ensureActive
 import kotlinx.coroutines.isActive
 import kotlinx.coroutines.launch
+import kotlinx.coroutines.runInterruptible
 import kotlinx.coroutines.sync.Mutex
 import kotlinx.coroutines.sync.withLock
 import kotlinx.coroutines.withContext
@@ -349,6 +351,12 @@ class WearsicDownloadManager(
                     }
                 }
 
+                // A cancelled job must never publish its partial .part as
+                // the final .m4a. downloadWithResume rethrows
+                // CancellationException, and this guard covers cancellation
+                // that lands between the last byte and the rename.
+                coroutineContext.ensureActive()
+
                 // 4. Atomic completion: rename temp -> final, only then mark
                 //    COMPLETED in Room. A failed/cancelled download never
                 //    leaves a COMPLETED record without a real file.
@@ -376,6 +384,11 @@ class WearsicDownloadManager(
                         evictLocked(maxAutoCachedTracks)
                     }
                 }
+            } catch (e: CancellationException) {
+                // Cancelled (cancel / delete / clear / release): never mark
+                // the row FAILED and never rename the .part over the target.
+                // The cancelling path removes the row and the partial file.
+                throw e
             } catch (e: Exception) {
                 if (partFile.exists()) partFile.delete()
                 // A cancelled job must not scribble FAILED over the row the
@@ -468,7 +481,10 @@ class WearsicDownloadManager(
                     .get()
                     .build()
 
-                response = okHttpClient.newCall(request).execute()
+                // Blocking OkHttp calls ignore coroutine cancellation unless
+                // run on an interruptible block: a cancelled job otherwise
+                // kept the socket open until the read timeout.
+                response = runInterruptible { okHttpClient.newCall(request).execute() }
                 if (!response.isSuccessful) {
                     response.close()
                     throw Exception("HTTP error ${response.code}")
@@ -524,13 +540,14 @@ class WearsicDownloadManager(
                     var lastReportTime = System.currentTimeMillis()
 
                     body.byteStream().use { inputStream ->
-                        while (inputStream.read(buffer).also { bytesRead = it } != -1) {
+                        while (true) {
+                            // Interruptible read: cancelling the job interrupts
+                            // the socket read instead of waiting for data.
+                            val read = runInterruptible { inputStream.read(buffer) }
+                            if (read == -1) break
+                            bytesRead = read
                             if (!coroutineContext.isActive) {
-                                withContext(NonCancellable) {
-                                    inputStream.close()
-                                    repository.deleteDownload(track.id)
-                                }
-                                return
+                                throw CancellationException("Download cancelled")
                             }
 
                             outputStream.write(buffer, 0, bytesRead)
@@ -555,16 +572,25 @@ class WearsicDownloadManager(
                 }
 
                 // Full file written
+                coroutineContext.ensureActive()
                 return
+            } catch (e: CancellationException) {
+                response?.close()
+                throw e
             } catch (e: Exception) {
                 response?.close()
-                if (!coroutineContext.isActive) return
+                // An interrupted blocking read surfaces as IOException: check
+                // cancellation first so it is never retried or returned as a
+                // normal (successful) finish.
+                coroutineContext.ensureActive()
                 if (consecutiveFailures >= 3) throw e
                 consecutiveFailures++
                 delay(1000L * consecutiveFailures)
                 // Resume from the offset already written on the next attempt
             }
         }
+        // Only reachable when the loop exited because the job was cancelled.
+        coroutineContext.ensureActive()
     }
 
     /**
@@ -633,14 +659,14 @@ class WearsicDownloadManager(
 
     /**
      * Retries deferred deletions. Caller must hold [stateMutex]. The pending
-     * set lives in the DATABASE (`pendingDeletion` on COMPLETED AUTO rows), so
-     * a deferred request survives process death and this pass is safe to run
-     * any number of times. A flagged row is only deleted when it is STILL AUTO
-     * + COMPLETED, its file still exists, and it is neither protected,
-     * downloading, nor under a fresh MANUAL-promotion intent. Anything else
-     * resolves the flag without deleting:
-     *  - row promoted to MANUAL   -> flag cleared, deletion cancelled (manual
-     *    survives — deletion is never re-attempted against it),
+     * set lives in the DATABASE (`pendingDeletion` on COMPLETED rows), so a
+     * deferred request survives process death and this pass is safe to run
+     * any number of times. The flag carries its reason (`pendingDeletionUser`):
+     *  - AUTO-eviction cleanup (user flag FALSE): deleted only while the row is
+     *    STILL AUTO + COMPLETED. A row promoted to MANUAL since gets the flag
+     *    cleared instead — auto cleanup never deletes a manual file,
+     *  - user-requested delete (user flag TRUE): deleted regardless of
+     *    ownership once the file is released,
      *  - row gone / file missing  -> nothing left to delete,
      *  - row downloading again    -> flag kept until the download settles,
      *  - still protected/in use    -> flag kept, retried at the next release.
@@ -656,6 +682,11 @@ class WearsicDownloadManager(
             }
             if (activeJobs.containsKey(live.trackId)) continue
             if (isTrackProtected(live.trackId) || manualPromotionRequests.contains(live.trackId)) continue
+            if (!live.pendingDeletionUser && !live.autoCached) {
+                // AUTO-eviction intent on a row that is now MANUAL: cancel it.
+                repository.markDeletionPending(live.trackId, false)
+                continue
+            }
             val file = File(live.localFilePath)
             if (!file.isFile || file.length() <= 0L) {
                 // File already gone; drop the stale row too.
@@ -725,7 +756,8 @@ class WearsicDownloadManager(
                         row.downloadState == "COMPLETED" &&
                         (isTrackProtected(trackId) || manualPromotionRequests.contains(trackId))
                     if (inUse) {
-                        repository.markDeletionPending(trackId, true)
+                        // User-requested delete: applies to MANUAL rows too.
+                        repository.markDeletionPending(trackId, true, userRequested = true)
                     } else {
                         repository.deleteDownload(trackId)
                         manualPromotionRequests.remove(trackId)
@@ -753,7 +785,8 @@ class WearsicDownloadManager(
                     // row is deleted now, along with its .part leftovers.
                     for (entity in repository.getAllDownloadEntities()) {
                         if (isTrackProtected(entity.trackId) && entity.downloadState == "COMPLETED") {
-                            repository.markDeletionPending(entity.trackId, true)
+                            // User-requested clear: applies to MANUAL rows too.
+                            repository.markDeletionPending(entity.trackId, true, userRequested = true)
                         } else {
                             repository.deleteDownload(entity.trackId)
                         }

@@ -28,6 +28,7 @@ import java.util.concurrent.TimeUnit
 import java.util.concurrent.atomic.AtomicLong
 import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.CompletableDeferred
+import kotlinx.coroutines.async
 import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.CoroutineStart
 import kotlinx.coroutines.Job
@@ -41,6 +42,16 @@ import kotlinx.coroutines.withTimeoutOrNull
  * would freeze ALL server-side conversion.
  */
 private const val WRITE_IDLE_TIMEOUT_MS = 60_000L
+
+/**
+ * How long a healthy client may take to accept one 64 KiB chunk while the
+ * request still holds a global transcode slot. A write that takes longer
+ * releases the slot for the rest of the idle window (see writeBounded).
+ */
+private const val SLOT_HOLD_GRACE_MS = 500L
+
+private val CACHE_KEY_UNSAFE_RE = Regex("[^A-Za-z0-9_-]")
+private val RANGE_START_RE = Regex("bytes=(\\d+)-")
 
 /**
  * On-the-fly Opus/Vorbis -> AAC-LC converter for songs YouTube doesn't offer
@@ -334,7 +345,7 @@ class Transcoder(
 
     private fun cacheFileFor(cacheKey: String): File? {
         val dir = cacheDir ?: return null
-        val safe = cacheKey.replace(Regex("[^A-Za-z0-9_-]"), "_").take(64)
+        val safe = cacheKey.replace(CACHE_KEY_UNSAFE_RE, "_").take(64)
         if (safe.isBlank()) return null
         return File(dir, "$safe.aac")
     }
@@ -416,7 +427,16 @@ class Transcoder(
          * 0 = unknown (probe as before).
          */
         contentLength: Long = 0L,
+        /**
+         * SSRF allow-list: re-checked for the source URL and for every
+         * rotated URL inside fetchClosedChunks (defense in depth — the
+         * caller already filtered the initial target).
+         */
+        urlAllowed: (String) -> Boolean = { true },
     ): TranscodeResult {
+        if (!urlAllowed(sourceUrl)) {
+            return TranscodeResult.UpstreamError(0)
+        }
         if (!ensureAvailability()) {
             call.respond(
                 HttpStatusCode.ServiceUnavailable,
@@ -473,13 +493,47 @@ class Transcoder(
         var upstreamFailure: Int? = null
         var aborted = false
 
-        sharedSlots.withPermit {
+        // Validate the CDN URL with a 1-byte CLOSED probe BEFORE taking a
+        // global transcode permit: a slow/dead CDN round trip must not
+        // occupy one of the two ffmpeg slots.
+        val (probeStatus, probeTotal) = if (contentLength > 0) {
+            HttpStatusCode.PartialContent.value to contentLength
+        } else {
+            withContext(Dispatchers.IO) { client.probeUpstreamLength(sourceUrl, 0) }
+        }
+        if (probeStatus != HttpStatusCode.PartialContent.value || probeTotal == null) {
+            // Don't respond here — let AudioProxy retry with a fresh URL
+            // first (dead-URL self-heal). It sends the final 502 only if
+            // the retry also fails.
+            return TranscodeResult.UpstreamError(probeStatus)
+        }
+
+        // Permit bookkeeping is manual (not withPermit) so a stalled client
+        // write can release the global slot while it waits: see writeBounded.
+        var slotHeld = false
+        suspend fun acquireSlot() {
+            if (!slotHeld) {
+                sharedSlots.acquire()
+                slotHeld = true
+            }
+        }
+        fun releaseSlot() {
+            if (slotHeld) {
+                slotHeld = false
+                sharedSlots.release()
+            }
+        }
+        acquireSlot()
+        try {
             // Winner of the sliver race (see the pre-check above): only the
             // primary worker writes the cache file — a loser that slipped
             // through transcodes uncached rather than corrupting the part.
             var primaryWorker: InFlightTranscode? = null
             var cacheWriter: java.io.BufferedOutputStream? = null
             var cachePart: File? = null
+            // A failed cache write must never publish a truncated .aac as a
+            // complete song: writes are no longer swallowed by runCatching.
+            var cacheWriteFailed = false
             if (cacheFile != null && cacheKey != null) {
                 val mine = InFlightTranscode(
                     CompletableDeferred<Boolean>(),
@@ -511,27 +565,6 @@ class Transcoder(
                 val active = process
                 val stdin: OutputStream = active.outputStream
                 val stdout: InputStream = active.inputStream
-
-                // Validate the CDN URL with a 1-byte CLOSED probe before
-                // committing a response (open ranges 403 — see RangedUpstream),
-                // unless the resolved target already carries the total
-                // length (the common case — probing then just burns a CDN
-                // round trip on the tap path). The probe ALSO yields the
-                // source's total length: the feed is bounded at that byte,
-                // so any pre-EOF 416/connection-end is provably mid-song and
-                // never dressed up as a clean end.
-                val (probeStatus, probeTotal) = if (contentLength > 0) {
-                    HttpStatusCode.PartialContent.value to contentLength
-                } else {
-                    client.probeUpstreamLength(sourceUrl, 0)
-                }
-                if (probeStatus != HttpStatusCode.PartialContent.value || probeTotal == null) {
-                    // Don't respond here — let AudioProxy retry with a
-                    // fresh URL first (dead-URL self-heal). It sends the
-                    // final 502 only if the retry also fails.
-                    upstreamFailure = probeStatus
-                    return@withPermit
-                }
 
                 val status = if (startByte > 0) {
                     HttpStatusCode.PartialContent
@@ -581,6 +614,7 @@ class Transcoder(
                                         sourceUrl, 0, (probeTotal ?: 0L) - 1,
                                         refreshUrl = refreshUrl,
                                         maxRefreshes = 8,
+                                        urlAllowed = urlAllowed,
                                     ) { buf: ByteArray, n: Int ->
                                         stdin.write(buf, 0, n)
                                     }
@@ -607,7 +641,13 @@ class Transcoder(
                             // process are released.
                             var flushedFirstWrite = false
                             suspend fun writeBounded(data: ByteArray, off: Int = 0, len: Int = data.size) {
-                                val done = withTimeoutOrNull(WRITE_IDLE_TIMEOUT_MS) {
+                                // Run the write in its own job: while a healthy
+                                // client drains a 64 KiB chunk in milliseconds the
+                                // global slot stays held; a slow/stalled client
+                                // releases the slot after a short grace so two
+                                // stalled watches cannot freeze every transcode
+                                // for the whole 60s idle window.
+                                val writeJob = async {
                                     writeFully(data, off, off + len)
                                     // First frame out immediately (same rule
                                     // as the passthrough paths): ffmpeg's
@@ -618,8 +658,34 @@ class Transcoder(
                                         flush()
                                     }
                                 }
-                                if (done == null) {
-                                    throw java.io.IOException("Client stalled while receiving transcoded audio")
+                                val quick = withTimeoutOrNull(SLOT_HOLD_GRACE_MS) {
+                                    writeJob.await()
+                                    true
+                                } ?: false
+                                if (!quick) {
+                                    // Slow or stalled client: hand the slot to
+                                    // other transcode requests while we wait.
+                                    releaseSlot()
+                                    val done = withTimeoutOrNull(WRITE_IDLE_TIMEOUT_MS - SLOT_HOLD_GRACE_MS) {
+                                        writeJob.await()
+                                        true
+                                    } ?: false
+                                    if (!done) {
+                                        writeJob.cancel()
+                                        throw java.io.IOException("Client stalled while receiving transcoded audio")
+                                    }
+                                    acquireSlot()
+                                }
+                            }
+
+                            fun writeCache(n: Int) {
+                                val writer = cacheWriter ?: return
+                                if (cacheWriteFailed) return
+                                try {
+                                    writer.write(buf, 0, n)
+                                } catch (e: Exception) {
+                                    cacheWriteFailed = true
+                                    logger.warn("Transcode cache write failed: {}", e.message)
                                 }
                             }
 
@@ -627,7 +693,7 @@ class Transcoder(
                             while (skipped < startByte) {
                                 val n = withContext(Dispatchers.IO) { stdout.read(buf) }
                                 if (n < 0) break
-                                runCatching { cacheWriter?.write(buf, 0, n) }
+                                writeCache(n)
                                 skipped += n
                                 if (skipped > startByte) {
                                     // Chunk straddles the offset: keep the tail.
@@ -641,7 +707,7 @@ class Transcoder(
                             while (true) {
                                 val n = withContext(Dispatchers.IO) { stdout.read(buf) }
                                 if (n < 0) break
-                                runCatching { cacheWriter?.write(buf, 0, n) }
+                                writeCache(n)
                                 writeBounded(buf, 0, n)
                             }
                             pump.join()
@@ -680,11 +746,13 @@ class Transcoder(
                 // clean upstream EOF + no abort + no upstream failure.
                 // Anything else leaves a partial file that must never pass
                 // as a full song.
-                runCatching { cacheWriter?.close() }
+                val cacheCloseOk = runCatching { cacheWriter?.close() }.isSuccess
+                if (cacheWriter == null) cacheWriteFailed = true
                 if (primaryWorker != null && cacheFile != null && cachePart != null) {
                     var ok = false
                     try {
                         if (!aborted && upstreamFailure == null && upstreamDone.get() &&
+                            !cacheWriteFailed && cacheCloseOk &&
                             cachePart.isFile && cachePart.length() > 0
                         ) {
                             Files.move(
@@ -703,6 +771,8 @@ class Transcoder(
                     ongoingTranscodes.remove(cacheKey, primaryWorker)
                 }
             }
+        } finally {
+            releaseSlot()
         }
 
         return when {
@@ -719,7 +789,7 @@ class Transcoder(
          *  answer and keeps the response byte-consistent. */
     private fun parseRangeStart(rangeHeader: String?): Long {
         if (rangeHeader.isNullOrBlank()) return 0L
-        val m = Regex("bytes=(\\d+)-").find(rangeHeader) ?: return 0L
+        val m = RANGE_START_RE.find(rangeHeader) ?: return 0L
         return m.groupValues[1].toLongOrNull() ?: 0L
     }
 }

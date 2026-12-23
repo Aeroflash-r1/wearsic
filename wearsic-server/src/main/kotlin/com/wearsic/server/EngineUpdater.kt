@@ -463,7 +463,12 @@ class EngineUpdater(
             while (true) {
                 val n = channel.readAvailable(buffer, 0, buffer.size)
                 if (n == -1) break
-                if (n > 0) out.write(buffer, 0, n)
+                if (n > 0) {
+                    // An Ed25519 signature is exactly 64 bytes: never buffer an
+                    // unbounded response just to reject it afterwards.
+                    if (out.size() + n > 64) error("signature asset is larger than 64 bytes")
+                    out.write(buffer, 0, n)
+                }
             }
             out.toByteArray()
         }

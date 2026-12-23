@@ -58,6 +58,7 @@ internal data class SavedQueue(
     val tracks: List<Track>,
     val index: Int,
     val positionMs: Long,
+    val isPlaying: Boolean = false,
 )
 
 /**
@@ -71,13 +72,14 @@ internal class PlaybackQueueStore(private val prefs: SharedPreferences) {
 
     private val json = Json { ignoreUnknownKeys = true }
 
-    fun save(tracks: List<Track>, index: Int, positionMs: Long) {
+    fun save(tracks: List<Track>, index: Int, positionMs: Long, isPlaying: Boolean = false) {
         try {
             val saved = tracks.map(SavedTrack::from)
             prefs.edit()
                 .putString(KEY_QUEUE, json.encodeToString(saved))
                 .putInt(KEY_INDEX, index)
                 .putLong(KEY_POSITION_MS, positionMs)
+                .putBoolean(KEY_IS_PLAYING, isPlaying)
                 .apply()
         } catch (_: Exception) {
             // Best-effort: a failed snapshot just means cold restore skips.
@@ -92,6 +94,7 @@ internal class PlaybackQueueStore(private val prefs: SharedPreferences) {
             tracks = tracks,
             index = prefs.getInt(KEY_INDEX, 0),
             positionMs = prefs.getLong(KEY_POSITION_MS, 0L),
+            isPlaying = prefs.getBoolean(KEY_IS_PLAYING, false),
         )
     }
 
@@ -128,5 +131,6 @@ internal class PlaybackQueueStore(private val prefs: SharedPreferences) {
         const val KEY_QUEUE = "queue"
         const val KEY_INDEX = "index"
         const val KEY_POSITION_MS = "positionMs"
+        const val KEY_IS_PLAYING = "isPlaying"
     }
 }

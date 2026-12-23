@@ -116,16 +116,20 @@ internal class UpstreamTruncatedException(
     val atByte: Long,
     cause: Throwable? = null,
 ) : java.io.IOException("upstream truncated un-recoverably at byte $atByte", cause)
+private val RANGE_HEADER_RE = Regex("bytes=(\\d+)-(\\d*)")
+private val SUFFIX_RANGE_RE = Regex("bytes=-(\\d+)")
+private val CONTENT_RANGE_TOTAL_RE = Regex("/(\\d+)\\s*$")
+
 internal fun parseRangeHeader(header: String?, availableTotal: Long? = null): Pair<Long, Long?> {
     if (header.isNullOrBlank()) return 0L to null
     val trimmed = header.trim()
-    val m = Regex("bytes=(\\d+)-(\\d*)").find(trimmed)
+    val m = RANGE_HEADER_RE.find(trimmed)
     if (m == null) {
         // RFC 7233 suffix form: "bytes=-N" = the LAST N bytes. Resolvable
         // only with a known total; callers without one keep the historical
         // (0, null) whole-file behavior until they re-parse with a total
         // (AudioProxy does exactly that after the length probe).
-        Regex("bytes=-(\\d+)").find(trimmed)?.let { suffix ->
+        SUFFIX_RANGE_RE.find(trimmed)?.let { suffix ->
             val n = suffix.groupValues[1].toLongOrNull() ?: return 0L to null
             val total = availableTotal
             if (total == null || total <= 0L || n <= 0L) return 0L to null
@@ -164,7 +168,7 @@ internal suspend fun ByteWriteChannel.abortOnFailure(block: suspend ByteWriteCha
 /** `"bytes 0-0/3449447"` → 3449447. Null when absent/unparseable. */
 internal fun parseContentRangeTotal(contentRange: String?): Long? {
     if (contentRange.isNullOrBlank()) return null
-    return Regex("/(\\d+)\\s*$").find(contentRange)?.groupValues?.get(1)?.toLongOrNull()
+    return CONTENT_RANGE_TOTAL_RE.find(contentRange)?.groupValues?.get(1)?.toLongOrNull()
 }
 
 /**

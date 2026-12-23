@@ -37,6 +37,16 @@ class RateLimiter(
 
         // computeIfAbsent keeps bucket creation atomic under contention.
         val bucket = buckets.computeIfAbsent(key) { Bucket(nowNanos, nowNanos, capacity) }
+        // Hard cap enforced on EVERY acquire, not only inside the once-per-
+        // idle-window sweep: a flood of distinct keys between sweeps could
+        // grow the map without bound. Never evict the bucket just acquired.
+        if (buckets.size > maxTrackedKeys) {
+            buckets.entries
+                .filter { it.key != key }
+                .sortedBy { it.value.lastRefillNanos }
+                .take(buckets.size - maxTrackedKeys)
+                .forEach { buckets.remove(it.key, it.value) }
+        }
 
         synchronized(bucket) {
             val elapsed = (nowNanos - bucket.lastRefillNanos).coerceAtLeast(0)

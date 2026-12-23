@@ -4,6 +4,7 @@ import io.ktor.client.HttpClient
 import io.ktor.client.plugins.HttpResponseRedirectEvent
 import io.ktor.client.request.header
 import io.ktor.client.request.prepareGet
+import io.ktor.client.statement.HttpResponse
 import io.ktor.client.statement.bodyAsChannel
 import io.ktor.http.HttpHeaders
 import io.ktor.http.HttpStatusCode
@@ -373,7 +374,7 @@ class AudioProxy(
                     ?.url
                     ?.takeIf { upstreamGuard.isAllowed(it) }
             }
-            when (val result = transcoder.handle(call, target.url, rangeHeader, refreshForTranscode, videoId, target.contentLength)) {
+            when (val result = transcoder.handle(call, target.url, rangeHeader, refreshForTranscode, videoId, target.contentLength, urlAllowed = { upstreamGuard.isAllowed(it) })) {
                 is Transcoder.TranscodeResult.Streamed,
                 is Transcoder.TranscodeResult.Unavailable,
                 is Transcoder.TranscodeResult.Aborted,
@@ -389,9 +390,10 @@ class AudioProxy(
                     // Dead URL on the transcode path: same self-heal as the
                     // passthrough path — one fresh re-resolve, then stream it.
                     val fresh = (extractor as? YoutubeGateway)?.invalidateStreamTarget(videoId, target.itag, target.mimeType)
+                        ?.takeIf { upstreamGuard.isAllowed(it.url) }
                     if (fresh != null) {
                         logger.info("Self-healed stale transcode URL for {}", videoId)
-                        when (val retry = transcoder.handle(call, fresh.url, rangeHeader, refreshForTranscode, null, fresh.contentLength)) {
+                        when (val retry = transcoder.handle(call, fresh.url, rangeHeader, refreshForTranscode, null, fresh.contentLength, urlAllowed = { upstreamGuard.isAllowed(it) })) {
                             is Transcoder.TranscodeResult.UpstreamError -> call.respond(
                                 HttpStatusCode.BadGateway,
                                 ErrorResponse(upstreamUnavailableText(retry.status))
@@ -478,7 +480,7 @@ class AudioProxy(
                     ?.url
                     ?.takeIf { upstreamGuard.isAllowed(it) }
             }
-            return when (val r = transcoder.handle(call, fresh.url, rangeHeader, refreshForTranscode, videoId, fresh.contentLength)) {
+            return when (val r = transcoder.handle(call, fresh.url, rangeHeader, refreshForTranscode, videoId, fresh.contentLength, urlAllowed = { upstreamGuard.isAllowed(it) })) {
                 is Transcoder.TranscodeResult.Streamed -> ProxyOutcome.Streamed
                 is Transcoder.TranscodeResult.Aborted -> ProxyOutcome.Aborted
                 is Transcoder.TranscodeResult.Unavailable -> ProxyOutcome.Streamed // 503 already sent
@@ -550,17 +552,8 @@ class AudioProxy(
                 )
                 return ProxyOutcome.Aborted // responded; nothing more to do
             }
-            // RFC 7233: a plain GET (no Range header) must be answered 200
-            // with the full representation; only a Range request earns a 206
-            // + Content-Range. (Previously every response was a 206 with a
-            // bytes-0 Content-Range even unsolicited.)
-            if (hasRangeHeader) {
-                call.response.header(HttpHeaders.ContentRange, "bytes $start-$lastByte/$total")
-            }
-            call.response.header(HttpHeaders.AcceptRanges, "bytes")
-
             // The client's declared window. The open pump is clamped to it
-            // (see tryOpenStream): a seek or probe range pulls exactly the
+            // (see pumpUpstream): a seek or probe range pulls exactly the
             // requested bytes instead of relaying the whole song, then the
             // response ends normally. The closed-range chunk fallback below
             // is inherently bounded by lastByte.
@@ -575,92 +568,163 @@ class AudioProxy(
                 }
             }
 
-            call.respondBytesWriter(
-                contentType = io.ktor.http.ContentType.parse(target.mimeType),
-                status = if (hasRangeHeader) HttpStatusCode.PartialContent else HttpStatusCode.OK,
-                // Content-Length is NOT optional here: without it Ktor falls
-                // back to chunked transfer, ExoPlayer sees an unknown-length
-                // progressive stream and marks it UNSEEKABLE — every seek
-                // (lyrics tap-to-seek, ring scrub, progress bar) silently
-                // no-ops on the watch. The window is known exactly.
-                contentLength = expectedRemaining,
-            ) {
-                // Every failure in here tears the connection down (see
-                // [abortOnFailure]): an abandoned writer would leave the
-                // socket open and the watch would sit out its read timeout.
-                abortOnFailure {
-                    // Prefer ONE open-ended stream (the old behavior): a single
-                    // request means a single throttle decision and zero chunk
-                    // seams. Only when the network refuses it do we fall back
-                    // to stitched closed-range chunks — resuming EXACTLY at the
-                    // last byte already written, never replaying a prefix into
-                    // a live response (a replay would corrupt the byte window
-                    // the watch already accepted and stall/blur the stream).
-                    val openStarted = System.currentTimeMillis()
-                    val (openDone, openWritten) = if (OpenRangeCapability.isRefused(target.url)) {
-                        // Learned: this CDN host refuses open-ended ranges, so
-                        // the request would only burn a round trip before the
-                        // closed-chunk fallback did the real work.
-                        false to 0L
-                    } else {
-                        tryOpenStream(target.url, start, budgetBytes = expectedRemaining, onBytes = countWrite)
-                    }
-                    openMs = System.currentTimeMillis() - openStarted
-                    if (!openDone && openWritten == 0L) LatencyMetrics.record("stream.openRefused", openMs)
-                    // `openDone` alone is NOT enough: the CDN can END the open
-                    // stream at its per-URL transfer budget (~1 MB, measured)
-                    // with a graceful EOF — ending the response there would tell
-                    // the watch the song finished at that byte (the reported
-                    // "stalls at 1:04"). Anything short of the probed length
-                    // continues through rotating closed-range chunks instead.
-                    if (!openDone || openWritten < expectedRemaining) {
-                        var flushedFirstChunk = false
-                        val outcome = client.fetchClosedChunks(
-                            target.url, start + openWritten, lastByte, blockBytes = chunkBytes,
-                            maxRefreshes = 8,
-                            // Rotation must not bypass the SSRF guard the
-                            // initial target passed (defense in depth: the
-                            // refresh lambda already filters, this re-checks
-                            // inside the stream loop for every future caller).
-                            urlAllowed = { upstreamGuard.isAllowed(it) },
-                            emit = { buf, n ->
-                                writeFully(buf, 0, n)
-                                countWrite(n)
-                                // Push the first audio frame to the watch
-                                // immediately: without a flush Ktor CIO can
-                                // hold it in its buffer while the pump keeps
-                                // filling (baseline: first byte 491ms,
-                                // "flushed": false, 4088 bytes buffered).
-                                if (!flushedFirstChunk) {
-                                    flushedFirstChunk = true
-                                    flush()
-                                }
-                            },
-                            refreshUrl = {
-                                // Mid-stream rotation: same-encoding tickets only
-                                // (byte offsets encode a timeline). When the pool
-                                // is dry the video gets wall-marked and the next
-                                // request resolves via n-fixed extractor URLs.
-                                (extractor as? YoutubeGateway)
-                                    ?.invalidateStreamTarget(videoId, target.itag, target.mimeType, requireCompatible = true)
-                                    ?.url
-                                    ?.takeIf { upstreamGuard.isAllowed(it) }
-                            },
-                        )
-                        if (outcome is ChunkedUpstream.Refused) {
-                            // No rotation left mid-stream: ABORT (never a clean
-                            // end) so ExoPlayer retries the remaining range.
-                            throw UpstreamTruncatedException(start + openWritten)
+            // Nothing is sent to the watch until an upstream request has
+            // proved the URL alive. The open-ended attempt runs first (one
+            // request for the whole remainder); if the host refuses it, a
+            // closed-range probe validates the URL BEFORE the response is
+            // committed, so a dead lean-target URL still reaches handle()'s
+            // self-heal retry instead of ending as an aborted response.
+            var committed = false
+
+            suspend fun commitAndStream(initialUpstream: HttpResponse?): ProxyOutcome {
+                committed = true
+                // RFC 7233: a plain GET (no Range header) must be answered 200
+                // with the full representation; only a Range request earns a
+                // 206 + Content-Range.
+                if (hasRangeHeader) {
+                    call.response.header(HttpHeaders.ContentRange, "bytes $start-$lastByte/$total")
+                }
+                call.response.header(HttpHeaders.AcceptRanges, "bytes")
+                call.respondBytesWriter(
+                    contentType = io.ktor.http.ContentType.parse(target.mimeType),
+                    status = if (hasRangeHeader) HttpStatusCode.PartialContent else HttpStatusCode.OK,
+                    // Content-Length is NOT optional here: without it Ktor falls
+                    // back to chunked transfer, ExoPlayer sees an unknown-length
+                    // progressive stream and marks it UNSEEKABLE — every seek
+                    // (lyrics tap-to-seek, ring scrub, progress bar) silently
+                    // no-ops on the watch. The window is known exactly.
+                    contentLength = expectedRemaining,
+                ) {
+                    // Every failure in here tears the connection down (see
+                    // [abortOnFailure]): an abandoned writer would leave the
+                    // socket open and the watch would sit out its read timeout.
+                    abortOnFailure {
+                        var openWritten = 0L
+                        var openDone = false
+                        if (initialUpstream != null) {
+                            val (done, w) = pumpUpstream(
+                                initialUpstream.bodyAsChannel(),
+                                budgetBytes = expectedRemaining,
+                                onBytes = countWrite,
+                            )
+                            openDone = done
+                            openWritten = w
+                        }
+                        // `openDone` alone is NOT enough: the CDN can END the open
+                        // stream at its per-URL transfer budget (~1 MB, measured)
+                        // with a graceful EOF — ending the response there would tell
+                        // the watch the song finished at that byte (the reported
+                        // "stalls at 1:04"). Anything short of the probed length
+                        // continues through rotating closed-range chunks instead.
+                        if (!openDone || openWritten < expectedRemaining) {
+                            var flushedFirstChunk = false
+                            val chunkOutcome = client.fetchClosedChunks(
+                                target.url, start + openWritten, lastByte, blockBytes = chunkBytes,
+                                maxRefreshes = 8,
+                                // Rotation must not bypass the SSRF guard the
+                                // initial target passed (defense in depth: the
+                                // refresh lambda already filters, this re-checks
+                                // inside the stream loop for every future caller).
+                                urlAllowed = { upstreamGuard.isAllowed(it) },
+                                emit = { buf, n ->
+                                    writeFully(buf, 0, n)
+                                    countWrite(n)
+                                    // Push the first audio frame to the watch
+                                    // immediately: without a flush Ktor CIO can
+                                    // hold it in its buffer while the pump keeps
+                                    // filling (baseline: first byte 491ms,
+                                    // "flushed": false, 4088 bytes buffered).
+                                    if (!flushedFirstChunk) {
+                                        flushedFirstChunk = true
+                                        flush()
+                                    }
+                                },
+                                refreshUrl = {
+                                    // Mid-stream rotation: same-encoding tickets only
+                                    // (byte offsets encode a timeline). When the pool
+                                    // is dry the video gets wall-marked and the next
+                                    // request resolves via n-fixed extractor URLs.
+                                    (extractor as? YoutubeGateway)
+                                        ?.invalidateStreamTarget(videoId, target.itag, target.mimeType, requireCompatible = true)
+                                        ?.url
+                                        ?.takeIf { upstreamGuard.isAllowed(it) }
+                                },
+                            )
+                            if (chunkOutcome is ChunkedUpstream.Refused) {
+                                // No rotation left mid-stream: ABORT (never a clean
+                                // end) so ExoPlayer retries the remaining range.
+                                throw UpstreamTruncatedException(start + openWritten)
+                            }
                         }
                     }
                 }
+                logger.info(
+                    "Stream {} done: rng={} resolve={}ms upstream={}ms firstByte={}ms bytes={} total={}ms",
+                    videoId, rangeHeader ?: "full", resolveMs, openMs, maxOf(firstByteMs, 0L),
+                    written, System.currentTimeMillis() - startedAt,
+                )
+                return ProxyOutcome.Streamed
             }
-            logger.info(
-                "Stream {} done: rng={} resolve={}ms upstream={}ms firstByte={}ms bytes={} total={}ms",
-                videoId, rangeHeader ?: "full", resolveMs, openMs, maxOf(firstByteMs, 0L),
-                written, System.currentTimeMillis() - startedAt,
-            )
-            ProxyOutcome.Streamed
+
+            var outcome: ProxyOutcome? = null
+            if (!OpenRangeCapability.isRefused(target.url)) {
+                // Prefer ONE open-ended stream (the old behavior): a single
+                // request means a single throttle decision and zero chunk
+                // seams.
+                val openStarted = System.currentTimeMillis()
+                try {
+                    client.prepareGet(target.url) {
+                        header(HttpHeaders.Range, "bytes=$start-")
+                        // Timeout policy is CLIENT-level on Application.streamClient
+                        // (per-request `timeout {}` demands the plugin; test clients
+                        // run bare). See AudioProxy doc header.
+                    }.execute { upstream ->
+                        openMs = System.currentTimeMillis() - openStarted
+                        // `start > 0` bytes mean the response body MUST begin at
+                        // that byte. A 200 answer starts at byte 0 (range ignored):
+                        // accepting it here would inject the song's opening bytes
+                        // into the declared window — byte corruption. Closed chunks
+                        // (which re-send the exact range) are the safe fallback.
+                        val accepted = upstream.status == HttpStatusCode.PartialContent ||
+                            (start == 0L && upstream.status == HttpStatusCode.OK)
+                        if (accepted) {
+                            outcome = commitAndStream(upstream)
+                        } else {
+                            LatencyMetrics.record("stream.openRefused", openMs)
+                        }
+                    }
+                } catch (e: Exception) {
+                    if (e is CancellationException) throw e
+                    // A failure AFTER the response committed is a mid-stream
+                    // abort, not an open refusal: let the outer handler map it.
+                    if (committed) throw e
+                    // Connect/IO failure before any response: let the
+                    // closed-range probe below classify the URL instead of
+                    // aborting an uncommitted call.
+                    openMs = System.currentTimeMillis() - openStarted
+                    logger.info("Upstream open failed for {}: {} (checking closed ranges)", videoId, e.message)
+                }
+                outcome?.let { return it }
+            }
+
+            // Open-ended streaming was refused (or learned refused earlier).
+            // A 403 here is AMBIGUOUS: throttled networks answer open ranges
+            // with 403 while closed ranges work, and a dead URL answers 403
+            // too. Lean targets skipped the up-front probe, so validate with
+            // a 1-byte CLOSED probe now — still before anything is committed.
+            if (target.contentLength > 0L) {
+                val (aliveStatus, _) = client.probeUpstreamLength(target.url, start)
+                if (aliveStatus != HttpStatusCode.PartialContent.value) {
+                    return ProxyOutcome.UpstreamError(aliveStatus)
+                }
+            }
+            if (!OpenRangeCapability.isRefused(target.url)) {
+                // Remember the refusal for this host: the NEXT request can
+                // skip this doomed round trip entirely.
+                OpenRangeCapability.markRefused(target.url)
+            }
+            outcome = commitAndStream(null)
+            return outcome
         } catch (e: Exception) {
             // Client disconnected/skipped mid-stream, or upstream failed —
             // not worth a scary 500, this happens routinely on track skips.
@@ -677,9 +741,9 @@ class AudioProxy(
     }
 
     /**
-     * Single open-ended upstream fetch (`bytes=start-`, the pre-chunking
-     * behavior). Returns (completed, bytesWritten):
-     *   completed  — true when the WHOLE remainder streamed cleanly to EOF.
+     * Pumps an already-open upstream body (`bytes=start-`, the pre-chunking
+     * behavior) into the watch response. Returns (cleanEof, bytesWritten):
+     *   cleanEof — true when the upstream body ended cleanly (EOF).
      *   bytesWritten — bytes actually flushed to the watch; an upstream
      *     connection can die mid-song, and the caller must resume the
      *     fallback at exactly that byte (a restart from `start` would
@@ -695,69 +759,42 @@ class AudioProxy(
      * write-clamp aborted mid-pump and left sockets hanging; ending cleanly
      * at the window boundary has no such issue.)
      */
-    private suspend fun io.ktor.utils.io.ByteWriteChannel.tryOpenStream(
-        url: String,
-        start: Long,
+    private suspend fun io.ktor.utils.io.ByteWriteChannel.pumpUpstream(
+        channel: io.ktor.utils.io.ByteReadChannel,
         budgetBytes: Long? = null,
         onBytes: (Int) -> Unit = {},
     ): Pair<Boolean, Long> {
-        if (!upstreamGuard.isAllowed(url)) return false to 0L
         var written = 0L
-        val requestStartNs = System.nanoTime()
-        val upstreamStartNs = requestStartNs
-        return try {
-            var ok = false
-            client.prepareGet(url) {
-                header(HttpHeaders.Range, "bytes=$start-")
-                // Timeout policy is CLIENT-level on Application.streamClient
-                // (per-request `timeout {}` demands the plugin; test clients
-                // run bare). See AudioProxy doc header.
-            }.execute { upstream ->
-                // `start > 0` bytes mean the response body MUST begin at
-                // that byte. A 200 answer starts at byte 0 (range ignored):
-                // accepting it here would inject the song's opening bytes
-                // into the declared window — byte corruption. Closed chunks
-                // (which re-send the exact range) are the safe fallback.
-                if (upstream.status != HttpStatusCode.PartialContent &&
-                    (start > 0 || upstream.status != HttpStatusCode.OK)
-                ) {
-                    // Remember the refusal for this host: the NEXT request can
-                    // skip this doomed round trip entirely.
-                    OpenRangeCapability.markRefused(url)
-                    return@execute
+        val buf = ByteArray(chunkBytes)
+        var flushedFirst = false
+        try {
+            while (true) {
+                val n = channel.readAvailable(buf)
+                if (n < 0) break
+                if (n == 0) {
+                    channel.awaitContent()
+                    continue
                 }
-                val channel = upstream.bodyAsChannel()
-                val buf = ByteArray(chunkBytes)
-                var flushedFirst = false
-                while (true) {
-                    val n = channel.readAvailable(buf)
-                    if (n < 0) break
-                    if (n == 0) {
-                        channel.awaitContent()
-                        continue
-                    }
-                    val remaining = budgetBytes?.minus(written) ?: Long.MAX_VALUE
-                    if (remaining <= 0L) break
-                    val take = minOf(n.toLong(), remaining).toInt()
-                    writeFully(buf, 0, take)
-                    written += take
-                    onBytes(take)
-                    // First frame out NOW (see the chunked path): ExoPlayer
-                    // starts buffering/decoding while the rest streams.
-                    if (!flushedFirst) {
-                        flushedFirst = true
-                        flush()
-                    }
-                    if (take < n) break // window satisfied; drop the rest of this chunk
+                val remaining = budgetBytes?.minus(written) ?: Long.MAX_VALUE
+                if (remaining <= 0L) break
+                val take = minOf(n.toLong(), remaining).toInt()
+                writeFully(buf, 0, take)
+                written += take
+                onBytes(take)
+                // First frame out NOW (see the chunked path): ExoPlayer
+                // starts buffering/decoding while the rest streams.
+                if (!flushedFirst) {
+                    flushedFirst = true
+                    flush()
                 }
-                ok = true
+                if (take < n) break // window satisfied; drop the rest of this chunk
             }
-            ok to written
+            return true to written
         } catch (e: Exception) {
             // Caller gone (cancellation) must propagate as Aborted, not
             // silently fall back to chunks on a dead call.
             if (e is CancellationException) throw e
-            false to written
+            return false to written
         }
     }
 }

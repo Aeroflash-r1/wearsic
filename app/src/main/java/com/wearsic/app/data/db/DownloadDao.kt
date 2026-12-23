@@ -59,9 +59,9 @@ interface DownloadDao {
     @Query("SELECT * FROM downloads WHERE pendingDeletion = 1 AND downloadState = 'COMPLETED'")
     suspend fun getPendingDeletionDownloads(): List<WearsicDownloadEntity>
 
-    /** Records or clears the deferred-deletion intent for a row. */
-    @Query("UPDATE downloads SET pendingDeletion = :pending WHERE trackId = :trackId")
-    suspend fun markDeletionPending(trackId: String, pending: Boolean)
+    /** Records or clears the deferred-deletion intent (and its reason) for a row. */
+    @Query("UPDATE downloads SET pendingDeletion = :pending, pendingDeletionUser = :userRequested WHERE trackId = :trackId")
+    suspend fun markDeletionPending(trackId: String, pending: Boolean, userRequested: Boolean)
 
     @Query("DELETE FROM downloads WHERE trackId = :trackId")
     suspend fun deleteById(trackId: String)

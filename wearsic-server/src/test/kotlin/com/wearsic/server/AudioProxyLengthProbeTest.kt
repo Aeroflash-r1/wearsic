@@ -14,11 +14,8 @@ import io.ktor.server.response.header
 import io.ktor.server.response.respondBytesWriter
 import io.ktor.server.routing.get
 import io.ktor.server.routing.routing
-import io.ktor.server.testing.ApplicationTestBuilder
-import io.ktor.server.testing.testApplication
 import io.ktor.utils.io.readAvailable
 import io.ktor.utils.io.writeFully
-import kotlinx.coroutines.runBlocking
 import java.nio.file.Files
 import java.util.concurrent.atomic.AtomicInteger
 import kotlin.test.Test
@@ -37,6 +34,13 @@ import kotlin.test.assertTrue
  * This test counts real requests at the origin over the real CIO stack and
  * asserts 1 request with a known length vs 2 without one, then verifies the
  * body is byte-exact in both cases.
+ *
+ * Real loopback sockets on BOTH hops (not `testApplication`): Ktor 3's test
+ * engine defers the `respondBytesWriter` body until the response is read,
+ * which is not how the CIO server runs — the proxy now opens the upstream
+ * stream BEFORE committing the response, so the harness must drive the real
+ * streaming pipeline (same reason TranscoderTest and AudioProxyThroughputTest
+ * use real sockets).
  */
 class AudioProxyLengthProbeTest {
 
@@ -78,8 +82,8 @@ class AudioProxyLengthProbeTest {
     private fun streamOnce(
         origin: String,
         targetLength: Long,
-        block: suspend ApplicationTestBuilder.() -> Unit,
-    ) = testApplication {
+        block: suspend (base: String) -> Unit,
+    ) {
         val gateway = FakeYoutubeMetadataClient().apply {
             streamTargets["vid"] = StreamTarget(
                 url = "$origin/audio",
@@ -98,30 +102,42 @@ class AudioProxyLengthProbeTest {
             },
             youtube = gateway,
         )
-        application {
+        val port = freeLoopbackPort()
+        val server = embeddedServer(ServerCIO, port = port, host = "127.0.0.1") {
             module(gateway, Database(dbFile.absolutePath), audioProxy, null, orchestrator, transcoder)
+        }.start(wait = false)
+    awaitLoopbackPort(port)
+        try {
+            kotlinx.coroutines.runBlocking { block("http://127.0.0.1:$port") }
+        } finally {
+            server.stop(200, 1_000)
+            client.close()
         }
-        block()
     }
 
-    /** Drains the whole response through the test client; returns the bytes. */
-    private suspend fun ApplicationTestBuilder.drainStream(): ByteArray {
-        val channel = client.get("/api/stream/vid").bodyAsChannel()
-        val out = java.io.ByteArrayOutputStream()
-        val buf = ByteArray(32 * 1024)
-        while (true) {
-            val n = channel.readAvailable(buf)
-            if (n < 0) break
-            if (n == 0) channel.awaitContent() else out.write(buf, 0, n)
+    /** Drains the whole response through the real client; returns the bytes. */
+    private suspend fun drainStream(base: String): ByteArray {
+        val client = HttpClient(CIO)
+        try {
+            val channel = client.get("$base/api/stream/vid").bodyAsChannel()
+            val out = java.io.ByteArrayOutputStream()
+            val buf = ByteArray(32 * 1024)
+            while (true) {
+                val n = channel.readAvailable(buf)
+                if (n < 0) break
+                if (n == 0) channel.awaitContent() else out.write(buf, 0, n)
+            }
+            return out.toByteArray()
+        } finally {
+            client.close()
         }
-        return out.toByteArray()
     }
 
     @Test
     fun `a known content length skips the probe`() {
         withOrigin { origin, requests ->
-            streamOnce(origin, payload.size.toLong()) {
-                val received = drainStream()
+            streamOnce(origin, payload.size.toLong()) { base ->
+                val received = drainStream(base)
                 assertEquals(payload.size, received.size, "proxy truncated the stream")
                 assertTrue(payload.contentEquals(received), "proxy corrupted the stream")
                 assertEquals(
@@ -135,8 +151,8 @@ class AudioProxyLengthProbeTest {
     @Test
     fun `an unknown content length still pays the probe`() {
         withOrigin { origin, requests ->
-            streamOnce(origin, 0L) {
-                val received = drainStream()
+            streamOnce(origin, 0L) { base ->
+                val received = drainStream(base)
                 assertEquals(payload.size, received.size, "proxy truncated the stream")
                 assertTrue(payload.contentEquals(received), "proxy corrupted the stream")
                 assertTrue(

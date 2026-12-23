@@ -15,6 +15,8 @@ import com.wearsic.app.util.Validation
 import kotlinx.coroutines.flow.Flow
 import kotlinx.coroutines.flow.first
 import kotlinx.coroutines.flow.map
+import kotlinx.coroutines.sync.Mutex
+import kotlinx.coroutines.sync.withLock
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.withContext
 import androidx.datastore.preferences.core.emptyPreferences
@@ -457,27 +459,56 @@ class WearsicPreferencesRepository(private val context: Context) {
             }
         }
 
-    private suspend fun writeProfiles(profiles: List<ServerProfile>) {
+    /** Serializes every profile read-modify-write so two edits cannot drop one. */
+    private val profilesMutex = Mutex()
+
+    /**
+     * Atomic read-modify-write of the stored profiles under [profilesMutex].
+     *
+     * The previous code read the flow and then wrote a new list: two callers
+     * (pairing service + Settings) could interleave and lose a profile. It
+     * also treated a decode failure as an EMPTY list, so the next write wiped
+     * every saved profile. A corrupt/undecodable blob is now left untouched
+     * instead of being overwritten from an empty view.
+     *
+     * Returns false only when the stored blob could not be decoded (nothing
+     * was written).
+     */
+    private suspend fun updateProfiles(
+        transform: (List<ServerProfile>) -> List<ServerProfile>,
+    ): Boolean = profilesMutex.withLock {
+        var decodedOk = true
         editPreferences { preferences ->
-            if (profiles.isEmpty()) {
+            val raw = preferences[KEY_SERVER_PROFILES]
+            val current = if (raw.isNullOrBlank()) {
+                emptyList()
+            } else {
+                val json = SecretBox.decodeSecret(raw)
+                val decoded = runCatching { Json.decodeFromString<List<ServerProfile>>(json) }.getOrNull()
+                if (decoded == null) {
+                    decodedOk = false
+                    return@editPreferences
+                }
+                decoded
+            }
+            val next = transform(current)
+            if (next.isEmpty()) {
                 preferences.remove(KEY_SERVER_PROFILES)
             } else {
                 preferences[KEY_SERVER_PROFILES] =
-                    SecretBox.encodeSecret(Json.encodeToString(profiles))
+                    SecretBox.encodeSecret(Json.encodeToString(next))
             }
         }
+        decodedOk
     }
 
     /** Upserts a profile (same id replaces). */
     suspend fun saveProfile(profile: ServerProfile) {
-        val current = serverProfilesFlow.first()
-        val next = current.filterNot { it.id == profile.id } + profile
-        writeProfiles(next)
+        updateProfiles { current -> current.filterNot { it.id == profile.id } + profile }
     }
 
     suspend fun deleteProfile(id: String) {
-        val next = serverProfilesFlow.first().filterNot { it.id == id }
-        writeProfiles(next)
+        updateProfiles { current -> current.filterNot { it.id == id } }
     }
 
     fun newProfileId(): String = UUID.randomUUID().toString()

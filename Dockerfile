@@ -35,7 +35,8 @@ RUN chmod +x /usr/local/bin/docker-entrypoint
 ENV PORT=8080 \
     WEARSIC_DB_PATH=/data/wearsic.db \
     WEARSIC_STATE_DIR=/data/state \
-    WEARSIC_DIR=/opt/wearsic
+    WEARSIC_DIR=/opt/wearsic \
+    WEARSIC_AUTO_UPDATE=0
 
 VOLUME ["/data"]
 EXPOSE 8080

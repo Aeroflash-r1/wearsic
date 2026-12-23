@@ -8,6 +8,7 @@ import java.net.ConnectException
 import java.net.SocketException
 import java.util.concurrent.TimeUnit
 import okhttp3.Cache
+import okhttp3.HttpUrl
 import okhttp3.HttpUrl.Companion.toHttpUrlOrNull
 import okhttp3.Interceptor
 import okhttp3.OkHttpClient
@@ -83,7 +84,9 @@ object WearsicHttp {
         val base = serverBaseUrl
         if (base.isBlank()) return request
         val url = request.url
-        if (!url.encodedPath.contains("/api/stream/")) return request
+        // Prefix match on the path SEGMENT: a substring check also matched
+        // paths like /foo/api/stream/bar on other hosts.
+        if (!url.encodedPath.startsWith("/api/stream/")) return request
         val baseUrl = base.toHttpUrlOrNull() ?: return request
         if (url.scheme == baseUrl.scheme && url.host == baseUrl.host && url.port == baseUrl.port) {
             return request
@@ -112,7 +115,7 @@ object WearsicHttp {
     private const val MUTATION_FRESHNESS_WINDOW_MS = 6_000L
 
     @Volatile
-    private var mutationFreshUntilMs: Long = 0L
+    private var mutationFreshUntilNanos: Long = 0L
 
     /**
      * Called by the API client after any successful server-side mutation
@@ -122,7 +125,9 @@ object WearsicHttp {
      * the list the user just changed.
      */
     fun noteMutation() {
-        mutationFreshUntilMs = System.currentTimeMillis() + MUTATION_FRESHNESS_WINDOW_MS
+        // Monotonic clock: wall-clock jumps (NTP/manual time change) cannot
+        // stretch or cancel the freshness window.
+        mutationFreshUntilNanos = System.nanoTime() + MUTATION_FRESHNESS_WINDOW_MS * 1_000_000L
     }
 
     private val authInterceptor = Interceptor { chain ->
@@ -177,13 +182,18 @@ object WearsicHttp {
                 "Refusing cleartext http:// to ${url.host}: use https:// for non-local servers"
             )
         }
-        val originalHost = chain.call().request().url.host
+        val original = chain.call().request().url
+        // Full ORIGIN match (scheme + host + port), not host alone: the same
+        // host on another port/scheme is a different server and must not
+        // receive the key.
+        fun sameOrigin(o: HttpUrl): Boolean =
+            url.scheme == o.scheme && url.host == o.host && url.port == o.port
         // A stale-stream rewrite (above) already re-pointed hop 1 at the
-        // current server, whose host then differs from the call's original
-        // (stale) host — that hop IS the intended server and must keep the
-        // key. Only strip when leaving both the original and current host.
-        val currentServerHost = serverBaseUrl.toHttpUrlOrNull()?.host
-        val isIntendedServer = url.host == originalHost || url.host == currentServerHost
+        // current server, whose origin then differs from the call's original
+        // (stale) origin — that hop IS the intended server and must keep the
+        // key. Only strip when leaving both the original and current server.
+        val currentServer = serverBaseUrl.toHttpUrlOrNull()
+        val isIntendedServer = sameOrigin(original) || (currentServer != null && sameOrigin(currentServer))
         val guarded = if (!isIntendedServer && request.header("X-Wearsic-Key") != null) {
             request.newBuilder().removeHeader("X-Wearsic-Key").build()
         } else {
@@ -193,14 +203,24 @@ object WearsicHttp {
     }
 
     private val mutationFreshnessInterceptor = Interceptor { chain ->
-        val request = if (System.currentTimeMillis() < mutationFreshUntilMs) {
-            chain.request().newBuilder()
+        val request = chain.request()
+        val url = request.url
+        // Only the configured Wearsic server's API answers can be stale after
+        // a mutation. The old check stamped no-cache on EVERY request during
+        // the window (other hosts, artwork, streams).
+        val baseUrl = serverBaseUrl.toHttpUrlOrNull()
+        val isServer = baseUrl != null &&
+            url.scheme == baseUrl.scheme && url.host == baseUrl.host && url.port == baseUrl.port &&
+            !url.encodedPath.startsWith("/api/stream/")
+        val fresh = System.nanoTime() < mutationFreshUntilNanos
+        val outgoing = if (fresh && isServer) {
+            request.newBuilder()
                 .header("Cache-Control", "no-cache")
                 .build()
         } else {
-            chain.request()
+            request
         }
-        chain.proceed(request)
+        chain.proceed(outgoing)
     }
 
     /**
@@ -285,8 +305,16 @@ object WearsicHttp {
         // Both are capped so a pathological server cannot pin a call open
         // past the 45s callTimeout.
         val ms = (fixedDelayMs ?: RETRY_BASE_DELAY_MS * attempt).coerceIn(0L, 20_000L)
+        val deadlineNanos = System.nanoTime() + ms * 1_000_000L
         try {
-            Thread.sleep(ms)
+            // Wait in short slices and re-check cancellation: one Thread.sleep
+            // for up to 20s ignored a cancelled call for the whole window.
+            while (true) {
+                if (chain.call().isCanceled()) throw IOException("Canceled")
+                val remainingMs = (deadlineNanos - System.nanoTime()) / 1_000_000L
+                if (remainingMs <= 0L) break
+                Thread.sleep(minOf(remainingMs, 100L))
+            }
         } catch (interrupted: InterruptedException) {
             Thread.currentThread().interrupt()
             throw IOException("Interrupted while retrying", interrupted)

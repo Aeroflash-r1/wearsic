@@ -57,8 +57,10 @@ class LyricsStore(
     /** Persists [lyrics] for [track]; a no-op for unavailable/dead responses. */
     suspend fun save(track: Track, lyrics: Lyrics) = withContext(Dispatchers.IO) {
         if (lyrics.mode == LyricsMode.Unavailable) return@withContext
+        // "[]" is non-empty text: encoding an empty line list used to pass the
+        // check below and cache a permanently lyric-less row.
+        if (lyrics.lines.isEmpty()) return@withContext
         val lines = LyricsCacheCodec.encode(lyrics.lines)
-        if (lines.isEmpty()) return@withContext
         runCatching {
             dao.upsert(
                 WearsicLyricsEntity(

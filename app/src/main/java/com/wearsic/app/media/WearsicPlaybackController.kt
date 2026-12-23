@@ -107,6 +107,7 @@ class WearsicPlaybackController(
     // with legacy org.json read fallback); this controller decides WHEN.
     private val queueStore by lazy { PlaybackQueueStore(queuePrefs) }
     private var lastPersistedQueueKey: String? = null
+    private var lastPersistedPositionMs: Long = -1L
     private var reconnectAttempts = 0
     private var playbackRetryAttempts = 0
     private var lastPreviousTapTimeMs = 0L
@@ -181,6 +182,8 @@ class WearsicPlaybackController(
      */
     private var initialConnectionKnown = CompletableDeferred<Boolean>()
     private var connectionWatchdogJob: Job? = null
+    private var reconnectJob: Job? = null
+    private var playbackRetryJob: Job? = null
 
     /**
      * Suspends until the session connection outcome is known (see
@@ -210,6 +213,17 @@ class WearsicPlaybackController(
     val uiState: StateFlow<PlaybackUiState> = _uiState.asStateFlow()
 
     private val playerListener = object : Player.Listener {
+        override fun onPlaybackStateChanged(playbackState: Int) {
+            if (playbackState == Player.STATE_READY) {
+                // Audio is flowing again: a later network drop gets the full
+                // retry budget, and a queued error-retry must not fire on top
+                // of the recovered playback.
+                playbackRetryAttempts = 0
+                playbackRetryJob?.cancel()
+                playbackRetryJob = null
+            }
+        }
+
         override fun onEvents(player: Player, events: Player.Events) {
             updateStateFromPlayer(player)
         }
@@ -302,8 +316,12 @@ class WearsicPlaybackController(
                 playbackRetryAttempts++
                 val attempt = playbackRetryAttempts
                 _uiState.update { it.copy(isBuffering = true) }
-                scope.launch {
+                // One retry at a time: cancel any earlier scheduled retry so a
+                // burst of errors cannot stack prepare/play calls.
+                playbackRetryJob?.cancel()
+                playbackRetryJob = scope.launch {
                     delay(1500L * attempt)
+                    playbackRetryJob = null
                     val controller = mediaController
                     if (controller != null && controller.mediaItemCount > 0) {
                         controller.prepare()
@@ -455,6 +473,7 @@ class WearsicPlaybackController(
      */
     fun onUiHidden() {
         uiVisible = false
+        persistQueueSnapshotIfChanged(true)
         scheduleIdleReleaseCheck()
     }
 
@@ -519,45 +538,60 @@ class WearsicPlaybackController(
 
             future.addListener(
                 {
-                    controllerFuture = null
-                    try {
-                        val controller = future.get()
-                        mediaController = controller
-                        reconnectAttempts = 0
-                        controller.addListener(playerListener)
-                        updateStateFromPlayer(controller)
-                        refreshOutputDevice()
-                        restoreSavedQueueIfEmpty(controller)
-                        StartupDiagnostics.log(context, "controller-connected")
-                        // Flush a play tap buffered while disconnected,
-                        // before pendingPlay so a deliberate new queue
-                        // (flushed next) still wins if both arrived.
-                        if (pendingTogglePlay) {
-                            pendingTogglePlay = false
-                            togglePlayPause()
+                    // Run on the MAIN thread: this callback mutates controller,
+                    // scope and UI state that every other path touches on main.
+                    // directExecutor ran it on whatever thread completed the
+                    // future (binders/Media3 threads) — unsynchronized races.
+                    android.os.Handler(android.os.Looper.getMainLooper()).post {
+                        if (controllerFuture === future) controllerFuture = null
+                        if (released) {
+                            // release() raced the connection: never adopt (or
+                            // leak) a live controller after teardown.
+                            runCatching { MediaController.releaseFuture(future) }
+                            initialConnectionKnown.complete(false)
+                            return@post
                         }
-                        // Flush any play request that arrived while connecting
-                        pendingPlay?.let { (tracks, startIndex) ->
-                            pendingPlay = null
-                            playTracks(tracks, startIndex)
+                        try {
+                            val controller = future.get()
+                            mediaController = controller
+                            reconnectAttempts = 0
+                            reconnectJob?.cancel()
+                            reconnectJob = null
+                            controller.addListener(playerListener)
+                            updateStateFromPlayer(controller)
+                            refreshOutputDevice()
+                            restoreSavedQueueIfEmpty(controller)
+                            StartupDiagnostics.log(context, "controller-connected")
+                            // Flush a play tap buffered while disconnected,
+                            // before pendingPlay so a deliberate new queue
+                            // (flushed next) still wins if both arrived.
+                            if (pendingTogglePlay) {
+                                pendingTogglePlay = false
+                                togglePlayPause()
+                            }
+                            // Flush any play request that arrived while connecting
+                            pendingPlay?.let { (tracks, startIndex) ->
+                                pendingPlay = null
+                                playTracks(tracks, startIndex)
+                            }
+                            // Then flush buffered queue appends (radio etc.) —
+                            // after pendingPlay so a deliberate new queue wins.
+                            flushPendingQueueAdds(controller)
+                            // Replay tile taps that arrived before the connection
+                            // was live (same reason as pendingPlay above; each op
+                            // runs against the now-connected controller).
+                            val drainedOps = synchronized(pendingTileOps) {
+                                val drained = pendingTileOps.toList()
+                                pendingTileOps.clear()
+                                drained
+                            }
+                            drainedOps.forEach { runTileOp(it) }
+                            initialConnectionKnown.complete(true)
+                        } catch (e: Exception) {
+                            _uiState.update { it.copy(playbackError = "Could not connect to media service") }
+                            StartupDiagnostics.log(context, "controller-connect-failed")
+                            scheduleReconnect()
                         }
-                        // Then flush buffered queue appends (radio etc.) —
-                        // after pendingPlay so a deliberate new queue wins.
-                        flushPendingQueueAdds(controller)
-                        // Replay tile taps that arrived before the connection
-                        // was live (same reason as pendingPlay above; each op
-                        // runs against the now-connected controller).
-                        val drainedOps = synchronized(pendingTileOps) {
-                            val drained = pendingTileOps.toList()
-                            pendingTileOps.clear()
-                            drained
-                        }
-                        drainedOps.forEach { runTileOp(it) }
-                        initialConnectionKnown.complete(true)
-                    } catch (e: Exception) {
-                        _uiState.update { it.copy(playbackError = "Could not connect to media service") }
-                        StartupDiagnostics.log(context, "controller-connect-failed")
-                        scheduleReconnect()
                     }
                 },
                 MoreExecutors.directExecutor()
@@ -577,9 +611,14 @@ class WearsicPlaybackController(
             initialConnectionKnown.complete(false)
             return
         }
+        if (released) return
         reconnectAttempts++
-        scope.launch {
+        // One reconnect at a time: the watchdog, onDisconnected and a failed
+        // attempt could each schedule one, stacking overlapping connect()s.
+        reconnectJob?.cancel()
+        reconnectJob = scope.launch {
             delay(1000L * reconnectAttempts)
+            reconnectJob = null
             connect()
         }
     }
@@ -664,21 +703,41 @@ class WearsicPlaybackController(
      * state) changes, so steady-state playback ticks cost nothing;
      * position rides along on those changes (pause/track change).
      */
-    private fun persistQueueSnapshotIfChanged() {
+    private fun persistQueueSnapshotIfChanged(force: Boolean = false) {
         val state = _uiState.value
         val playlist = state.playlist
+        if (playlist.isEmpty()) return
         val key = playlist.joinToString(",") { it.id } + "|" +
             state.currentTrackIndex + "|" + state.isPlaying
-        if (key == lastPersistedQueueKey) return
+        val positionChanged = lastPersistedPositionMs < 0 ||
+            kotlin.math.abs(state.currentPositionMs - lastPersistedPositionMs) >= 5_000L
+        if (!force && key == lastPersistedQueueKey && !positionChanged) return
         lastPersistedQueueKey = key
+        lastPersistedPositionMs = state.currentPositionMs
         queueStore.save(
             tracks = playlist,
             index = state.currentTrackIndex,
             positionMs = state.currentPositionMs,
+            isPlaying = state.isPlaying,
         )
     }
 
     private fun loadSavedQueue(): SavedQueue? = queueStore.load()
+
+    /**
+     * Auto-use a downloaded file instead of streaming when one exists for the
+     * same track id. Best-effort: any failure keeps the original track.
+     */
+    private fun resolveTracksToLocalFiles(tracks: List<Track>): List<Track> {
+        return try {
+            val repo = com.wearsic.app.di.AppContainer.shared(context).downloadRepository
+            kotlinx.coroutines.runBlocking(kotlinx.coroutines.Dispatchers.IO) {
+                tracks.map { t -> repo.getDownloadedTrack(t.id) ?: t }
+            }
+        } catch (_: Exception) {
+            tracks
+        }
+    }
 
     /**
      * Cold-connect restore: a fresh session starts with an empty
@@ -694,6 +753,7 @@ class WearsicPlaybackController(
         val items = WearsicMediaItemFactory.buildMediaItems(saved.tracks)
         controller.setMediaItems(items, index, saved.positionMs)
         controller.prepare()
+        if (saved.isPlaying) controller.play()
         lastTrackIndex = index
         _uiState.update { current ->
             current.copy(
@@ -702,7 +762,7 @@ class WearsicPlaybackController(
                 currentTrack = saved.tracks[index],
                 currentPositionMs = saved.positionMs,
                 durationMs = saved.tracks[index].durationMs,
-                isPlaying = false,
+                isPlaying = saved.isPlaying,
                 isBuffering = false,
             )
         }
@@ -760,6 +820,7 @@ class WearsicPlaybackController(
                     if (second != lastEmittedSecond) {
                         lastEmittedSecond = second
                         _uiState.update { it.copy(currentPositionMs = pos, durationMs = dur) }
+                        persistQueueSnapshotIfChanged()
                     }
                 } else {
                     // Not playing (paused/ended): stop ticking entirely to save
@@ -784,17 +845,26 @@ class WearsicPlaybackController(
 
     fun playTracks(tracks: List<Track>, startIndex: Int = 0) {
         if (tracks.isEmpty()) return
+        // Auto-use a downloaded file instead of streaming when one exists for
+        // the same track id (offline playback + battery).
+        val resolvedTracks = resolveTracksToLocalFiles(tracks)
+        val resolvedStartIndex = startIndex.coerceIn(0, resolvedTracks.lastIndex)
+        if (resolvedTracks.isEmpty()) return
 
         val controller = mediaController
         if (controller == null) {
             // Controller is still connecting — queue the play request instead of
             // silently dropping it. It is flushed in connect() once ready.
-            pendingPlay = tracks to startIndex
+            pendingPlay = resolvedTracks to resolvedStartIndex
             connect()
             return
         }
         pendingPlay = null
         playbackRetryAttempts = 0
+        playbackRetryJob?.cancel()
+        playbackRetryJob = null
+        reconnectJob?.cancel()
+        reconnectJob = null
         pendingPreviousTap = false
         // Fresh queue, fresh early-end budget.
         earlyEndRetried.clear()
@@ -804,19 +874,19 @@ class WearsicPlaybackController(
         // A fresh queue is not shuffled — drop any retained pre-shuffle order.
         originalQueueOrder = emptyList()
 
-        val items = WearsicMediaItemFactory.buildMediaItems(tracks)
+        val items = WearsicMediaItemFactory.buildMediaItems(resolvedTracks)
         controller.stop()
         controller.clearMediaItems()
-        controller.setMediaItems(items, startIndex, 0L)
+        controller.setMediaItems(items, resolvedStartIndex, 0L)
         controller.repeatMode = Player.REPEAT_MODE_OFF
         controller.prepare()
         controller.play()
-        val currentTrack = tracks.getOrNull(startIndex) ?: tracks.first()
+        val currentTrack = resolvedTracks.getOrNull(resolvedStartIndex) ?: resolvedTracks.first()
         _uiState.update { current ->
             current.copy(
                 currentTrack = currentTrack,
-                playlist = tracks,
-                currentTrackIndex = startIndex,
+                playlist = resolvedTracks,
+                currentTrackIndex = resolvedStartIndex,
                 isPlaying = true,
                 currentPositionMs = 0L,
                 // C.TIME_UNSET is Media3's canonical "unknown duration". A fake
@@ -1058,6 +1128,27 @@ class WearsicPlaybackController(
         // Keep only the current track: remove everything after it, then
         // everything before it (which shifts the current item to index 0).
         val count = controller.mediaItemCount
+        if (count == 0) {
+            // Stale UI state with an empty timeline: nothing to keep. Without
+            // this guard coerceIn(0, -1) threw IllegalArgumentException.
+            controller.stop()
+            controller.clearMediaItems()
+            _uiState.update {
+                it.copy(
+                    currentTrack = Track(),
+                    playlist = emptyList(),
+                    currentTrackIndex = 0,
+                    isPlaying = false,
+                    isBuffering = false,
+                    currentPositionMs = 0L,
+                    durationMs = 0L,
+                    hasNext = false,
+                    hasPrevious = false,
+                    playbackError = null
+                )
+            }
+            return
+        }
         val currentIndex = controller.currentMediaItemIndex.coerceIn(0, count - 1)
         if (currentIndex + 1 < count) {
             controller.removeMediaItems(currentIndex + 1, count)
@@ -1352,6 +1443,10 @@ class WearsicPlaybackController(
         historyFeedJob = null
         connectionWatchdogJob?.cancel()
         connectionWatchdogJob = null
+        reconnectJob?.cancel()
+        reconnectJob = null
+        playbackRetryJob?.cancel()
+        playbackRetryJob = null
         stallWatchdogJob?.cancel()
         stallWatchdogJob = null
         initialConnectionKnown.complete(false)

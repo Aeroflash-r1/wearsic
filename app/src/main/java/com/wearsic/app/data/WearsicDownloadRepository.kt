@@ -89,9 +89,13 @@ class WearsicDownloadRepository(
         return downloadDao.getPendingDeletionDownloads()
     }
 
-    /** Records or clears the persisted deferred-deletion intent for a row. */
-    suspend fun markDeletionPending(trackId: String, pending: Boolean) {
-        downloadDao.markDeletionPending(trackId, pending)
+    /**
+     * Records or clears the persisted deferred-deletion intent for a row.
+     * [userRequested] = true for a user delete/clear (applies to MANUAL rows
+     * too), false for AUTO-eviction cleanup. Cleared flags drop the reason.
+     */
+    suspend fun markDeletionPending(trackId: String, pending: Boolean, userRequested: Boolean = false) {
+        downloadDao.markDeletionPending(trackId, pending, pending && userRequested)
     }
 
     suspend fun recordQueued(track: Track, localFilePath: String, autoCached: Boolean = false) {

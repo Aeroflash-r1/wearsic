@@ -47,6 +47,7 @@ object EqualizerManager {
     private var loudnessGainMb: Int = 0
 
     /** Attaches effects to [audioSessionId] (idempotent) and applies the mode. */
+    @Synchronized
     fun attach(audioSessionId: Int) {
         if (audioSessionId <= 0 || bySession.containsKey(audioSessionId)) return
         val effects = Effects(
@@ -66,6 +67,7 @@ object EqualizerManager {
      * ceiling-limited server-side). Null gain or disabled = unity gain.
      * Clamped to a conservative ±24 dB hardware window.
      */
+    @Synchronized
     fun setLoudnessNormalization(enabled: Boolean, gainDb: Double?) {
         loudnessEnabled = enabled
         loudnessGainMb = if (enabled && gainDb != null) {
@@ -84,11 +86,13 @@ object EqualizerManager {
         }
     }
 
+    @Synchronized
     fun applyMode(mode: EqualizerMode) {
         currentMode = mode
         bySession.values.forEach { applyTo(it, mode) }
     }
 
+    @Synchronized
     fun releaseAll() {
         bySession.values.forEach { effects ->
             runCatching { effects.equalizer?.release() }

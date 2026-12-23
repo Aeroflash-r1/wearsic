@@ -14,12 +14,11 @@ services:
     ports:
       - "8080:8080"
     volumes:
+      # Only persistent data is a volume. /opt/wearsic stays part of the
+      # image: a named volume there pinned old jars across
+      # `docker compose up -d --build`, so rebuilds silently kept running
+      # the previous engine.
       - wearsic-data:/data
-      # The engine itself lives on a volume so the signed self-update
-      # (staged in /data/state, applied at boot) survives container
-      # restarts — same zero-touch flow as the Termux install. Rebuild
-      # the image only when you want a pinned/older engine.
-      - wearsic-engine:/opt/wearsic
     environment:
       # REQUIRED (fail-fast): a long random key, also entered in the watch
       # app. `${WEARSIC_API_KEY:?...}` makes compose abort with the message
@@ -29,9 +28,12 @@ services:
       WEARSIC_DB_PATH: /data/wearsic.db
       WEARSIC_STATE_DIR: /data/state
       WEARSIC_DIR: /opt/wearsic
-      # Auto-update stays ON (the default): signed releases are staged
-      # and applied at boot, exactly like the Termux self-heal path.
-      # Set WEARSIC_AUTO_UPDATE=0 only to pin this exact image forever.
+      # Auto-update is OFF in the container: the container runs the binary
+      # directly (there is no run-termux.sh supervisor to swap a staged
+      # update in), so leaving it on only restarted the OLD binary. Update
+      # the image instead: `docker compose pull && docker compose up -d`
+      # (or --build).
+      WEARSIC_AUTO_UPDATE: "0"
     healthcheck:
       test: ["CMD", "curl", "-sf", "http://127.0.0.1:8080/health"]
       interval: 30s
@@ -41,4 +43,3 @@ services:
 
 volumes:
   wearsic-data:
-  wearsic-engine:

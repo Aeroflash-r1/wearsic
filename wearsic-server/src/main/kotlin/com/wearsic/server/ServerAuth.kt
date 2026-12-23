@@ -92,7 +92,11 @@ private fun isLoopbackPeer(host: String): Boolean =
  */
 internal fun ApplicationCall.authPeerKey(): String = peerKeyFrom(
     remoteHost = request.origin.remoteHost ?: "",
-    cfConnectingIp = request.headers["CF-Connecting-IP"],
+    // CF-Connecting-IP is only trustworthy when the request really came
+    // through Cloudflare, which always adds CF-Ray. Behind any other proxy a
+    // client can send that header itself; without CF-Ray the rightmost
+    // X-Forwarded-For entry (appended by the trusted proxy) is used instead.
+    cfConnectingIp = request.headers["CF-Connecting-IP"]?.takeIf { request.headers["CF-Ray"] != null },
     forwardedFor = request.headers["X-Forwarded-For"],
     trustProxy = trustProxy,
 )

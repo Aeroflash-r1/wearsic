@@ -50,6 +50,7 @@ import com.wearsic.app.network.model.ServerHealthDto
 import com.wearsic.app.network.model.SuggestionsResponseDto
 import com.wearsic.app.network.model.TrackDto
 import com.wearsic.app.util.Validation
+import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.runInterruptible
 import kotlinx.coroutines.withContext
@@ -145,6 +146,8 @@ class WearsicHttpApiClient(
                 }
                 val dto = try {
                     json.decodeFromString<ServerHealthDto>(bodyString)
+                } catch (e: CancellationException) {
+                    throw e
                 } catch (e: Exception) {
                     logDecodeFailure(e)
                     return@withContext Result.failure(
@@ -158,6 +161,8 @@ class WearsicHttpApiClient(
             Result.failure(HostUnreachableError(e.message ?: "unknown"))
         } catch (e: SocketTimeoutException) {
             Result.failure(TimeoutError())
+        } catch (e: CancellationException) {
+            throw e
         } catch (e: Exception) {
             Result.failure(UnknownError(e.message ?: "Could not connect to server", e))
         }
@@ -188,6 +193,8 @@ class WearsicHttpApiClient(
                 val bodyString = response.body?.string() ?: ""
                 val dto = try {
                     json.decodeFromString<TunnelStatusDto>(bodyString)
+                } catch (e: CancellationException) {
+                    throw e
                 } catch (e: Exception) {
                     return@withContext Result.failure(
                         UnknownError("Server returned an unreadable tunnel status", e)
@@ -195,6 +202,8 @@ class WearsicHttpApiClient(
                 }
                 Result.success(dto)
             }
+        } catch (e: CancellationException) {
+            throw e
         } catch (e: Exception) {
             Result.failure(UnknownError(e.message ?: "Could not read tunnel status", e))
         }
@@ -228,6 +237,8 @@ class WearsicHttpApiClient(
                 // to "not ready" rather than failing the whole probe.
                 val dto = try {
                     json.decodeFromString<ReadyResponseDto>(bodyString)
+                } catch (e: CancellationException) {
+                    throw e
                 } catch (e: Exception) {
                     logDecodeFailure(e)
                     return@withContext Result.failure(
@@ -241,6 +252,8 @@ class WearsicHttpApiClient(
             Result.failure(HostUnreachableError(e.message ?: "unknown"))
         } catch (e: SocketTimeoutException) {
             Result.failure(TimeoutError())
+        } catch (e: CancellationException) {
+            throw e
         } catch (e: Exception) {
             Result.failure(UnknownError(e.message ?: "Could not connect to server", e))
         }
@@ -297,9 +310,13 @@ class WearsicHttpApiClient(
                     } else {
                         json.decodeFromString<SearchResultsResponseDto>(bodyBytes.decodeToString())
                     }
+                } catch (e: CancellationException) {
+                    throw e
                 } catch (e: Exception) {
                     logDecodeFailure(e)
-                    SearchResultsResponseDto()
+                    return@withContext Result.failure(
+                        UnknownError("Server returned an unreadable search response", e)
+                    )
                 }
 
                 Result.success(
@@ -313,6 +330,8 @@ class WearsicHttpApiClient(
             Result.failure(HostUnreachableError(e.message ?: "unknown"))
         } catch (e: SocketTimeoutException) {
             Result.failure(TimeoutError())
+        } catch (e: CancellationException) {
+            throw e
         } catch (e: Exception) {
             Result.failure(UnknownError(e.message ?: "Search failed", e))
         }
@@ -363,6 +382,8 @@ class WearsicHttpApiClient(
                 }
                 Result.success(body.contains("\"ready\":true"))
             }
+        } catch (e: CancellationException) {
+            throw e
         } catch (e: Exception) {
             Result.failure(UnknownError(e.message ?: "Could not warm track", e))
         }
@@ -391,17 +412,25 @@ class WearsicHttpApiClient(
                 val bodyString = response.body?.string() ?: "[]"
                 val dto = try {
                     json.decodeFromString<List<TrackDto>>(bodyString)
+                } catch (e: CancellationException) {
+                    throw e
                 } catch (e: Exception) {
                     logDecodeFailure(e)
                     try {
                         json.decodeFromString<FavoritesResponseDto>(bodyString).favorites
-                    } catch (e: Exception) {
-                    logDecodeFailure(e)
-                        emptyList()
+                    } catch (e: CancellationException) {
+                        throw e
+                    } catch (e2: Exception) {
+                        logDecodeFailure(e2)
+                        return@withContext Result.failure(
+                            UnknownError("Server returned an unreadable favorites response", e2)
+                        )
                     }
                 }
                 Result.success(dto.withStreamUrls(sanitizedUrl))
             }
+        } catch (e: CancellationException) {
+            throw e
         } catch (e: Exception) {
             Result.failure(UnknownError(e.message ?: "Could not load favorites", e))
         }
@@ -451,12 +480,18 @@ class WearsicHttpApiClient(
                     } else {
                         json.decodeFromString<RecommendationsResponseDto>(bodyBytes.decodeToString())
                     }
+                } catch (e: CancellationException) {
+                    throw e
                 } catch (e: Exception) {
                     logDecodeFailure(e)
-                    RecommendationsResponseDto()
+                    return@withContext Result.failure(
+                        UnknownError("Server returned an unreadable recommendations response", e)
+                    )
                 }
                 Result.success(dto.results.withStreamUrls(sanitizedUrl))
             }
+        } catch (e: CancellationException) {
+            throw e
         } catch (e: Exception) {
             Result.failure(UnknownError(e.message ?: "Could not load recommendations", e))
         }
@@ -497,12 +532,18 @@ class WearsicHttpApiClient(
                     } else {
                         json.decodeFromString<MoodResponseDto>(bodyBytes.decodeToString())
                     }
+                } catch (e: CancellationException) {
+                    throw e
                 } catch (e: Exception) {
                     logDecodeFailure(e)
-                    MoodResponseDto()
+                    return@withContext Result.failure(
+                        UnknownError("Server returned an unreadable mood response", e)
+                    )
                 }
                 Result.success(dto.results.withStreamUrls(sanitizedUrl))
             }
+        } catch (e: CancellationException) {
+            throw e
         } catch (e: Exception) {
             Result.failure(UnknownError(e.message ?: "Could not load mood mix", e))
         }
@@ -533,6 +574,8 @@ class WearsicHttpApiClient(
                 WearsicHttp.noteMutation()
                 Result.success(Unit)
             }
+        } catch (e: CancellationException) {
+            throw e
         } catch (e: Exception) {
             Result.failure(UnknownError(e.message ?: "Could not add favorite", e))
         }
@@ -567,6 +610,8 @@ class WearsicHttpApiClient(
                 WearsicHttp.noteMutation()
                 Result.success(Unit)
             }
+        } catch (e: CancellationException) {
+            throw e
         } catch (e: Exception) {
             Result.failure(UnknownError(e.message ?: "Could not remove favorite", e))
         }
@@ -595,12 +640,18 @@ class WearsicHttpApiClient(
                 val bodyString = response.body?.string() ?: "[]"
                 val playlists = try {
                     json.decodeFromString<List<PlaylistDto>>(bodyString)
+                } catch (e: CancellationException) {
+                    throw e
                 } catch (e: Exception) {
                     logDecodeFailure(e)
-                    emptyList()
+                    return@withContext Result.failure(
+                        UnknownError("Server returned an unreadable playlists response", e)
+                    )
                 }
                 Result.success(playlists)
             }
+        } catch (e: CancellationException) {
+            throw e
         } catch (e: Exception) {
             Result.failure(UnknownError(e.message ?: "Could not load playlists", e))
         }
@@ -634,12 +685,18 @@ class WearsicHttpApiClient(
                     } else {
                         json.decodeFromString<PlaylistWithTracksDto>(bodyBytes.decodeToString())
                     }
+                } catch (e: CancellationException) {
+                    throw e
                 } catch (e: Exception) {
                     logDecodeFailure(e)
-                    PlaylistWithTracksDto(id = playlistId, name = "Playlist")
+                    return@withContext Result.failure(
+                        UnknownError("Server returned an unreadable playlist response", e)
+                    )
                 }
                 Result.success(dto.copy(tracks = dto.tracks.withStreamUrls(sanitizedUrl)))
             }
+        } catch (e: CancellationException) {
+            throw e
         } catch (e: Exception) {
             Result.failure(UnknownError(e.message ?: "Could not load playlist", e))
         }
@@ -677,6 +734,8 @@ class WearsicHttpApiClient(
                     WearsicHttp.noteMutation()
                     Result.success(Unit)
                 }
+            } catch (e: CancellationException) {
+                throw e
             } catch (e: Exception) {
                 Result.failure(UnknownError(e.message ?: "Could not rename playlist", e))
             }
@@ -705,6 +764,8 @@ class WearsicHttpApiClient(
                     WearsicHttp.noteMutation()
                     Result.success(Unit)
                 }
+            } catch (e: CancellationException) {
+                throw e
             } catch (e: Exception) {
                 Result.failure(UnknownError(e.message ?: "Could not delete playlist", e))
             }
@@ -716,6 +777,9 @@ class WearsicHttpApiClient(
             return@withContext Result.failure(error ?: InvalidUrlError(baseUrl))
         }
         val sanitizedUrl = urlValidation.getOrThrow()
+        if (playlistId.isBlank()) {
+            return@withContext Result.failure(com.wearsic.app.model.EmptyInputError("playlist id"))
+        }
         val trackIdValidation = Validation.validateTrackId(videoId)
         if (trackIdValidation.isFailure) {
             val error = trackIdValidation.exceptionOrNull() as? WearsicError
@@ -738,6 +802,8 @@ class WearsicHttpApiClient(
                 WearsicHttp.noteMutation()
                 Result.success(Unit)
             }
+        } catch (e: CancellationException) {
+            throw e
         } catch (e: Exception) {
             Result.failure(UnknownError(e.message ?: "Could not remove track", e))
         }
@@ -772,12 +838,18 @@ class WearsicHttpApiClient(
                     val bodyString = response.body?.string() ?: "{}"
                     val dto = try {
                         json.decodeFromString<SuggestionsResponseDto>(bodyString)
+                    } catch (e: CancellationException) {
+                        throw e
                     } catch (e: Exception) {
                     logDecodeFailure(e)
-                        SuggestionsResponseDto()
+                    return@withContext Result.failure(
+                        UnknownError("Server returned an unreadable suggestions response", e)
+                    )
                     }
                     Result.success(dto.suggestions)
                 }
+            } catch (e: CancellationException) {
+                throw e
             } catch (e: Exception) {
                 Result.failure(UnknownError(e.message ?: "Could not load suggestions", e))
             }
@@ -826,12 +898,18 @@ class WearsicHttpApiClient(
                         } else {
                             json.decodeFromString<RelatedResponseDto>(bodyBytes.decodeToString())
                         }
+                    } catch (e: CancellationException) {
+                        throw e
                     } catch (e: Exception) {
                     logDecodeFailure(e)
-                        RelatedResponseDto()
+                    return@withContext Result.failure(
+                        UnknownError("Server returned an unreadable related-songs response", e)
+                    )
                     }
                     Result.success(dto.results.withStreamUrls(sanitizedUrl))
                 }
+            } catch (e: CancellationException) {
+                throw e
             } catch (e: Exception) {
                 Result.failure(UnknownError(e.message ?: "Could not load related songs", e))
             }
@@ -878,9 +956,13 @@ class WearsicHttpApiClient(
                     }
                     val shelves = try {
                         json.decodeFromString<List<AccountShelfDto>>(bodyString)
+                    } catch (e: CancellationException) {
+                        throw e
                     } catch (e: Exception) {
                         logDecodeFailure(e)
-                        emptyList()
+                        return@withContext Result.failure(
+                            UnknownError("Server returned an unreadable account home response", e)
+                        )
                     }
                     // Stream URLs are synthesized from the base URL, shelf by shelf.
                     Result.success(
@@ -889,6 +971,8 @@ class WearsicHttpApiClient(
                         }
                     )
                 }
+            } catch (e: CancellationException) {
+                throw e
             } catch (e: Exception) {
                 Result.failure(UnknownError(e.message ?: "Could not load your account home", e))
             }
@@ -1102,6 +1186,8 @@ class WearsicHttpApiClient(
                 }
                 Result.success(parse(bodyString))
             }
+        } catch (e: CancellationException) {
+            throw e
         } catch (e: Exception) {
             Result.failure(UnknownError(e.message ?: "Could not reach the account service", e))
         }
@@ -1127,12 +1213,18 @@ class WearsicHttpApiClient(
                     }
                     val dto = try {
                         json.decodeFromString<List<TrackDto>>(bodyString)
+                    } catch (e: CancellationException) {
+                        throw e
                     } catch (e: Exception) {
                         logDecodeFailure(e)
-                        emptyList()
+                        return@withContext Result.failure(
+                            UnknownError("Server returned an unreadable account music response", e)
+                        )
                     }
                     Result.success(dto.withStreamUrls(sanitizedUrl))
                 }
+            } catch (e: CancellationException) {
+                throw e
             } catch (e: Exception) {
                 Result.failure(UnknownError(e.message ?: "Could not load account music", e))
             }
@@ -1180,12 +1272,18 @@ class WearsicHttpApiClient(
                         } else {
                             json.decodeFromString<List<AlbumDto>>(bodyBytes.decodeToString())
                         }
+                    } catch (e: CancellationException) {
+                        throw e
                     } catch (e: Exception) {
                     logDecodeFailure(e)
-                        emptyList()
+                        return@withContext Result.failure(
+                            UnknownError("Server returned an unreadable album search response", e)
+                        )
                     }
                     Result.success(albums)
                 }
+            } catch (e: CancellationException) {
+                throw e
             } catch (e: Exception) {
                 Result.failure(UnknownError(e.message ?: "Could not load albums", e))
             }
@@ -1229,12 +1327,18 @@ class WearsicHttpApiClient(
                     val bodyString = response.body?.string() ?: "{}"
                     val dto = try {
                         json.decodeFromString<AlbumResolveDto>(bodyString)
+                    } catch (e: CancellationException) {
+                        throw e
                     } catch (e: Exception) {
                         logDecodeFailure(e)
-                        AlbumResolveDto()
+                    return@withContext Result.failure(
+                        UnknownError("Server returned an unreadable album resolve response", e)
+                    )
                     }
                     Result.success(dto.album)
                 }
+            } catch (e: CancellationException) {
+                throw e
             } catch (e: Exception) {
                 Result.failure(UnknownError(e.message ?: "Could not resolve album", e))
             }
@@ -1278,12 +1382,18 @@ class WearsicHttpApiClient(
                     val bodyString = response.body?.string() ?: "{}"
                     val dto = try {
                         json.decodeFromString<LyricsResponseDto>(bodyString)
+                    } catch (e: CancellationException) {
+                        throw e
                     } catch (e: Exception) {
                         logDecodeFailure(e)
-                        LyricsResponseDto()
+                    return@withContext Result.failure(
+                        UnknownError("Server returned an unreadable lyrics response", e)
+                    )
                     }
                     Result.success(dto)
                 }
+            } catch (e: CancellationException) {
+                throw e
             } catch (e: Exception) {
                 // Connectivity failures classify as NetworkError (displayed
                 // as a calm "Offline") instead of leaking OkHttp's raw
@@ -1325,11 +1435,15 @@ class WearsicHttpApiClient(
                     val bodyString = response.body?.string() ?: "{}"
                     try {
                         Result.success(json.decodeFromString<LyricsTranslateResponseDto>(bodyString))
+                    } catch (e: CancellationException) {
+                        throw e
                     } catch (e: Exception) {
                         logDecodeFailure(e)
                         Result.failure(UnknownError("Translation failed", e))
                     }
                 }
+            } catch (e: CancellationException) {
+                throw e
             } catch (e: Exception) {
                 Result.failure(e.toWearsicError())
             }
@@ -1343,10 +1457,15 @@ class WearsicHttpApiClient(
                 return@withContext Result.failure(error ?: InvalidUrlError(baseUrl))
             }
             val sanitizedUrl = urlValidation.getOrThrow()
-            if (videoId.isBlank()) return@withContext Result.success(null)
+            val trackIdValidation = Validation.validateTrackId(videoId)
+            if (trackIdValidation.isFailure) {
+                val error = trackIdValidation.exceptionOrNull() as? WearsicError
+                return@withContext Result.failure(error ?: com.wearsic.app.model.InvalidTrackIdError(videoId))
+            }
+            val encodedId = URLEncoder.encode(trackIdValidation.getOrThrow(), "UTF-8")
             try {
                 val httpRequest = Request.Builder()
-                    .url("$sanitizedUrl/api/loudness/$videoId")
+                    .url("$sanitizedUrl/api/loudness/$encodedId")
                     .get()
                     .build()
                 runInterruptible { client.newCall(httpRequest).execute() }.use { response ->
@@ -1357,12 +1476,14 @@ class WearsicHttpApiClient(
                         else -> {
                             if (!response.isSuccessful) {
                                 return@use Result.failure(
-                                    HttpError("$sanitizedUrl/api/loudness/$videoId", response.code, "Server error: HTTP ${response.code}")
+                                    HttpError("$sanitizedUrl/api/loudness/$encodedId", response.code, "Server error: HTTP ${response.code}")
                                 )
                             }
                             val bodyString = response.body?.string() ?: "{}"
                             try {
                                 Result.success(json.decodeFromString<LoudnessGainDto>(bodyString).gainDb)
+                            } catch (e: CancellationException) {
+                                throw e
                             } catch (e: Exception) {
                                 logDecodeFailure(e)
                                 Result.failure(UnknownError("Loudness failed", e))
@@ -1370,6 +1491,8 @@ class WearsicHttpApiClient(
                         }
                     }
                 }
+            } catch (e: CancellationException) {
+                throw e
             } catch (e: Exception) {
                 Result.failure(e.toWearsicError())
             }
@@ -1403,12 +1526,18 @@ class WearsicHttpApiClient(
                         } else {
                             json.decodeFromString<PlaylistWithTracksDto>(bodyBytes.decodeToString())
                         }
+                    } catch (e: CancellationException) {
+                        throw e
                     } catch (e: Exception) {
                     logDecodeFailure(e)
-                        PlaylistWithTracksDto(id = url, name = "Album")
+                    return@withContext Result.failure(
+                        UnknownError("Server returned an unreadable album response", e)
+                    )
                     }
                     Result.success(dto.copy(tracks = dto.tracks.withStreamUrls(sanitizedUrl)))
                 }
+            } catch (e: CancellationException) {
+                throw e
             } catch (e: Exception) {
                 Result.failure(UnknownError(e.message ?: "Could not load album", e))
             }
@@ -1464,6 +1593,8 @@ class WearsicHttpApiClient(
                         json.decodeFromString<AiPlaylistResponseDto>(bodyBytes.decodeToString())
                     }
                     Result.success(dto.copy(tracks = dto.tracks.withStreamUrls(sanitizedUrl)))
+                } catch (e: CancellationException) {
+                    throw e
                 } catch (e: Exception) {
                     logDecodeFailure(e)
                     Result.failure(UnknownError("Could not parse AI playlist response", e))
@@ -1473,6 +1604,8 @@ class WearsicHttpApiClient(
             Result.failure(HostUnreachableError(e.message ?: "unknown"))
         } catch (e: SocketTimeoutException) {
             Result.failure(TimeoutError())
+        } catch (e: CancellationException) {
+            throw e
         } catch (e: Exception) {
             Result.failure(UnknownError(e.message ?: "Could not connect to server", e))
         }
@@ -1512,6 +1645,8 @@ class WearsicHttpApiClient(
                     val bodyString = response.body?.string() ?: "{}"
                     val dto = try {
                         json.decodeFromString<PlaylistDto>(bodyString)
+                    } catch (e: CancellationException) {
+                        throw e
                     } catch (e: Exception) {
                     logDecodeFailure(e)
                         // Loud failure: falling back to PlaylistDto(id = "")
@@ -1526,6 +1661,8 @@ class WearsicHttpApiClient(
                     }
                     Result.success(dto)
                 }
+            } catch (e: CancellationException) {
+                throw e
             } catch (e: Exception) {
                 Result.failure(UnknownError(e.message ?: "Could not create playlist", e))
             }
@@ -1539,6 +1676,14 @@ class WearsicHttpApiClient(
                 return@withContext Result.failure(error ?: InvalidUrlError(baseUrl))
             }
             val sanitizedUrl = urlValidation.getOrThrow()
+            if (playlistId.isBlank()) {
+                return@withContext Result.failure(com.wearsic.app.model.EmptyInputError("playlist id"))
+            }
+            val trackIdValidation = Validation.validateTrackId(track.id)
+            if (trackIdValidation.isFailure) {
+                val error = trackIdValidation.exceptionOrNull() as? WearsicError
+                return@withContext Result.failure(error ?: com.wearsic.app.model.InvalidTrackIdError(track.id))
+            }
             try {
                 val request = Request.Builder()
                     .url("$sanitizedUrl/api/playlists/${URLEncoder.encode(playlistId, "UTF-8")}/tracks")
@@ -1555,6 +1700,8 @@ class WearsicHttpApiClient(
                     WearsicHttp.noteMutation()
                     Result.success(Unit)
                 }
+            } catch (e: CancellationException) {
+                throw e
             } catch (e: Exception) {
                 Result.failure(UnknownError(e.message ?: "Could not add to playlist", e))
             }

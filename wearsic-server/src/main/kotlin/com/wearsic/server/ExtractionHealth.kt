@@ -6,6 +6,9 @@ import java.util.concurrent.atomic.AtomicInteger
 import java.util.concurrent.atomic.AtomicLong
 import java.util.concurrent.atomic.AtomicReference
 
+private val HEALTH_URL_RE = Regex("https?://\\S+")
+private val HEALTH_WHITESPACE_RE = Regex("\\s+")
+
 /**
  * Tracks extraction success/failure so the server can TELL when the engine
  * (NewPipeExtractor) is being broken by YouTube changes — the failure mode
@@ -46,8 +49,8 @@ class ExtractionHealthMeter {
     private fun sanitizeForPublicHealth(message: String?): String? {
         if (message == null) return null
         return message
-            .replace(Regex("https?://\\S+"), "[url]")
-            .replace(Regex("\\s+"), " ")
+            .replace(HEALTH_URL_RE, "[url]")
+            .replace(HEALTH_WHITESPACE_RE, " ")
             .trim()
     }
 

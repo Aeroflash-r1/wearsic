@@ -32,13 +32,21 @@ data class WearsicDownloadEntity(
     @ColumnInfo(defaultValue = "0")
     val autoCached: Boolean = false,
     /**
-     * TRUE only for a COMPLETED AUTO row whose deletion was REQUESTED while
-     * its file was in use by playback (or racing a MANUAL promotion). The row
-     * and file stay until the deletion is retried safely; persisted so the
-     * intent survives process death. Never set for MANUAL rows.
+     * TRUE for a COMPLETED row whose deletion was REQUESTED while its file was
+     * in use by playback (or racing a MANUAL promotion). The row and file stay
+     * until the deletion is retried safely; persisted so the intent survives
+     * process death. See [pendingDeletionUser] for who asked for the delete.
      */
     @ColumnInfo(defaultValue = "0")
     val pendingDeletion: Boolean = false,
+    /**
+     * TRUE only when the deferred deletion was requested by the USER (delete
+     * while playing, clear all). FALSE with [pendingDeletion] set means an
+     * AUTO-eviction cleanup request, which never applies to a row that has
+     * since been promoted to MANUAL (DB v11).
+     */
+    @ColumnInfo(defaultValue = "0")
+    val pendingDeletionUser: Boolean = false,
     /** UC channel id of the artist when known at download time (DB v8). */
     val artistChannelId: String? = null
     ) {

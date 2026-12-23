@@ -116,7 +116,7 @@ class RelaunchWithDataTest {
                 autoCached = true
             )
         )
-        db(context).downloadDao().markDeletionPending("deferred", true)
+        db(context).downloadDao().markDeletionPending("deferred", true, userRequested = false)
     }
 
     private fun seedPreferences(context: Context) = runBlocking {

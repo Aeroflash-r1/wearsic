@@ -131,6 +131,7 @@ fun SearchScreen(
     // existing /api/search/albums endpoint; Artists tab groups the song
     // results client-side. Voice search reuses the system recognizer.
     albumResults: List<com.wearsic.app.model.Album> = emptyList(),
+    isSearchingAlbums: Boolean = false,
     onOpenAlbum: (com.wearsic.app.model.Album) -> Unit = {},
     onSearchAlbums: (String) -> Unit = {},
     onPlayArtistTracks: (List<Track>, Int) -> Unit = { tracks, _ -> tracks.firstOrNull()?.let(onTrackSelected) },
@@ -544,10 +545,17 @@ fun SearchScreen(
                             modifier = Modifier.padding(vertical = 8.dp)
                         )
                     }
+                } else if (isSearchingAlbums || (!searchState.hasSearched && albumResults.isEmpty())) {
+                    // Shimmer placeholders while the album request is in flight.
+                    repeat(3) { shimmerIndex ->
+                        item(key = "albums_shimmer_$shimmerIndex") {
+                            WearsicSearchShimmerRow(modifier = Modifier)
+                        }
+                    }
                 } else if (albumResults.isEmpty()) {
                     item(key = "albums_empty") {
                         Text(
-                            text = if (searchState.hasSearched) "No albums found for \"${searchState.query}\"" else "Searching…",
+                            text = "No albums found for \"${searchState.query}\"", 
                             color = LocalFlagshipColors.current.textMuted,
                             fontSize = 11.sp,
                             textAlign = TextAlign.Center,
@@ -580,7 +588,14 @@ fun SearchScreen(
             if (mode == 2) {
                 // Artists mode: client-side grouping of the song results —
                 // zero extra network cost, one row per artist found.
-                if (artistRows.isEmpty()) {
+                if (searchState.isSearching && distinctResults.isEmpty()) {
+                    // Song search is in flight; artists come from its results.
+                    repeat(3) { shimmerIndex ->
+                        item(key = "artists_shimmer_$shimmerIndex") {
+                            WearsicSearchShimmerRow(modifier = Modifier)
+                        }
+                    }
+                } else if (artistRows.isEmpty()) {
                     item(key = "artists_empty") {
                         Text(
                             text = "Run a Songs search first — artists group from its results",

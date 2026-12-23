@@ -15,4 +15,8 @@
     <exclude domain="database" path="wearsic_database.db-shm" />
     <exclude domain="file" path="wearsic_downloads" />
     <exclude domain="file" path="wearsic_diagnostics" />
+    <!-- Playback queue (listening history) and synced play events: personal. -->
+    <exclude domain="sharedpref" path="wearsic_playback_queue.xml" />
+    <exclude domain="file" path="history-events.jsonl" />
+    <exclude domain="file" path="history-queue.jsonl" />
 </full-backup-content>

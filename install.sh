@@ -1115,6 +1115,9 @@ write_env_value() {  # $1 = key, $2 = value, $3 = file (default $DEST/.env)
     die "Invalid WEARSIC_API_KEY (expected 8-64 alphanumeric characters)"
   fi
   touch "$f"
+  # .env holds the API key: keep it owner-only from the moment it exists,
+  # not only at the end of the install.
+  chmod 600 "$f" 2>/dev/null || true
   # Values outside a safe unquoted set are single-quoted (embedded ' as '\'')
   # so the supervisor's line parser — and any shell that sources .env —
   # reads back exactly $2, and a value can never corrupt .env or inject

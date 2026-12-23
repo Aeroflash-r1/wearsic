@@ -216,13 +216,17 @@ fun WearsicApp(
         }
     }
 
-    // Pairing deep link: save URL+key, then land on Settings so the fill
-    // is visible (and editable) instead of happening silently.
+    // Pairing deep link: wearsic://setup?url=…&key=… is BROWSABLE, so ANY app
+    // or web page can fire it. Credentials from a link are therefore never
+    // applied directly: validate, then ask the user to confirm (show the
+    // target server and whether a key will be saved) before overwriting the
+    // current server URL + API key.
     val pendingSetup by MainActivity.pendingSetup
+    var setupConfirm by remember { mutableStateOf<Pair<String, String>?>(null) }
     LaunchedEffect(pendingSetup) {
         val (setupUrl, setupKey) = pendingSetup ?: return@LaunchedEffect
         MainActivity.pendingSetup.value = null
-        // Validate before claiming success: the repository silently drops an
+        // Validate before prompting: the repository silently drops an
         // address/key it rejects (e.g. plain http to a public host), so an
         // unchecked link would show "Paired" while nothing was saved.
         val cleanUrl = com.wearsic.app.util.Validation.validateServerUrl(setupUrl).getOrNull()
@@ -239,11 +243,7 @@ fun WearsicApp(
             }
             android.widget.Toast.makeText(appContext, msg, android.widget.Toast.LENGTH_SHORT).show()
         } else {
-            settingsVM.saveServerUrl(cleanUrl)
-            settingsVM.saveApiKey(cleanKey)
-            // Toast so an adb pairing command visibly did something instead
-            // of just opening Settings.
-            android.widget.Toast.makeText(appContext, "Paired with server", android.widget.Toast.LENGTH_SHORT).show()
+            setupConfirm = cleanUrl to cleanKey
         }
         navController.navigate(Screen.Settings.route) { launchSingleTop = true }
     }
@@ -263,6 +263,42 @@ fun WearsicApp(
         LocalRotaryDirectionInverted provides rotaryDirectionInverted
     ) {
         WearsicTheme(accent = effectiveAccent, dynamic = dynamicColorEnabled) {
+            // Confirmation for a pairing deep link (see pendingSetup above).
+            setupConfirm?.let { (confirmUrl, confirmKey) ->
+                androidx.wear.compose.material3.AlertDialog(
+                    visible = true,
+                    onDismissRequest = { setupConfirm = null },
+                    title = { androidx.wear.compose.material3.Text("Pair with this server?") },
+                    text = {
+                        androidx.wear.compose.material3.Text(
+                            confirmUrl + if (confirmKey.isBlank()) {
+                                "\nNo API key (keyless LAN server)"
+                            } else {
+                                "\nThis replaces your saved server and API key"
+                            }
+                        )
+                    },
+                    confirmButton = {
+                        androidx.wear.compose.material3.Button(onClick = {
+                            setupConfirm = null
+                            settingsVM.saveServerUrl(confirmUrl)
+                            settingsVM.saveApiKey(confirmKey)
+                            android.widget.Toast.makeText(
+                                appContext,
+                                "Paired with server",
+                                android.widget.Toast.LENGTH_SHORT,
+                            ).show()
+                        }) {
+                            androidx.wear.compose.material3.Text("Pair")
+                        }
+                    },
+                    dismissButton = {
+                        androidx.wear.compose.material3.Button(onClick = { setupConfirm = null }) {
+                            androidx.wear.compose.material3.Text("Cancel")
+                        }
+                    },
+                )
+            }
             AppScaffold(
                 timeText = timeText,
                 modifier = modifier
@@ -558,6 +594,7 @@ fun WearsicApp(
                             // 2. Search Screen (API-connected music discovery)
                             composable(Screen.Search.route) {
                                 val searchState by libraryVM.searchState.collectAsStateWithLifecycle()
+                                val albumsState by libraryVM.albumsState.collectAsStateWithLifecycle()
                                 val favoritesState by libraryVM.favoritesState.collectAsStateWithLifecycle()
                                 val playlistsState by libraryVM.playlistsState.collectAsStateWithLifecycle()
                                 val serverReachable by libraryVM.serverReachable.collectAsStateWithLifecycle()
@@ -595,6 +632,12 @@ fun WearsicApp(
                                     },
                                     onLoadMore = {
                                         libraryVM.loadMoreResults()
+                                    },
+                                    albumResults = albumsState.albums,
+                                    isSearchingAlbums = albumsState.isLoading,
+                                    onSearchAlbums = { query -> libraryVM.searchAlbums(query) },
+                                    onOpenAlbum = { album ->
+                                        navController.navigate(Screen.PlaylistDetail.createRoute(album.id, album.name))
                                     },
                                     onAddToPlaylist = { playlistId, track ->
                                         libraryVM.addToPlaylist(playlistId, track)

@@ -45,4 +45,6 @@ dependencies {
   implementation(libs.serialization.core)
   implementation(libs.kotlinx.coroutines.android)
   implementation(libs.kotlinx.coroutines.core)
+
+  testImplementation(libs.junit)
 }

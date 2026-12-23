@@ -3,8 +3,21 @@
 Notable changes, newest first. The format is close to
 [Keep a Changelog](https://keepachangelog.com/).
 
-The current app and server are both **1.0.17** (`app/build.gradle.kts`,
+The current app and server are both **1.0.18** (`app/build.gradle.kts`,
 `ServerVersion.kt`).
+
+## 1.0.18 - 2026-12-23
+
+### Fixed
+
+- Server entry point references after the route refactor moved `main` to
+  `com.wearsic.server.MainKt`. The `wearsic` CLI, the installer, the Termux
+  AOT trainer and the installer smoke test still matched the old
+  `ApplicationKt` class. That broke `wearsic status`, `wearsic stop` and
+  update rollback (the old engine was never seen or stopped), failed the
+  Java 25 AOT training step, and made the installer smoke test fail.
+- Process matching now accepts `MainKt` and keeps accepting `ApplicationKt`
+  for servers installed before the refactor.
 
 ## 1.0.17 - 2026-12-19
 

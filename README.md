@@ -32,9 +32,9 @@ wearsic url
 
 That prints the LAN address and API key for the watch.
 
-Grab `Wearsic-v1.0.17.apk` from the
+Grab `Wearsic-v1.0.18.apk` from the
 [latest release](https://github.com/Aeroflash-r1/wearsic/releases/latest) and
-install it with `wearsic sideload v1.0.17` or `adb install -r`. Then open the
+install it with `wearsic sideload v1.0.18` or `adb install -r`. Then open the
 app, go to Settings → Server URL / API key, and enter both values.
 
 Typing all that on a watch is no fun, so `wearsic pair` sends the address +
@@ -64,7 +64,7 @@ downloads the pinned `cloudflared` binary for the current host into
 downloads its own copy when needed.
 
 If you'd rather not pipe a script into bash, download the single-file bundle
-`wearsic-server-v1.0.17.sh` from the same release, make it executable, and run
+`wearsic-server-v1.0.18.sh` from the same release, make it executable, and run
 it with the `install` argument. It does the same thing.
 
 Prefer Docker (any Linux box, NAS, or Raspberry Pi)?
@@ -89,7 +89,7 @@ curl http://localhost:8080/health
 ```
 
 ```json
-{ "status": "ok", "version": "1.0.17", "serverName": "Wearsic Engine" }
+{ "status": "ok", "version": "1.0.18", "serverName": "Wearsic Engine" }
 ```
 
 The real response carries more fields (extraction health, update state,
@@ -180,18 +180,18 @@ without notice. See `VERIFY.md` for how to confirm it works on your account.
 
 ## Releases
 
-The repository currently carries the tags `v1.0.0` through `v1.0.17`.
+The repository currently carries the tags `v1.0.0` through `v1.0.18`.
 Pushing a new tag runs the release workflow:
 
 ```bash
-git tag v1.0.17 && git push origin v1.0.17
+git tag v1.0.18 && git push origin v1.0.18
 ```
 
 A release publishes `Wearsic-v<tag>.apk` (plus `.sha256`) and the server
 archive:
 
 ```
-WEARSIC_ZIP_URL=https://github.com/Aeroflash-r1/wearsic/releases/download/v1.0.17/wearsic-server-termux-v1.0.17.zip
+WEARSIC_ZIP_URL=https://github.com/Aeroflash-r1/wearsic/releases/download/v1.0.18/wearsic-server-termux-v1.0.18.zip
 ```
 
 There is also a single-file server bundle with the same version in its name.

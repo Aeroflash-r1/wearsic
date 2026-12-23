@@ -18,7 +18,7 @@ These samples are rewritten by the release tooling, so don't edit them by
 hand:
 
 ```json
-{ "status": "ok", "version": "1.0.17", "engineVersion": "1.0.17" }
+{ "status": "ok", "version": "1.0.18", "engineVersion": "1.0.18" }
 ```
 
 Tracks use the same shape everywhere:
